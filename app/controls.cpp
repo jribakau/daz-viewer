@@ -19,6 +19,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace fv::app {
@@ -30,6 +31,8 @@ constexpr char     kHexFormat[] = "#%1";  // a colour's name on its button
 constexpr int      kHexDigits   = 6;
 constexpr int      kHexBase     = 16;
 constexpr uint32_t kOpaque      = 0xff000000;  // QRgb's alpha
+// a vector's boxes, in order
+constexpr std::array<const char*, 3> kAxes = {"X", "Y", "Z"};
 
 // The label's tooltip too: either says what the row is
 void addRow(QFormLayout* form, const QString& label, const QString& tip, QWidget* field) {
@@ -172,6 +175,67 @@ void Controls::slider(QFormLayout*                form,
     const bool on = !enabled || enabled();
     track->setEnabled(on);
     number->setEnabled(on);
+  });
+}
+
+void Controls::decimal(QFormLayout*                form,
+                       const QString&              label,
+                       const QString&              tip,
+                       const Range&                range,
+                       std::function<double()>     get,
+                       std::function<void(double)> set,
+                       std::function<bool()>       enabled) {
+  auto* box = new QDoubleSpinBox;
+  box->setRange(range.min, range.max);
+  box->setSingleStep(range.step);
+  box->setDecimals(range.decimals);
+  addRow(form, label, tip, numberBox(box, range.unit));
+  box->setToolTip(tip);
+  QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [set](double value) { set(value); });
+  m_refresh.push_back([box, get, enabled] {
+    const QSignalBlocker quiet(box);
+    box->setValue(get());
+    box->setEnabled(!enabled || enabled());
+  });
+}
+
+void Controls::vector(QFormLayout*                   form,
+                      const QString&                 label,
+                      const QString&                 tip,
+                      const Range&                   range,
+                      std::function<glm::vec3()>     get,
+                      std::function<void(glm::vec3)> set,
+                      std::function<bool()>          enabled) {
+  auto*                                     row    = new QWidget;
+  auto*                                     layout = new QHBoxLayout(row);
+  std::array<QDoubleSpinBox*, kAxes.size()> boxes{};
+  layout->setContentsMargins(0, 0, 0, 0);
+  for(size_t axis = 0; axis < kAxes.size(); ++axis) {
+    auto* box = new QDoubleSpinBox;
+    box->setRange(range.min, range.max);
+    box->setSingleStep(range.step);
+    box->setDecimals(range.decimals);
+    box->setToolTip(QStringLiteral("%1 (%2)").arg(tip, QString::fromLatin1(kAxes[axis])));
+    layout->addWidget(numberBox(box, {}), 1);
+    QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [get, set, axis](double value) {
+      glm::vec3 v            = get();
+      v[glm::length_t(axis)] = float(value);
+      set(v);
+    });
+    boxes[axis] = box;
+  }
+  if(!range.unit.isEmpty())
+    layout->addWidget(new QLabel(range.unit));
+  form->addRow(label, row);
+  form->labelForField(row)->setToolTip(tip);
+  m_refresh.push_back([boxes, get, enabled] {
+    const glm::vec3 v  = get();
+    const bool      on = !enabled || enabled();
+    for(size_t axis = 0; axis < boxes.size(); ++axis) {
+      const QSignalBlocker quiet(boxes[axis]);
+      boxes[axis]->setValue(double(v[glm::length_t(axis)]));
+      boxes[axis]->setEnabled(on);
+    }
   });
 }
 

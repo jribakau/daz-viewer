@@ -5,6 +5,7 @@
 
 #include <memory>
 
+class QAction;
 class QLabel;
 class QMenu;
 
@@ -21,12 +22,15 @@ class CameraPanel;
 class ImageSaver;
 class LightPanel;
 class RenderPanel;
+class ScenePanel;
 class Sidebar;
 class ViewportWidget;
 
-/// Figure Viewer's window: the viewport, the menus, the sidebar (Sidebar: the Light, Camera and Render
-/// tabs), and a status bar with what the viewport is drawing. It holds the session (the document being worked on), which the
-/// menus, the viewport's mouse and keys, and the files opened all go through.
+/// Figure Viewer's window: the viewport, the menus, the sidebar (Sidebar: the Scene, Light, Camera and
+/// Render tabs), and a status bar with what the viewport is drawing. It holds the session (the document
+/// being worked on), which the menus, the viewport's mouse and keys, and the files opened and saved all
+/// go through. Its title names the document, marked while it has changes not saved, which closing it or
+/// opening another asks to save first.
 class MainWindow final : public QMainWindow {
   Q_OBJECT
 
@@ -40,10 +44,14 @@ public:
   /// Opens a .gltf, .glb or .fvscene into the session (session::Session::open)
   void open(const QString& path);
   /// Shows the window for an unattended run (--smoke): behind the other windows, never taking the
-  /// focus. From then on nothing waits on a dialog: a failed open is logged as an error instead.
+  /// focus. From then on nothing waits on a dialog: a failed open is logged as an error instead, and
+  /// changes aren't asked about.
   void showUnattended();
   /// File › Save Image's: what saves the picture the viewport shows
   ImageSaver& imageSaver() { return *m_imageSaver; }
+  /// Once the scene opened is drawn, times an edit (timeEdit) and its undo, each drawn, then closes:
+  /// what an edit costs, in the log (--time-edit)
+  void timeEditOnceDrawn();
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -51,21 +59,42 @@ protected:
 private:
   void buildMenus();
   void buildFrameMenu(QMenu* menu);
+  void buildEditMenu(QMenu* menu);
   void openDialog();
+  /// Saves the document to its scene file, or asks where when it has none
+  /// @return whether it was saved
+  bool save();
+  /// Asks where to save the document, and saves it there
+  /// @return whether it was saved
+  bool saveAs();
+  /// Asks whether to save changes not saved (Save, Discard, Cancel), and saves them if so
+  /// @return whether to go on: saved, discarded, or nothing to save
+  bool settleChanges();
+  /// The document changed: its title, the Edit menu and the Scene tab show it again
+  void documentChanged();
+  /// Moves the selected prop (else the first drawn) up a centimetre: an edit whose drawing the
+  /// session logs (Debug › Time an edit)
+  /// @return false when there is no prop to move
+  bool timeEdit();
   void updateStatus();
 
   render::Device&                   m_device;
   ViewportWidget*                   m_viewport    = nullptr;
   Sidebar*                          m_sidebar     = nullptr;
+  ScenePanel*                       m_scenePanel  = nullptr;  // m_sidebar's
   LightPanel*                       m_lightPanel  = nullptr;  // m_sidebar's
   CameraPanel*                      m_cameraPanel = nullptr;  // m_sidebar's
   RenderPanel*                      m_renderPanel = nullptr;  // m_sidebar's
   std::unique_ptr<session::Session> m_session;                // draws with m_viewport
+  QAction*                          m_undo   = nullptr;       // the Edit menu's
+  QAction*                          m_redo   = nullptr;
   QLabel*                           m_status = nullptr;
   QTimer                            m_statusTimer;
   ImageSaver*                       m_imageSaver      = nullptr;  // a child: File › Save Image
   bool                              m_unattended      = false;
   bool                              m_reportedFailure = false;  // the viewport's failure() has been shown
+  QTimer                            m_timingTimer;              // timeEditOnceDrawn's
+  int                               m_timingStep = 0;
 };
 
 }  // namespace fv::app

@@ -71,7 +71,8 @@ private:
   VkCommandBuffer                 m_buildCmd  = VK_NULL_HANDLE;
   VkSemaphore                     m_timeline  = VK_NULL_HANDLE;  // counts this builder's submissions done
   uint64_t                        m_submitted = 0;
-  uint64_t                        m_built     = 0;  // the value the last finished build signalled
+  uint64_t                        m_built     = 0;       // the value the last finished build signalled
+  std::shared_ptr<const GpuScene::Textures> m_textures;  // the last build's, which the next takes if they hold its images
 };
 
 }  // namespace fv::render

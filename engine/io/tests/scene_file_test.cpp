@@ -1,9 +1,13 @@
 #include "engine/io/scene_file.hpp"
 
+#include <glm/gtc/quaternion.hpp>
 #include <gtest/gtest.h>
+#include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
+#include <sstream>
 #include <string>
 
 using fv::io::readSceneFile;
@@ -497,4 +501,264 @@ TEST(SceneFile, MaterialEditsGoOnTheMaterialsTheyNameTheNthOfANameByItsNumber) {
   ASSERT_EQ(notes.size(), 2u);
   EXPECT_NE(notes[0].find("irisColor, tone"), std::string::npos) << notes[0];
   EXPECT_NE(notes[1].find("Hat"), std::string::npos) << notes[1];
+}
+
+namespace {
+
+using Json = nlohmann::ordered_json;
+
+Json jsonOf(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return Json::parse(in);
+}
+
+// A scene file as the old app wrote one, with what this app doesn't read throughout
+constexpr char kRichScene[] = R"({
+  "version": 3, "app": "Figure Viewer", "subdivision": 1,
+  "props": [
+    {"id": "p:3", "kind": "character", "name": "VA Narra", "parent": null, "visible": true,
+     "transform": {"t": [0.02, -0.09, 3.28], "r": [0, -0.0610485, 0, 0.9981348], "e": [0, -7, 0], "s": [1, 1, 1]},
+     "source": {"path": null, "rel": "People/Genesis 9/Characters/Narra.duf", "format": "duf"},
+     "figure": {"worn": [{"rel": "data/Hair.duf", "visible": true, "label": "Hair", "cloth": {"on": null, "strength": 1}}],
+                "morphs": {"Smile": 0.5}, "pose": [], "materials": {}, "materialPresets": [], "physics": {"on": false}}},
+    {"id": "p:1", "kind": "group", "name": "Rig", "parent": null, "visible": false,
+     "transform": {"t": [2, 0, 0], "r": [0, 0, 0, 1], "e": [0, 0, 0], "s": [1, 1, 1]}},
+    {"id": "p:2", "kind": "light", "name": "Spot light", "parent": "p:1", "visible": true, "bone": "head",
+     "transform": {"t": [0, 2, 1], "r": [0, 0, 0, 1], "s": [1, 1, 1]},
+     "light": {"type": "spot", "color": "#ffeedd", "intensity": 20, "radius": 0.1, "inner": 0.2, "outer": 0.5, "group": 3}},
+    {"id": "p:4", "kind": "camera", "name": "Camera", "parent": null, "visible": false,
+     "camera": {"focalLength": 50, "flash": 0.5}}],
+  "view": {"active": null, "free": {"position": [1.2471, 0.13376, 4.31859], "target": [-0.67311, 0.71341, 2.95206],
+           "up": [0, 1, 0], "lens": {"focalLength": 24, "dof": false, "fStop": 22, "focusMode": "manual",
+           "focusDistance": 1.0074977105350733, "blades": 0, "bladeRotation": 0, "flash": 0}}},
+  "lighting": {"envSource": "sky", "envIntensity": 1, "envRotation": 0, "background": "environment",
+               "backgroundColor": "#2a2d33", "backgroundBlur": 0.35, "sunEnabled": true, "sunIntensity": 2.2,
+               "sunAzimuth": 160, "sunElevation": -4.000000000000013, "sunColor": "#fff4e6",
+               "sunShadowSoftness": 133.33333333333334, "sunTime": 20.18, "hazeEnabled": true, "hdri": null},
+  "raster": {"ground": "floor", "groundWater": 0, "toneMap": "agx", "exposure": 1, "exposureMode": "simple",
+             "whiteBalance": 6500, "tint": 0, "contrast": 1, "saturation": 1, "vignette": 0, "look": null,
+             "grade": {"vibrance": 0.1, "warmth": 20}, "bloom": 0.1},
+  "render": {"rtxSkinMode": "measured"}
+})";
+
+// What a save of `file` as it was read is made of: its stage over `from` (what the app had before it)
+fv::io::SceneSave saveOf(const fv::io::SceneFile& file, fv::scene::Stage from = {}) {
+  file.look.applyTo(from.look);
+  file.surroundings.applyTo(from.surroundings);
+  if(file.view)
+    from.view = *file.view;
+  return {.original        = file.json,
+          .stage           = from,
+          .wasLook         = from.look,
+          .wasSurroundings = from.surroundings,
+          .wasView         = file.view ? std::optional(from.view) : std::nullopt,
+          .props           = file.props};
+}
+
+// Whether two reads of a scene file's props are the same
+void expectSameProps(const std::vector<fv::io::SceneProp>& a, const std::vector<fv::io::SceneProp>& b) {
+  ASSERT_EQ(a.size(), b.size());
+  for(size_t i = 0; i < a.size(); ++i) {
+    EXPECT_EQ(a[i].id, b[i].id);
+    EXPECT_EQ(a[i].parent, b[i].parent);
+    EXPECT_EQ(a[i].kind, b[i].kind);
+    EXPECT_EQ(a[i].kindName, b[i].kindName);
+    EXPECT_EQ(a[i].name, b[i].name);
+    EXPECT_EQ(a[i].visible, b[i].visible);
+    EXPECT_EQ(a[i].shown, b[i].shown);
+    EXPECT_EQ(a[i].transform, b[i].transform);
+    EXPECT_EQ(a[i].toWorld, b[i].toWorld);
+    EXPECT_EQ(a[i].file, b[i].file);
+    EXPECT_EQ(a[i].asset, b[i].asset);
+    EXPECT_EQ(a[i].worn, b[i].worn);
+    EXPECT_EQ(a[i].morphs, b[i].morphs);
+    EXPECT_EQ(a[i].light, b[i].light);
+    EXPECT_EQ(a[i].camera, b[i].camera);
+  }
+}
+
+}  // namespace
+
+TEST(SceneFile, AFileWrittenAsItWasReadIsTheSameFile) {
+  const std::filesystem::path original = writeFile("rich.fvscene", kRichScene);
+  const fv::io::SceneFile     read     = readSceneFile(original);
+  ASSERT_TRUE(read.ok()) << read.error;
+  const std::filesystem::path path    = writeFile("rich again.fvscene", "");
+  const auto                  written = fv::io::writeSceneFile(path, saveOf(read));
+  ASSERT_TRUE(written) << written.error();
+
+  EXPECT_EQ(jsonOf(path), jsonOf(original));  // every key, in its order, with its value
+  const fv::io::SceneFile again = readSceneFile(path);
+  ASSERT_TRUE(again.ok()) << again.error;
+  expectSameProps(again.props, read.props);
+  EXPECT_EQ(again.view, read.view);
+  EXPECT_EQ(again.subdivision, read.subdivision);
+  EXPECT_EQ(applied(again.look), applied(read.look));
+  EXPECT_EQ(applied(again.surroundings), applied(read.surroundings));
+  EXPECT_EQ(again.notes, read.notes);
+}
+
+TEST(SceneFile, WhatChangedIsWrittenOverAndTheRestIsKept) {
+  const fv::io::SceneFile read = readSceneFile(writeFile("rich.fvscene", kRichScene));
+  ASSERT_TRUE(read.ok()) << read.error;
+  fv::io::SceneSave save              = saveOf(read);
+  save.stage.look.exposure            = 0.5f;
+  save.stage.look.whiteBalanceK       = 5000.0f;
+  save.stage.look.liftShadows         = 0.25f;
+  save.stage.surroundings.sun.on      = false;
+  save.stage.surroundings.ground.fade = 4.5f;
+  save.stage.view.eye                 = {0, 1, 5};
+  save.stage.view.lens.focalLengthMm  = 85.0f;
+  save.props[0].transform.translation = {1, 0, 0};
+  save.props[0].transform.setEuler({0, 135, 0});
+  save.props[1].visible            = true;
+  const std::filesystem::path path = writeFile("rich edited.fvscene", "");
+  ASSERT_TRUE(fv::io::writeSceneFile(path, save));
+
+  const Json before = Json::parse(kRichScene), after = jsonOf(path);
+  // what changed
+  EXPECT_EQ(after["raster"]["exposure"], 0.5);
+  EXPECT_EQ(after["raster"]["whiteBalance"], 5000);
+  EXPECT_EQ(after["raster"]["grade"]["warmth"], 0);  // the white balance has it
+  EXPECT_EQ(after["raster"]["grade"]["vibrance"], before["raster"]["grade"]["vibrance"]);
+  EXPECT_EQ(after["raster"]["groundFade"], 4.5);
+  EXPECT_EQ(after["raster"]["localShadows"], 0.25);  // bloom and local exposure's, beside the grade's
+  EXPECT_EQ(after["lighting"]["sunEnabled"], false);
+  EXPECT_EQ(after["view"]["free"]["position"], Json::parse("[0, 1, 5]"));
+  EXPECT_EQ(after["view"]["free"]["lens"]["focalLength"], 85);
+  EXPECT_EQ(after["view"]["free"]["lens"]["flash"], 0);  // the lens's own the app doesn't read
+  EXPECT_EQ(after["props"][0]["transform"]["t"], Json::parse("[1, 0, 0]"));
+  EXPECT_EQ(after["props"][0]["transform"]["e"], Json::parse("[0, 135, 0]"));
+  EXPECT_EQ(after["props"][1]["visible"], true);
+  // and what didn't, as it was: what the app stands something in for, and what it doesn't read
+  for(const char* key : {"toneMap", "groundWater", "look", "bloom", "contrast"})
+    EXPECT_EQ(after["raster"][key], before["raster"][key]) << key;
+  for(const char* key : {"envSource", "sunTime", "hazeEnabled", "hdri", "sunElevation", "sunShadowSoftness"})
+    EXPECT_EQ(after["lighting"][key], before["lighting"][key]) << key;
+  EXPECT_EQ(after["render"], before["render"]);
+  EXPECT_EQ(after["props"][0]["figure"], before["props"][0]["figure"]);
+  EXPECT_EQ(after["props"][0]["source"], before["props"][0]["source"]);
+  EXPECT_EQ(after["props"][2], before["props"][2]);
+  EXPECT_EQ(after["props"][3], before["props"][3]);
+
+  const fv::io::SceneFile again = readSceneFile(path);
+  ASSERT_TRUE(again.ok()) << again.error;
+  EXPECT_EQ(again.props[0].transform.eulerDeg, glm::vec3(0, 135, 0));  // as typed, not glm's (180, 45, 180)
+  EXPECT_TRUE(again.props[1].visible);
+  EXPECT_TRUE(again.props[2].shown);  // its group shown now
+  EXPECT_FLOAT_EQ(applied(again.look).exposure, 0.5f);
+  EXPECT_FLOAT_EQ(applied(again.look).whiteBalanceK, 5000.0f);
+  EXPECT_EQ(again.view, save.stage.view);
+}
+
+TEST(SceneFile, ANewFileHoldsItsPropsAndTheWholeStage) {
+  const std::filesystem::path model = writeFile("new chair.glb", "glTF");
+  const std::filesystem::path sky   = writeFile("new sky.hdr", "HDR");
+  fv::io::SceneSave           save;
+  fv::scene::Stage&           stage = save.stage;
+  stage.view                        = {.eye = {0.5f, 1.6f, 3.0f}, .target = {0, 1, 0}};
+  stage.view.lens                   = {.focalLengthMm    = 50.0f,
+                                       .depthOfField     = true,
+                                       .fStop            = 4.0f,
+                                       .focus            = fv::scene::Lens::Focus::Distance,
+                                       .focusDistanceM   = 2.5f,
+                                       .blades           = 6,
+                                       .bladeRotationDeg = 10.0f};
+  stage.look                        = {.toneMap       = Look::ToneMap::Aces,
+                                       .exposure      = 0.75f,
+                                       .whiteBalanceK = 5600.0f,
+                                       .tint          = 0.01f,
+                                       .contrast      = 1.2f,
+                                       .saturation    = 0.9f,
+                                       .vibrance      = 0.3f,
+                                       .vignette      = 0.2f};
+  Environment& environment          = stage.surroundings.environment;
+  environment.source                = Environment::Source::Image;
+  environment.image                 = sky;
+  environment.intensity             = 1.5f;
+  environment.rotationDeg           = -30.0f;
+  environment.plainColor            = fv::scene::linearFromSrgb(0x123456);
+  environment.background            = Environment::Background::Color;
+  environment.blur                  = 0.5f;
+  environment.backgroundColor       = fv::scene::linearFromSrgb(0xabcdef);
+  stage.surroundings.sun            = {.on           = false,
+                                       .intensity    = 3.0f,
+                                       .azimuthDeg   = -45.0f,
+                                       .elevationDeg = 20.0f,
+                                       .color        = fv::scene::linearFromSrgb(0xffeedd),
+                                       .softness     = 133.33333f};
+  stage.surroundings.ground = {.mode = Ground::Mode::Off, .color = fv::scene::linearFromSrgb(0x404040), .roughness = 0.3f, .fade = 0.0f};
+  using Kind = fv::io::SceneProp::Kind;
+  save.props.push_back({.id = "p:1", .kind = Kind::Group, .kindName = "group", .name = "Rig 100%"});
+  save.props.push_back(
+      {.id = "p:2", .parent = "p:1", .kind = Kind::Model, .kindName = "model", .name = "chair", .visible = false, .file = model});
+  save.props[0].transform.translation = {0, 0, -1};
+  save.props[1].transform.setEuler({10, 20, 30});
+  save.props[1].transform.scale    = glm::vec3(0.5f);
+  const std::filesystem::path path = writeFile("new.fvscene", "");
+  ASSERT_TRUE(fv::io::writeSceneFile(path, save));
+
+  const fv::io::SceneFile file = readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  EXPECT_TRUE(file.notes.empty()) << notesOf(file);
+  EXPECT_EQ(jsonOf(path)["version"], 3);
+  EXPECT_EQ(file.view, stage.view);
+  EXPECT_EQ(applied(file.look), stage.look);
+  EXPECT_EQ(applied(file.surroundings), stage.surroundings);
+  ASSERT_EQ(file.props.size(), 2u);
+  EXPECT_EQ(file.props[0].name, "Rig 100%");
+  EXPECT_EQ(file.props[0].kind, Kind::Group);
+  EXPECT_EQ(file.props[1].parent, "p:1");
+  EXPECT_EQ(file.props[1].kindName, "model");
+  EXPECT_EQ(file.props[1].file, model);
+  EXPECT_FALSE(file.props[1].visible);
+  EXPECT_EQ(file.props[1].transform.eulerDeg, glm::vec3(10, 20, 30));
+  EXPECT_NEAR(std::abs(glm::dot(file.props[1].transform.rotation, save.props[1].transform.rotation)), 1.0f, 1e-6f);
+  EXPECT_EQ(file.props[1].transform.scale, glm::vec3(0.5f));
+  EXPECT_NEAR(glm::distance(glm::vec3(file.props[1].toWorld[3]), glm::vec3(0, 0, -1)), 0.0f, 1e-6f);
+  // its numbers as the app wrote them: whole ones whole, the rest as short as they read back
+  const std::string text = [&] {
+    std::ifstream     in(path, std::ios::binary);
+    std::stringstream all;
+    all << in.rdbuf();
+    return all.str();
+  }();
+  EXPECT_NE(text.find(R"("exposure": 0.75)"), std::string::npos) << text;
+  EXPECT_NE(text.find(R"("focalLength": 50,)"), std::string::npos) << text;
+  EXPECT_NE(text.find(R"("sunShadowSoftness": 133.33333)"), std::string::npos) << text;
+}
+
+TEST(SceneFile, APropsAnglesAreTheFilesWhereTheyAreItsTurn) {
+  const auto file = readSceneFile(writeFile("angles.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "group", "name": "a", "transform": {"r": [0, 0.9238795, 0, 0.3826834], "e": [0, 135, 0]}},
+    {"id": "p:2", "kind": "group", "name": "b", "transform": {"r": [0, 0.9238795, 0, 0.3826834], "e": [0, 10, 0]}},
+    {"id": "p:3", "kind": "group", "name": "c", "transform": {"r": [0, 0.9238795, 0, 0.3826834]}}]})"));
+  ASSERT_TRUE(file.ok()) << file.error;
+  EXPECT_EQ(file.props[0].transform.eulerDeg, glm::vec3(0, 135, 0));
+  // angles that aren't its turn, or none: worked out from it
+  for(const size_t i : {1, 2})
+    EXPECT_NEAR(glm::distance(glm::quat(glm::radians(file.props[i].transform.eulerDeg)) * glm::vec3(1, 0, 0),
+                              file.props[i].transform.rotation * glm::vec3(1, 0, 0)),
+                0.0f, 1e-5f);
+}
+
+TEST(SceneFile, TheFloorsColourRoughnessAndFadeAreRead) {
+  const auto file = readSceneFile(writeFile("floor.fvscene", R"({"version": 3,
+    "raster": {"ground": "floor", "groundColor": "#336699", "groundRoughness": 0.4, "groundFade": 0, "groundRoughnessX": 2}})"));
+  ASSERT_TRUE(file.ok()) << file.error;
+  const Ground ground = applied(file.surroundings).ground;
+  EXPECT_EQ(ground.color, fv::scene::linearFromSrgb(0x336699));
+  EXPECT_FLOAT_EQ(ground.roughness, 0.4f);
+  EXPECT_FLOAT_EQ(ground.fade, 0.0f);
+}
+
+TEST(SceneFile, AFileThatCantBeWrittenIsLeftAsItWas) {
+  const std::filesystem::path path = writeFile("kept.fvscene", "as it was");
+  std::filesystem::create_directories(path.string() + ".saving");  // in the way of what it writes first
+  const auto written = fv::io::writeSceneFile(path, {});
+  EXPECT_FALSE(written);
+  std::ifstream in(path, std::ios::binary);
+  std::string   text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  EXPECT_EQ(text, "as it was");
+  std::filesystem::remove(path.string() + ".saving");
 }

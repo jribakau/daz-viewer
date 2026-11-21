@@ -3,6 +3,7 @@
 #include "app/folders.hpp"
 #include "app/image_saver.hpp"
 #include "app/render_panel.hpp"
+#include "app/scene_panel.hpp"
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
 #include "app/viewport_widget.hpp"
@@ -24,6 +25,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <string>
 #include <utility>
 
 namespace fv::app {
@@ -56,6 +58,13 @@ constexpr float kNoFrame = 0.0f;  // the frame guide's aspect for none: the view
 constexpr float kSameAspect       = 1e-3f;
 constexpr char  kFrameAspectKey[] = "view/frameAspect";  // the settings' key for the frame guide's aspect
 constexpr char  kWindowStateKey[] = "window/state";      // the panels' places, and which show
+constexpr char  kOpenFolderKey[]  = "open/folder";       // where a file was last opened from
+constexpr char  kSaveFolderKey[]  = "save/folder";       // and where a scene was last saved
+constexpr char  kSceneExtension[] = ".fvscene";
+// Debug › Time an edit: how far it moves a prop up, metres (a centimetre: seen, and nothing in the
+// scene goes through anything), and how often an unattended run looks whether a draw is done
+constexpr float kTimingNudge  = 0.01f;
+constexpr int   kTimingPollMs = 100;
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -76,11 +85,13 @@ MainWindow::MainWindow(render::Device& device)
   });
   m_viewport->setSession(m_session.get());
   m_session->setContentLibrary(contentLibrary(), contentCache());
-  m_sidebar = new Sidebar(this);
+  m_sidebar    = new Sidebar(this);
+  m_scenePanel = new ScenePanel(*m_session);
   m_renderPanel =
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
   m_lightPanel  = new LightPanel(*m_session);
   m_cameraPanel = new CameraPanel(*m_session);
+  m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("light", tr("Light"),
                     tr("What lights the scene: the environment, the sun, the background and ground"), m_lightPanel);
   m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
@@ -90,9 +101,11 @@ MainWindow::MainWindow(render::Device& device)
     m_lightPanel->refresh();
     m_cameraPanel->refresh();
   });
+  m_session->setDocumentListener([this] { documentChanged(); });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
   m_imageSaver = new ImageSaver(*this, m_viewport->viewport());
   buildMenus();
+  documentChanged();
 
   m_status = new QLabel(this);
   statusBar()->addWidget(m_status);
@@ -123,6 +136,10 @@ QString MainWindow::startViewport() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+  if(!settleChanges()) {
+    event->ignore();
+    return;
+  }
   QSettings settings;
   settings.setValue("window/geometry", saveGeometry());
   if(!m_unattended)  // whose panel is hidden for the run
@@ -136,10 +153,15 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::buildMenus() {
   QMenu* file = menuBar()->addMenu(tr("&File"));
   file->addAction(tr("&Open..."), QKeySequence::Open, this, &MainWindow::openDialog);
+  file->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
+  // Windows has no key of its own for Save As
+  file->addAction(tr("Save &As..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), this, &MainWindow::saveAs);
   file->addSeparator();
   file->addAction(tr("Save &Image..."), QKeySequence(Qt::CTRL | Qt::Key_E), m_imageSaver, &ImageSaver::saveDialog);
   file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
+
+  buildEditMenu(menuBar()->addMenu(tr("&Edit")));
 
   QMenu* view = menuBar()->addMenu(tr("&View"));
   view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_session->frameScene(); });
@@ -152,6 +174,112 @@ void MainWindow::buildMenus() {
   QMenu* debug = menuBar()->addMenu(tr("&Debug"));
   debug->addAction(tr("&Stall the render thread for %1 s").arg(kStallTest.count()), this,
                    [this] { m_viewport->viewport().stall(kStallTest); });
+  debug->addAction(tr("&Time an edit"), this, [this] { timeEdit(); });
+}
+
+void MainWindow::buildEditMenu(QMenu* menu) {
+  m_undo = menu->addAction(tr("&Undo"), QKeySequence::Undo, this, [this] { m_session->undo(); });
+  m_redo = menu->addAction(tr("&Redo"), this, [this] { m_session->redo(); });
+  m_redo->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)});
+}
+
+void MainWindow::documentChanged() {
+  const std::string name = m_session->documentName();
+  setWindowTitle(name.empty() ? QApplication::applicationName() :
+                                tr("%1[*] - %2").arg(QString::fromStdString(name), QApplication::applicationName()));
+  setWindowModified(m_session->modified());
+  if(m_undo) {
+    const doc::History& history = m_session->history();
+    m_undo->setEnabled(history.canUndo());
+    m_undo->setText(history.canUndo() ? tr("&Undo %1").arg(QString::fromStdString(history.undoLabel())) : tr("&Undo"));
+    m_redo->setEnabled(history.canRedo());
+    m_redo->setText(history.canRedo() ? tr("&Redo %1").arg(QString::fromStdString(history.redoLabel())) : tr("&Redo"));
+  }
+  m_scenePanel->refresh();
+}
+
+bool MainWindow::save() {
+  const std::filesystem::path& path = m_session->scenePath();
+  if(path.empty())
+    return saveAs();
+  if(const std::string error = m_session->save(path); !error.empty()) {
+    QMessageBox::warning(this, tr("Save"), QString::fromStdString(error));
+    return false;
+  }
+  return true;
+}
+
+bool MainWindow::saveAs() {
+  // its scene file; else beside the glTF it came from, named as it is; else where the last was saved
+  QSettings             settings;
+  std::filesystem::path start = m_session->scenePath();
+  if(start.empty() && !m_session->openedPath().empty())
+    start = std::filesystem::path(m_session->openedPath()).replace_extension(kSceneExtension);
+  QString chosen = QFileDialog::getSaveFileName(this, tr("Save scene"),
+                                                start.empty() ? settings.value(kSaveFolderKey).toString() :
+                                                                QString::fromStdWString(start.wstring()),
+                                                tr("Figure Viewer scenes (*.fvscene)"));
+  if(chosen.isEmpty())
+    return false;
+  if(!chosen.endsWith(QString::fromLatin1(kSceneExtension), Qt::CaseInsensitive))
+    chosen += QString::fromLatin1(kSceneExtension);
+  settings.setValue(kSaveFolderKey, QFileInfo(chosen).absolutePath());
+  if(const std::string error = m_session->save(std::filesystem::path(chosen.toStdWString())); !error.empty()) {
+    QMessageBox::warning(this, tr("Save"), QString::fromStdString(error));
+    return false;
+  }
+  return true;
+}
+
+bool MainWindow::settleChanges() {
+  if(m_unattended || !m_session->modified())
+    return true;
+  const QString name = QString::fromStdString(m_session->documentName());
+  const auto answer = QMessageBox::warning(this, QApplication::applicationName(),
+                                           tr("%1 has changes that aren't saved. Save them?").arg(name),
+                                           QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+  if(answer == QMessageBox::Save)
+    return save();
+  return answer == QMessageBox::Discard;
+}
+
+bool MainWindow::timeEdit() {
+  const doc::Scene& scene = *m_session->document().scene;
+  const doc::Prop*  prop  = scene.find(m_session->selected());
+  for(size_t i = 0; !prop && i < scene.props.size(); ++i)
+    if(scene.props[i].model && doc::drawn(scene, scene.props[i]))
+      prop = &scene.props[i];
+  if(!prop)
+    return false;
+  scene::Transform placement = prop->placement;
+  placement.translation.y += kTimingNudge;
+  LOGI("Timing an edit: %s moved up\n", prop->name.c_str());
+  m_session->setPlacement(prop->id, placement);
+  return true;
+}
+
+void MainWindow::timeEditOnceDrawn() {
+  m_timingStep = 0;
+  connect(&m_timingTimer, &QTimer::timeout, this, [this] {
+    if(m_session->sceneInfo().loading)
+      return;  // the scene, or the edit, is still on its way
+    switch(m_timingStep++) {
+      case 0:
+        if(!timeEdit()) {
+          LOGE("Timing an edit: there is no prop to move\n");
+          close();
+        }
+        break;
+      case 1:
+        LOGI("Timing an edit: %s\n", m_session->history().undoLabel().c_str());
+        m_session->undo();
+        break;
+      default:
+        m_timingTimer.stop();
+        close();
+    }
+  });
+  m_timingTimer.start(kTimingPollMs);
 }
 
 void MainWindow::buildFrameMenu(QMenu* menu) {
@@ -193,13 +321,15 @@ void MainWindow::showUnattended() {
 }
 
 void MainWindow::openDialog() {
+  if(!settleChanges())
+    return;
   QSettings     settings;
   const QString path = QFileDialog::getOpenFileName(
-      this, tr("Open"), settings.value("open/folder").toString(),
+      this, tr("Open"), settings.value(kOpenFolderKey).toString(),
       tr("Scenes and models (*.gltf *.glb *.fvscene);;glTF (*.gltf *.glb);;Figure Viewer scenes (*.fvscene)"));
   if(path.isEmpty())
     return;
-  settings.setValue("open/folder", QFileInfo(path).absolutePath());
+  settings.setValue(kOpenFolderKey, QFileInfo(path).absolutePath());
   open(path);
 }
 

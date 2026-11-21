@@ -40,9 +40,14 @@ class Device;
 /// Made in steps, so the caller decides how the data travels and on which queue and thread the work
 /// runs (SceneBuilder): create() makes the buffers and lists what goes into them, the caller copies
 /// that in, recordBuilds() records the builds, and built() follows once they have run. Built whole
-/// for now; an editor's incremental updates come with the scene store's port.
+/// for now, but for its textures, which a scene built after it with the same images takes as they are
+/// (an edit that moves props): an editor's incremental updates come with the scene store's port.
 class GpuScene {
 public:
+  /// Its materials' images on the GPU and the set they are read through: shared by the scenes that
+  /// read them, and freed with the last
+  struct Textures;
+
   struct Stats {
     uint64_t triangles         = 0;  ///< as traced: a part placed twice counts twice
     uint32_t parts             = 0;
@@ -80,11 +85,14 @@ public:
   /// Makes the scene's buffers and acceleration structures, and lists in `uploads` what must be
   /// copied into them before the builds run: the parts' geometry, which points into `scene` (it must
   /// live until then), and the tables, which point into this object (until built()).
+  /// @param reuse the textures of a scene built before (textures()), taken in place of its own where
+  ///              they hold every one of `scene`'s images; none to make its own
   /// @return what went wrong, for the user; empty on success, with nothing left made on a failure
-  [[nodiscard]] std::string create(const Device&             device,
-                                   nvvk::ResourceAllocator&  alloc,
-                                   const scene::RenderScene& scene,
-                                   std::vector<Upload>&      uploads);
+  [[nodiscard]] std::string create(const Device&                   device,
+                                   nvvk::ResourceAllocator&        alloc,
+                                   const scene::RenderScene&       scene,
+                                   std::vector<Upload>&            uploads,
+                                   std::shared_ptr<const Textures> reuse = {});
   /// Records every BLAS's and the TLAS's build into `cmd`, which runs after the copies of the uploads
   /// on the same queue
   void recordBuilds(VkCommandBuffer cmd);
@@ -104,8 +112,10 @@ public:
   uint32_t        emitterCount() const { return m_emitterCount; }
   VkDeviceAddress instanceEmitters() const { return m_instanceEmitters.address; }
   /// Its textures' set (scene_textures.hpp)
-  VkDescriptorSet textureSet() const { return m_textureSet; }
-  const Stats&    stats() const { return m_stats; }
+  VkDescriptorSet textureSet() const;
+  /// Its textures, for a scene built after it to take (create's `reuse`)
+  std::shared_ptr<const Textures> textures() const { return m_textures; }
+  const Stats&                    stats() const { return m_stats; }
 
   /// Whether it has strand hair that settles (RenderScene::settling): its points, the cage its ribbons
   /// are drawn over, and BLASes of their own built again once it has settled (StrandSettlePass)
@@ -132,11 +142,8 @@ private:
   nvvk::Buffer m_positions, m_normals, m_texCoords, m_tangents, m_indices, m_parts, m_materials, m_instances;
   nvvk::Buffer m_lights, m_emitters, m_instanceEmitters;
   uint32_t     m_lightCount = 0, m_emitterCount = 0;
-  std::vector<nvvk::Image>                 m_images;
-  VkSampler                                m_sampler       = VK_NULL_HANDLE;
-  VkDescriptorSetLayout                    m_textureLayout = VK_NULL_HANDLE;
-  VkDescriptorPool                         m_texturePool   = VK_NULL_HANDLE;
-  VkDescriptorSet                          m_textureSet    = VK_NULL_HANDLE;
+  std::shared_ptr<const Textures>          m_textures;
+  bool                                     m_madeTextures = false;  // its own, which its build makes readable
   std::vector<nvvk::AccelerationStructure> m_blases;
   nvvk::AccelerationStructure              m_tlas;
   nvvk::Buffer                             m_scratch;  // the builds', until built(); kept for a settle's

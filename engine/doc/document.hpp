@@ -2,6 +2,7 @@
 
 #include "engine/scene/model.hpp"
 #include "engine/scene/stage.hpp"
+#include "engine/scene/transform.hpp"
 
 #include <glm/glm.hpp>
 
@@ -13,24 +14,52 @@
 
 namespace fv::doc {
 
-/// A thing in the scene: so far a model read from a file, standing where its transform puts it, its
-/// nodes as its pose has them.
+/// A prop's parent when it stands in the world (ids start at 1)
+inline constexpr uint32_t kNoParent = 0;
+
+/// A thing in the scene, as a scene file lists it: a model read from a file or a DAZ asset, a light,
+/// a camera, or a group that others stand in. It stands where its placement puts it in its parent,
+/// its nodes as its pose has them.
 struct Prop {
-  uint32_t                            id = 0;  ///< the scene's own, never reused
-  std::string                         name;
-  std::filesystem::path               source;  ///< the file it was read from
-  std::shared_ptr<const scene::Model> model;   ///< as read, shared by every version that has it
-  glm::mat4                           toWorld = glm::mat4(1.0f);
+  /// What it is (a scene file's kinds, in io::SceneProp::Kind's order): a glTF model; a DAZ asset (a
+  /// figure, a character, a set, a vehicle); or what has no geometry of its own
+  enum class Kind { Model, Daz, Camera, Light, Group };
+
+  uint32_t              id     = 0;          ///< the scene's own, never reused
+  uint32_t              parent = kNoParent;  ///< the prop it stands in, by id
+  Kind                  kind   = Kind::Model;
+  std::string           kindName;  ///< as a scene file names it ("model", "character", "set", "light", ...)
+  std::string           name;
+  std::filesystem::path source;  ///< the file it was read from
+  /// As read, shared by every version that has it. None: nothing to draw (a camera, a group), not
+  /// read yet (it was hidden when the scene was opened: the session reads it once it is shown), or
+  /// not readable (the session said why)
+  std::shared_ptr<const scene::Model> model;
+  scene::Transform                    placement;     ///< in its parent
+  bool                                shown = true;  ///< its own: drawn when it and every prop it stands in are shown
   scene::NodePose                     pose;  ///< each node's transform in its parent; none: as the file has them
   bool settleHair = false;  ///< its dForce strand hair settles under gravity as it is drawn (a scene file's dForce on)
+  std::string fileId;  ///< its record's id in the scene file ("p:3"), which a save writes over; empty for one no file has
 };
 
-/// What is in the scene: its props. Never changed once made: an edit makes a new version that shares
-/// what it leaves alone (a prop's model is shared, not copied), so a version handed to another thread
-/// stays as it was, and comparing two versions' pointers says whether anything changed.
+/// What is in the scene: its props, a parent before or after its children. Never changed once made: an
+/// edit makes a new version that shares what it leaves alone (a prop's model is shared, not copied),
+/// so a version handed to another thread stays as it was, and comparing two versions' pointers says
+/// whether anything changed.
 struct Scene {
   std::vector<Prop> props;
+
+  /// The prop of `id`; none when it has none
+  const Prop* find(uint32_t id) const;
 };
+
+/// Where `prop` stands in the world: its placement through its parents' (a loop of parents is cut
+/// where it closes)
+glm::mat4 toWorld(const Scene& scene, const Prop& prop);
+/// Whether `prop` is drawn: it and every prop it stands in are shown
+bool drawn(const Scene& scene, const Prop& prop);
+/// A new version of `scene` with `prop` in place of the one of its id, sharing the rest
+std::shared_ptr<const Scene> withProp(const Scene& scene, const Prop& prop);
 
 /// The scene being worked on, as Figure Viewer saves it: its stage (the view, the look, the light),
 /// which isn't an undo step, and the version of what is in it.

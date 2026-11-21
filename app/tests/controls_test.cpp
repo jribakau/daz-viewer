@@ -170,3 +170,26 @@ TEST_F(ControlsTest, AButtonClickedIsTheOneShownPressed) {
   controls.refresh();
   EXPECT_FALSE(buttons[1]->isChecked());
 }
+
+TEST_F(ControlsTest, AVectorsBoxTypedIntoChangesItsPartAlone) {
+  // the Scene tab's position
+  glm::vec3 value(1.0f, 2.0f, 3.0f);
+  int       sets = 0;
+  controls.vector(
+      form, "Position", {}, Range{.min = -10.0, .max = 10.0, .step = 1.0, .decimals = 0}, [&] { return value; },
+      [&](glm::vec3 v) {
+        value = v;
+        ++sets;
+        controls.refresh();
+      });
+  controls.refresh();
+  const auto boxes = panel.findChildren<QAbstractSpinBox*>();
+  ASSERT_EQ(boxes.size(), 3);
+  EXPECT_EQ(boxes[1]->text(), "2");
+  typeInto(boxes[1], "5");
+  EXPECT_EQ(value, glm::vec3(1.0f, 5.0f, 3.0f));
+  EXPECT_EQ(sets, 1);
+  value = glm::vec3(7.0f);  // changed under it
+  controls.refresh();
+  EXPECT_EQ(boxes[2]->text(), "7");
+}

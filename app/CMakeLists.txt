@@ -8,6 +8,7 @@ qt_add_executable(figure_viewer WIN32
   light_presets.cpp light_presets.hpp
   main_window.cpp main_window.hpp
   render_panel.cpp render_panel.hpp
+  scene_panel.cpp scene_panel.hpp
   section.cpp section.hpp
   sidebar.cpp sidebar.hpp
   stage_panels.cpp stage_panels.hpp

@@ -29,6 +29,7 @@ fv_module(scene
     scene/strands.cpp scene/strands.hpp
     scene/subdivision.cpp scene/subdivision.hpp
     scene/tangents.cpp scene/tangents.hpp
+    scene/transform.hpp
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
@@ -47,7 +48,7 @@ fv_module(io
   DEPS fv_scene
   PRIVATE_DEPS fv_core fastgltf fastgltf::simdjson nlohmann_json nvpro2::nvimageformats stb zlibstatic)
 fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_file_test.cpp io/tests/tiff_test.cpp
-  DEPS fv_io nvpro2::nvimageformats stb zlibstatic)
+  DEPS fv_io nlohmann_json nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/shaders/local_exposure.slang
@@ -134,8 +135,9 @@ fv_test(daz
 
 # The document being worked on, as it is saved: plain data, no GPU, no files
 fv_module(doc
-  SOURCES doc/document.hpp
+  SOURCES doc/document.cpp doc/document.hpp doc/history.cpp doc/history.hpp
   DEPS fv_scene)
+fv_test(doc SOURCES doc/tests/document_test.cpp doc/tests/history_test.cpp DEPS fv_doc)
 
 # The session: the document on the UI thread, the files it opens (on a loader of its own) and the
 # camera's controls, and what it sends a display to draw (render::Viewport, through the app). No GPU:
@@ -146,4 +148,4 @@ fv_module(session
     session/session.cpp session/session.hpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/session_test.cpp DEPS fv_session)
+fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/session_test.cpp DEPS fv_session fv_io)

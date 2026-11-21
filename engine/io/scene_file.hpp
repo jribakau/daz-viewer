@@ -6,9 +6,13 @@
 #include "engine/scene/surroundings.hpp"
 #include "engine/scene/look.hpp"
 #include "engine/scene/model.hpp"
+#include "engine/scene/stage.hpp"
+#include "engine/scene/transform.hpp"
 
+#include <expected>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -72,7 +76,9 @@ struct SceneProp {
   Kind                  kind = Kind::Group;
   std::string           kindName;                   ///< as the file names it ("figure", "set")
   std::string           name;                       ///< its percent-escapes decoded
+  bool                  visible = true;             ///< its own (the file's `visible`)
   bool                  shown   = true;             ///< it and every prop it stands in are visible
+  scene::Transform      transform;                  ///< in its parent, as the file gives it
   glm::mat4             toWorld = glm::mat4(1.0f);  ///< its transform through its parents'
   std::filesystem::path file;                       ///< a model's file, where it was found; empty when it wasn't
   std::string           asset;  ///< a DAZ asset's path in the content library, UTF-8 ("People/Genesis 9/…/Leyla 9.duf")
@@ -120,6 +126,10 @@ struct SceneProp {
   std::optional<Camera> camera;  ///< none for a prop that isn't a camera
 };
 
+/// A scene file whole, as it was read or written, kept so a save writes over it and keeps what this app
+/// doesn't read (writeSceneFile)
+struct SceneJson;
+
 /// What the native app takes from a Figure Viewer scene file (.fvscene) so far: its free view, what it
 /// changes of the look and the lighting, and its props. What else the file asks for that isn't drawn
 /// yet is listed in `notes`.
@@ -132,6 +142,7 @@ struct SceneFile {
   Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
   std::vector<std::string>         notes;         ///< what isn't drawn yet, a line each, for the log
   std::string                      error;         ///< empty on success
+  std::shared_ptr<const SceneJson> json;          ///< the file whole, for a save to write over
 
   bool ok() const { return error.empty(); }
 };
@@ -140,12 +151,40 @@ struct SceneFile {
 /// through (`view.active`) or its free camera (`view.free`: its position, target and lens: its focal
 /// length and depth of field), kept upright, the look (`raster`: the exposure, the tone map, the white
 /// balance and the grade, the app's warmth taken into the white balance) and the lighting
-/// (`lighting`: the environment and the sun; `raster.ground`). An HDR environment's file (`lighting.hdri`)
+/// (`lighting`: the environment and the sun; `raster.ground`, and this app's floor: `groundColor`,
+/// `groundRoughness`, `groundFade`). An HDR environment's file (`lighting.hdri`)
 /// is found where it says, or by its name beside the scene file or in an `hdri` folder there; the
 /// studio stands in for one that isn't. Its props (`props`) are listed with their transforms through
 /// their parents and their files (a file that has moved with the scene is found: findMoved), a light's
 /// light and a camera's lens.
 [[nodiscard]] SceneFile readSceneFile(const std::filesystem::path& path);
+
+/// What a scene file is written from (writeSceneFile)
+struct SceneSave {
+  /// The file as it was read (SceneFile::json) or last written, written over: what this app doesn't
+  /// read of it stays as it is. None for a new file.
+  std::shared_ptr<const SceneJson> original;
+  scene::Stage                     stage;  ///< the view, the look and the surroundings
+  /// The look, the surroundings and the view as `original` gives them (as they stood once it was read
+  /// or written): a value the same in both isn't written over, so one the file has that this app stood
+  /// another in for (a tone map it doesn't draw, a sky) stays as the file had it. None: all of it is
+  /// written.
+  std::optional<scene::Look>         wasLook;
+  std::optional<scene::Surroundings> wasSurroundings;
+  std::optional<scene::CameraView>   wasView;
+  /// The props, in the order written. Each goes over its record in `original` (the n-th of an id over
+  /// the n-th record of that id), its visibility and transform written where they differ from the
+  /// record's; one the original hasn't is a new record of its id, kind, name, parent, visibility,
+  /// transform and model file. A record no prop is written over is left out.
+  std::vector<SceneProp> props;
+};
+
+/// Writes a .fvscene (the app's src/lib/scene/sceneFile.ts) to `path`, whole or not at all: into a file
+/// beside it first, which then takes its place. Over `save.original` where it has one, so the rest of
+/// that file is kept; a new file is version 3, its view the free view.
+/// @return what was written, the original of the next save; or what went wrong, for the user
+[[nodiscard]] std::expected<std::shared_ptr<const SceneJson>, std::string> writeSceneFile(const std::filesystem::path& path,
+                                                                                          const SceneSave& save);
 
 /// A file a scene file in `folder` names (`named`, UTF-8), as it was saved: where it says (beside the
 /// scene file when relative), or, moved with its folders, at the end of that path below `folder` or a

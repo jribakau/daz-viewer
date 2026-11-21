@@ -10,15 +10,23 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <format>
+#include <fstream>
 #include <limits>
 #include <unordered_map>
 
 namespace fv::io {
 
+// kept in the order the file has its keys, so a file written over keeps it (and its diff stays small)
+using Json = nlohmann::ordered_json;
+
+struct SceneJson {
+  Json json;
+};
+
 namespace {
 
-using Json = nlohmann::json;
 using scene::Environment;
 using scene::Ground;
 using scene::Sun;
@@ -40,6 +48,10 @@ constexpr float kWidestCone = 1.57079633f;
 // "#rrggbb": the hash, then two hex digits a channel
 constexpr size_t kHexColorLength = 7;
 constexpr int    kHexBase        = 16;
+constexpr int    kHexDigits      = 6;
+// A file's rotation angles (`e`) are its quaternion's when the two turns' quaternions are this close
+// (1 - |dot|): within a sixth of a degree, past a saved float's rounding and too little to see
+constexpr float kSameRotation = 1e-6f;
 // what a material edit's alphaMode names, as the renderer has it ("hash" is a stochastic cut, which
 // is how the renderer draws a blend's strands)
 constexpr std::pair<std::string_view, scene::Material::Alpha> kAlphaModes[] = {{"opaque", scene::Material::Alpha::Opaque},
@@ -315,6 +327,12 @@ void readSurroundings(const Json& file, const std::filesystem::path& folder, Sce
     noteLightNotDrawn(*lighting, raster, out);
   }
 
+  if(raster) {
+    // the floor as the Light tab leaves it (this app's: the old app's floor was its own)
+    readColor(out.surroundings, *raster, "groundColor", &Surroundings::ground, &Ground::color);
+    readNumber(out.surroundings, *raster, "groundRoughness", &Surroundings::ground, &Ground::roughness, 0.0f, 1.0f);
+    readNumber(out.surroundings, *raster, "groundFade", &Surroundings::ground, &Ground::fade, 0.0f, kAnyNumber);
+  }
   using Mode             = Ground::Mode;
   const std::string mode = raster ? stringOf(member(*raster, "ground")) : std::string();
   if(mode.empty())
@@ -350,19 +368,24 @@ std::string unescaped(const std::string& text) {
 }
 
 // A prop's transform in its parent: translation, rotation (a quaternion, x y z w) and scale, each as
-// it was when the file gives none
-glm::mat4 transformOf(const Json* transform) {
+// it was when the file gives none; its rotation's angles (`e`) as the file gives them where they are
+// that rotation, else worked out from it
+scene::Transform transformOf(const Json* transform) {
+  scene::Transform out;
   if(!transform)
-    return glm::mat4(1.0f);
-  const glm::vec3 t = vec3Of(member(*transform, "t")).value_or(glm::vec3(0.0f));
-  const glm::vec3 s = vec3Of(member(*transform, "s")).value_or(glm::vec3(1.0f));
-  glm::quat       r(1.0f, 0.0f, 0.0f, 0.0f);
+    return out;
+  out.translation = vec3Of(member(*transform, "t")).value_or(glm::vec3(0.0f));
+  out.scale       = vec3Of(member(*transform, "s")).value_or(glm::vec3(1.0f));
+  glm::quat r(1.0f, 0.0f, 0.0f, 0.0f);
   if(const Json* q = member(*transform, "r"); q && q->is_array() && q->size() == 4) {
     const auto x = numberOf(&(*q)[0]), y = numberOf(&(*q)[1]), z = numberOf(&(*q)[2]), w = numberOf(&(*q)[3]);
     if(x && y && z && w && glm::length(glm::vec4(*x, *y, *z, *w)) > 0.0f)
       r = glm::normalize(glm::quat(*w, *x, *y, *z));
   }
-  return glm::translate(glm::mat4(1.0f), t) * glm::mat4_cast(r) * glm::scale(glm::mat4(1.0f), s);
+  out.setRotation(r);
+  if(const auto e = vec3Of(member(*transform, "e")); e && std::abs(glm::dot(glm::quat(glm::radians(*e)), r)) >= 1.0f - kSameRotation)
+    out.eulerDeg = *e;
+  return out;
 }
 
 using Kind = SceneProp::Kind;
@@ -603,9 +626,11 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
       prop.light = readLight(member(record, "light"), prop.name, out.notes);
     if(prop.kind == Kind::Camera)
       prop.camera = readCamera(member(record, "camera"), prop.name, out.notes);
-    toParent.push_back(transformOf(member(record, "transform")));
+    prop.transform = transformOf(member(record, "transform"));
+    toParent.push_back(prop.transform.matrix());
     const Json* shown = member(record, "visible");
-    visible.push_back(!shown || !shown->is_boolean() || shown->get<bool>());
+    prop.visible      = !shown || !shown->is_boolean() || shown->get<bool>();
+    visible.push_back(prop.visible);
     out.props.push_back(std::move(prop));
   }
 
@@ -635,6 +660,260 @@ void noteTheRest(const Json& file, SceneFile& out) {
     if(const std::string kind = stringOf(member(*backdrop, "kind")); !kind.empty() && kind != "none")
       out.notes.push_back(std::format("its backdrop ({}) isn't drawn yet", kind));
   }
+}
+
+// ---- Writing: each part beside where it is read, under the same keys
+
+// Whole numbers a JSON number holds exactly, as a double does (JavaScript's safe integers): 2^53
+constexpr double kExactWhole = 9007199254740992.0;
+// Room for a float's shortest decimal ("-1.17549435e-38")
+constexpr size_t kFloatChars = 32;
+// The file's indent, as the app's JSON.stringify(scene, null, 2) wrote it
+constexpr int kIndent = 2;
+// Beside the file, while it is written: then it takes the file's place
+constexpr char kSavingSuffix[] = ".saving";
+
+// `value` as the shortest decimal that reads back as it (0.65, not 0.6499999761581421), a whole one as
+// a whole number, as the app's JSON.stringify wrote them; null for one that isn't a number
+Json numberJson(float value) {
+  if(!std::isfinite(value))
+    return nullptr;
+  char       text[kFloatChars];
+  const auto written  = std::to_chars(text, text + kFloatChars, value);
+  double     shortest = 0.0;
+  std::from_chars(text, written.ptr, shortest);
+  if(shortest == std::trunc(shortest) && std::abs(shortest) < kExactWhole)
+    return int64_t(shortest);
+  return shortest;
+}
+Json vec3Json(const glm::vec3& v) {
+  return Json::array({numberJson(v.x), numberJson(v.y), numberJson(v.z)});
+}
+// A linear colour as "#rrggbb", sRGB (hexColorOf's)
+Json hexJson(const glm::vec3& linear) {
+  return std::format("#{:0{}x}", scene::srgbFromLinear(linear), kHexDigits);
+}
+// A path as the app wrote one: whole, UTF-8, with forward slashes
+Json pathJson(const std::filesystem::path& path) {
+  const std::u8string text = path.generic_u8string();
+  return std::string(text.begin(), text.end());
+}
+// `name` as unescaped() reads it back
+std::string escaped(const std::string& name) {
+  std::string out;
+  for(const char c : name)
+    out += c == '%' ? std::string("%25") : std::string(1, c);
+  return out;
+}
+
+// `object`'s `key`, made an object if it is anything else
+Json& objectIn(Json& object, const char* key) {
+  if(!object.is_object())
+    object = Json::object();
+  Json& at = object[key];
+  if(!at.is_object())
+    at = Json::object();
+  return at;
+}
+
+// What changed of a part of the stage (`now`) since `was`, written to the file's `section` (its
+// `lighting`, its `raster`), which is made once something goes in it: each value that isn't as it was,
+// every one without a `was`
+template <class T>
+struct Changed {
+  const T&    now;
+  const T*    was;
+  Json&       file;
+  const char* section;
+
+  template <class F>
+  bool of(F T::* field) const {
+    return !was || !(now.*field == was->*field);
+  }
+  void put(const char* key, Json value) const { objectIn(file, section)[key] = std::move(value); }
+  void number(float T::* field, const char* key) const {
+    if(of(field))
+      put(key, numberJson(now.*field));
+  }
+  void flag(bool T::* field, const char* key) const {
+    if(of(field))
+      put(key, now.*field);
+  }
+  void color(glm::vec3 T::* field, const char* key) const {
+    if(of(field))
+      put(key, hexJson(now.*field));
+  }
+  /// `name` gives the file's name of the field's value
+  template <class F, class Name>
+  void named(F T::* field, const char* key, Name name) const {
+    if(of(field))
+      put(key, name(now.*field));
+  }
+};
+
+// The look into the file's `raster` (readLook's): a field the look gains is a line here
+void writeLook(const scene::Look& look, const scene::Look* was, Json& file) {
+  using Look = scene::Look;
+  const Changed<Look> changed{look, was, file, "raster"};
+  changed.named(&Look::toneMap, "toneMap",
+                [](Look::ToneMap map) { return map == Look::ToneMap::Aces ? "aces" : "neutral"; });
+  if(changed.of(&Look::exposure)) {
+    changed.put("exposure", numberJson(look.exposure));
+    changed.put("exposureMode", "simple");  // the exposure this app has
+  }
+  if(changed.of(&Look::whiteBalanceK)) {
+    changed.put("whiteBalance", numberJson(look.whiteBalanceK));
+    // the app's warmth, a shift on top of it, is in the white balance here: none is left over it
+    if(const Json* grade = member(objectIn(file, "raster"), "grade"); grade && member(*grade, "warmth"))
+      objectIn(objectIn(file, "raster"), "grade")["warmth"] = 0;
+  }
+  changed.number(&Look::tint, "tint");
+  changed.number(&Look::contrast, "contrast");
+  changed.number(&Look::saturation, "saturation");
+  changed.number(&Look::vignette, "vignette");
+  changed.number(&Look::bloom, "bloom");
+  changed.number(&Look::bloomStar, "star");
+  changed.number(&Look::liftShadows, "localShadows");
+  changed.number(&Look::holdHighlights, "localHighlights");
+  if(changed.of(&Look::vibrance))
+    objectIn(objectIn(file, "raster"), "grade")["vibrance"] = numberJson(look.vibrance);
+}
+
+// What surrounds the scene into the file's `lighting` and its `raster`'s ground (readSurroundings')
+void writeSurroundings(const Surroundings& now, const Surroundings* was, Json& file) {
+  using Background = Environment::Background;
+  const Changed<Environment> environment{now.environment, was ? &was->environment : nullptr, file, "lighting"};
+  if(environment.of(&Environment::source) || environment.of(&Environment::image)) {
+    constexpr const char* kSources[] = {"studio", "plain", "none", "hdr"};  // Environment::Source's, in its order
+    environment.put("envSource", kSources[size_t(now.environment.source)]);
+    if(!now.environment.image.empty())
+      environment.put("hdri", pathJson(now.environment.image));
+  }
+  environment.number(&Environment::intensity, "envIntensity");
+  environment.number(&Environment::rotationDeg, "envRotation");
+  environment.color(&Environment::plainColor, "plainColor");
+  environment.named(&Environment::background, "background", [](Background background) {
+    return background == Background::Environment ? "environment" :
+           background == Background::Blurred     ? "blurred" :
+                                                   "color";
+  });
+  environment.number(&Environment::blur, "backgroundBlur");
+  environment.color(&Environment::backgroundColor, "backgroundColor");
+
+  const Changed<Sun> sun{now.sun, was ? &was->sun : nullptr, file, "lighting"};
+  sun.flag(&Sun::on, "sunEnabled");
+  sun.number(&Sun::intensity, "sunIntensity");
+  sun.number(&Sun::azimuthDeg, "sunAzimuth");
+  sun.number(&Sun::elevationDeg, "sunElevation");
+  sun.color(&Sun::color, "sunColor");
+  sun.number(&Sun::softness, "sunShadowSoftness");
+
+  using Mode = Ground::Mode;
+  const Changed<Ground> ground{now.ground, was ? &was->ground : nullptr, file, "raster"};
+  ground.named(&Ground::mode, "ground", [](Mode mode) {
+    return mode == Mode::Floor ? "floor" : mode == Mode::Water ? "water" : mode == Mode::Catcher ? "catcher" : "off";
+  });
+  ground.color(&Ground::color, "groundColor");
+  ground.number(&Ground::roughness, "groundRoughness");
+  ground.number(&Ground::fade, "groundFade");
+}
+
+// The view as the file's free view (readView's), where it isn't as it was: this app doesn't look
+// through a camera prop, so the file then doesn't either
+void writeView(const scene::CameraView& view, const scene::CameraView* was, Json& file) {
+  if(was && view == *was)
+    return;
+  Json& out             = objectIn(file, "view");
+  out["active"]         = nullptr;
+  Json& free            = objectIn(out, "free");
+  free["position"]      = vec3Json(view.eye);
+  free["target"]        = vec3Json(view.target);
+  free["up"]            = vec3Json(glm::vec3(0.0f, 1.0f, 0.0f));  // upright, as it is kept
+  Json& lens            = objectIn(free, "lens");
+  lens["focalLength"]   = numberJson(view.lens.focalLengthMm);
+  lens["dof"]           = view.lens.depthOfField;
+  lens["fStop"]         = numberJson(view.lens.fStop);
+  lens["focusMode"]     = view.lens.focus == scene::Lens::Focus::Target ? "target" : "manual";
+  lens["focusDistance"] = numberJson(view.lens.focusDistanceM);
+  lens["blades"]        = view.lens.blades;
+  lens["bladeRotation"] = numberJson(view.lens.bladeRotationDeg);
+}
+
+// A prop's transform as the file has one (transformOf's): its rotation as a quaternion, x y z w, and
+// as its angles
+void writeTransform(const scene::Transform& transform, Json& out) {
+  out["t"]           = vec3Json(transform.translation);
+  const glm::quat& r = transform.rotation;
+  out["r"]           = Json::array({numberJson(r.x), numberJson(r.y), numberJson(r.z), numberJson(r.w)});
+  out["e"]           = vec3Json(transform.eulerDeg);
+  out["s"]           = vec3Json(transform.scale);
+}
+
+// A record for a prop the file hasn't yet, its keys in the order the app wrote them
+Json newRecord(const SceneProp& prop) {
+  Json record       = Json::object();
+  record["id"]      = prop.id;
+  record["kind"]    = prop.kindName;
+  record["name"]    = escaped(prop.name);
+  record["parent"]  = prop.parent.empty() ? Json(nullptr) : Json(prop.parent);
+  record["visible"] = prop.visible;
+  writeTransform(prop.transform, record["transform"]);
+  if(!prop.file.empty()) {
+    std::string format = prop.file.extension().string();
+    std::ranges::transform(format, format.begin(),
+                           [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
+    Json source      = Json::object();
+    source["path"]   = pathJson(prop.file);
+    source["rel"]    = nullptr;
+    source["format"] = format.empty() ? format : format.substr(1);  // without its dot
+    record["source"] = std::move(source);
+  }
+  if(prop.kind == SceneProp::Kind::Model)
+    objectIn(record, "model")["materials"] = Json::object();
+  return record;
+}
+
+// The props over the file's records (readProps'), each over the next record of its id
+void writeProps(const std::vector<SceneProp>& props, Json& file) {
+  std::unordered_map<std::string, std::vector<Json>> records;  // each id's, in order
+  if(const Json* before = member(file, "props"); before && before->is_array())
+    for(const Json& record : *before)
+      if(record.is_object())
+        records[stringOf(member(record, "id"))].push_back(record);
+  std::unordered_map<std::string, size_t> taken;  // of each id's records
+  Json                                    out = Json::array();
+  for(const SceneProp& prop : props) {
+    std::vector<Json>& ofId = records[prop.id];
+    const size_t       n    = taken[prop.id]++;
+    if(n >= ofId.size()) {
+      out.push_back(newRecord(prop));
+      continue;
+    }
+    Json&       record = ofId[n];
+    const Json* shown  = member(record, "visible");
+    if((!shown || !shown->is_boolean() || shown->get<bool>()) != prop.visible)
+      record["visible"] = prop.visible;
+    if(transformOf(member(record, "transform")) != prop.transform)
+      writeTransform(prop.transform, objectIn(record, "transform"));
+    out.push_back(std::move(record));
+  }
+  file["props"] = std::move(out);
+}
+
+// The file to write: the original with the save's parts over it, or a new one
+Json sceneJson(const SceneSave& save) {
+  Json file = save.original ? save.original->json : Json::object();
+  if(!file.is_object())
+    file = Json::object();
+  if(!save.original) {
+    file["version"] = kSceneVersion;
+    file["app"]     = "Figure Viewer";
+  }
+  writeProps(save.props, file);
+  writeView(save.stage.view, save.wasView ? &*save.wasView : nullptr, file);
+  writeSurroundings(save.stage.surroundings, save.wasSurroundings ? &*save.wasSurroundings : nullptr, file);
+  writeLook(save.stage.look, save.wasLook ? &*save.wasLook : nullptr, file);
+  return file;
 }
 
 }  // namespace
@@ -743,7 +1022,35 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
   readProps(json, folder, out);
   readActiveCamera(json, out);
   noteTheRest(json, out);
+  out.json = std::make_shared<const SceneJson>(SceneJson{std::move(json)});
   return out;
+}
+
+std::expected<std::shared_ptr<const SceneJson>, std::string> writeSceneFile(const std::filesystem::path& path, const SceneSave& save) {
+  auto              written = std::make_shared<SceneJson>(SceneJson{sceneJson(save)});
+  const std::string text    = written->json.dump(kIndent, ' ', false, Json::error_handler_t::replace);
+  const std::string name    = path.filename().string();
+
+  // whole or not at all: beside it first, then in its place, so a failure leaves the file as it was
+  std::filesystem::path saving = path;
+  saving += kSavingSuffix;
+  std::error_code ignored;
+  {
+    std::ofstream out(saving, std::ios::binary | std::ios::trunc);
+    out.write(text.data(), std::streamsize(text.size()));
+    out.close();
+    if(!out) {
+      std::filesystem::remove(saving, ignored);
+      return std::unexpected(std::format("{} couldn't be written in {}", name, path.parent_path().string()));
+    }
+  }
+  std::error_code failed;
+  std::filesystem::rename(saving, path, failed);
+  if(failed) {
+    std::filesystem::remove(saving, ignored);
+    return std::unexpected(std::format("{} couldn't be written: {}", name, failed.message()));
+  }
+  return written;
 }
 
 }  // namespace fv::io

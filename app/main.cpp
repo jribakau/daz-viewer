@@ -42,7 +42,10 @@ int main(int argc, char* argv[]) {
                                      "With --smoke: at its end, save the picture to <file> (.png, .jpg or .exr) as File > "
                                      "Save Image does, and close once it is written. Give it again to save more.",
                                      "file");
-  parser.addOptions({validation, smoke, sceneFile, saveImage});
+  const QCommandLineOption timeEdit("time-edit",
+                                    "Once the scene opened is drawn, move a prop up a centimetre and undo it, each drawn, "
+                                    "then close: the log says how long each took (Debug › Time an edit).");
+  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -82,6 +85,8 @@ int main(int argc, char* argv[]) {
       return stopWith(error, &window);
     for(const QString& file : parser.values(sceneFile))
       window.open(file);
+    if(parser.isSet(timeEdit))
+      window.timeEditOnceDrawn();
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {
       fv::app::ImageSaver& saver = window.imageSaver();
       const QStringList    files = parser.values(saveImage);

@@ -81,9 +81,10 @@ void SceneBuilder::deinit() {
     vkDestroySemaphore(dev, m_timeline, nullptr);
   if(m_pool)
     vkDestroyCommandPool(dev, m_pool, nullptr);  // frees its command buffers too
-  m_timeline  = VK_NULL_HANDLE;
-  m_pool      = VK_NULL_HANDLE;
-  m_buildCmd  = VK_NULL_HANDLE;
+  m_timeline = VK_NULL_HANDLE;
+  m_pool     = VK_NULL_HANDLE;
+  m_buildCmd = VK_NULL_HANDLE;
+  m_textures.reset();  // the scenes drawn hold theirs
   m_nextSlot  = 0;
   m_submitted = 0;
   m_built     = 0;
@@ -111,7 +112,7 @@ std::string SceneBuilder::build(const scene::RenderScene& scene, GpuScene& into)
     return {};
   }
   std::vector<GpuScene::Upload> uploads;
-  if(std::string error = into.create(*m_device, *m_alloc, scene, uploads); !error.empty())
+  if(std::string error = into.create(*m_device, *m_alloc, scene, uploads, m_textures); !error.empty())
     return error;
   if(const VkResult r = upload(uploads); r != VK_SUCCESS)
     return fail("the scene's geometry could not be copied to the GPU", r);
@@ -132,7 +133,8 @@ std::string SceneBuilder::build(const scene::RenderScene& scene, GpuScene& into)
   // waiting here, on this thread, is the point: the render thread carries on drawing meanwhile
   if(r = waitFor(done); r != VK_SUCCESS)
     return fail("the scene's build failed on the GPU", r);
-  m_built = done;
+  m_built    = done;
+  m_textures = into.textures();
   into.built(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
   return {};
 }
