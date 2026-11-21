@@ -82,6 +82,15 @@ the JSON the file was read as, so what the app doesn't read is kept, and writes 
 was read: a field of the look is a line in `writeLook`, beside `readLook`. The Scene tab (`app/scene_panel.*`)
 lists and places props; File › Save, Save As and Edit › Undo, Redo are the main window's.
 
+The Library (`app/library_dock.*`, a dock of its own beside the viewport, View › Library) browses the content library by
+product or by file, by kind and by search, from `library::buildIndex` (`engine/library/*`): each content folder listed a
+level of folders at a time on `core::parallelFor`, its products from DAZ's install manifests (`Runtime/Support/*.dsx`), a
+file no manifest types by its head's `asset_info.type`, a file no manifest lists in its Vendor/Product folder's product;
+what was read is kept in the disk cache, so bump `kCacheVersion` (`library/index.cpp`) whenever the same files would be
+read otherwise. It indexes the first time it shows; its cards' pictures are decoded off the UI thread as they are drawn
+(`app/thumbnails.*`). A figure, a prop, a set or a light preset goes into the scene through `Session::addDazAsset`;
+`--add-daz <library path>` adds one in a smoke run, and `--library` shows the Library in one.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is

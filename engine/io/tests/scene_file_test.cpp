@@ -692,6 +692,8 @@ TEST(SceneFile, ANewFileHoldsItsPropsAndTheWholeStage) {
   save.props.push_back({.id = "p:1", .kind = Kind::Group, .kindName = "group", .name = "Rig 100%"});
   save.props.push_back(
       {.id = "p:2", .parent = "p:1", .kind = Kind::Model, .kindName = "model", .name = "chair", .visible = false, .file = model});
+  // a DAZ prop added from the library, by its library path; "prop" is one of the app's DAZ kinds
+  save.props.push_back({.id = "p:3", .kind = Kind::Daz, .kindName = "prop", .name = "Box", .asset = "Props/My Box!.duf"});
   save.props[0].transform.translation = {0, 0, -1};
   save.props[1].transform.setEuler({10, 20, 30});
   save.props[1].transform.scale    = glm::vec3(0.5f);
@@ -705,7 +707,9 @@ TEST(SceneFile, ANewFileHoldsItsPropsAndTheWholeStage) {
   EXPECT_EQ(file.view, stage.view);
   EXPECT_EQ(applied(file.look), stage.look);
   EXPECT_EQ(applied(file.surroundings), stage.surroundings);
-  ASSERT_EQ(file.props.size(), 2u);
+  ASSERT_EQ(file.props.size(), 3u);
+  EXPECT_EQ(file.props[2].kind, Kind::Daz);
+  EXPECT_EQ(file.props[2].asset, "Props/My Box!.duf");
   EXPECT_EQ(file.props[0].name, "Rig 100%");
   EXPECT_EQ(file.props[0].kind, Kind::Group);
   EXPECT_EQ(file.props[1].parent, "p:1");

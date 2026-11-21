@@ -2,6 +2,7 @@
 
 #include "app/folders.hpp"
 #include "app/image_saver.hpp"
+#include "app/library_dock.hpp"
 #include "app/render_panel.hpp"
 #include "app/scene_panel.hpp"
 #include "app/sidebar.hpp"
@@ -65,6 +66,7 @@ constexpr char  kSceneExtension[] = ".fvscene";
 // scene goes through anything), and how often an unattended run looks whether a draw is done
 constexpr float kTimingNudge  = 0.01f;
 constexpr int   kTimingPollMs = 100;
+constexpr int   kLibraryWidth = 560;  // px, the Library's before it is ever resized: four cards across
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -110,6 +112,15 @@ MainWindow::MainWindow(render::Device& device)
     QMetaObject::invokeMethod(this, &MainWindow::updateStatus, Qt::QueuedConnection);
   });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
+  m_library = new LibraryDock(this, [this](const std::string& file, library::Kind kind) {
+    // what a scene file names it: a figure a character, a set a set, anything else a DAZ prop
+    addDazAsset(QString::fromStdString(file), kind == library::Kind::Figure ? "character" :
+                                              kind == library::Kind::Set    ? "set" :
+                                                                              "prop");
+  });
+  m_library->setLibrary(contentLibrary(), contentCache());
+  addDockWidget(Qt::LeftDockWidgetArea, m_library);
+  resizeDocks({m_library}, {kLibraryWidth}, Qt::Horizontal);
   m_imageSaver = new ImageSaver(*this, m_viewport->viewport());
   buildMenus();
   documentChanged();
@@ -177,6 +188,10 @@ void MainWindow::buildMenus() {
   QAction* sidebar = m_sidebar->toggleViewAction();
   sidebar->setText(tr("&Sidebar"));
   view->addAction(sidebar);
+  QAction* library = m_library->toggleViewAction();
+  library->setText(tr("&Library"));
+  library->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
+  view->addAction(library);
 
   QMenu* debug = menuBar()->addMenu(tr("&Debug"));
   debug->addAction(tr("&Stall the render thread for %1 s").arg(kStallTest.count()), this,
@@ -321,10 +336,20 @@ void MainWindow::showUnattended() {
   // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
   m_renderPanel->useDefaults();
   m_sidebar->hide();
+  m_library->hide();
   setAttribute(Qt::WA_ShowWithoutActivating);
   setWindowFlag(Qt::WindowDoesNotAcceptFocus);
   show();
   lower();
+}
+
+void MainWindow::addDazAsset(const QString& file, const QString& kindName) {
+  m_session->addDazAsset(file.toStdString(), kindName.toStdString());
+  updateStatus();
+}
+
+void MainWindow::showLibrary() {
+  m_library->show();
 }
 
 void MainWindow::openDialog() {

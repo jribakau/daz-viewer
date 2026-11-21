@@ -392,7 +392,8 @@ using Kind = SceneProp::Kind;
 Kind kindOf(const std::string& name) {
   if(name == "model")
     return Kind::Model;
-  if(name == "figure" || name == "character" || name == "set" || name == "vehicle")
+  // the app's DAZ kinds (a "figure" before version 3 named each of them)
+  if(name == "figure" || name == "character" || name == "creature" || name == "set" || name == "vehicle" || name == "prop")
     return Kind::Daz;
   if(name == "camera")
     return Kind::Camera;
@@ -858,7 +859,14 @@ Json newRecord(const SceneProp& prop) {
   record["parent"]  = prop.parent.empty() ? Json(nullptr) : Json(prop.parent);
   record["visible"] = prop.visible;
   writeTransform(prop.transform, record["transform"]);
-  if(!prop.file.empty()) {
+  if(prop.kind == SceneProp::Kind::Daz && !prop.asset.empty()) {
+    // a DAZ asset by its path in the content library, as the app wrote one
+    Json source      = Json::object();
+    source["path"]   = nullptr;
+    source["rel"]    = prop.asset;  // read as it is (readProps)
+    source["format"] = "duf";
+    record["source"] = std::move(source);
+  } else if(!prop.file.empty()) {
     std::string format = prop.file.extension().string();
     std::ranges::transform(format, format.begin(),
                            [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });

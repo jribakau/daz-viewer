@@ -23,6 +23,7 @@ namespace fv::app {
 
 class CameraPanel;
 class ImageSaver;
+class LibraryDock;
 class LightPanel;
 class RenderPanel;
 class ScenePanel;
@@ -59,6 +60,11 @@ public:
   /// (session::Session::pickAt), for an unattended run (--pick) to try the GPU's pick; the log says
   /// what it selected
   void pickWhenDrawn(glm::vec2 at) { m_pickWhenDrawn = at; }
+  /// Adds the DAZ content library's file at library path `file` to the scene, as the Library's Add to
+  /// scene does (session::Session::addDazAsset), saved as a scene file's prop of kind `kindName`
+  void addDazAsset(const QString& file, const QString& kindName = "prop");
+  /// Shows the Library, an unattended run's too (which hides it), so it indexes the content library
+  void showLibrary();
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -95,8 +101,9 @@ private:
   LightPanel*                       m_lightPanel  = nullptr;  // m_sidebar's
   CameraPanel*                      m_cameraPanel = nullptr;  // m_sidebar's
   RenderPanel*                      m_renderPanel = nullptr;  // m_sidebar's
-  std::unique_ptr<session::Session> m_session;                // draws with m_viewport
-  QAction*                          m_undo   = nullptr;       // the Edit menu's
+  LibraryDock*                      m_library     = nullptr;
+  std::unique_ptr<session::Session> m_session;           // draws with m_viewport
+  QAction*                          m_undo   = nullptr;  // the Edit menu's
   QAction*                          m_redo   = nullptr;
   QLabel*                           m_status = nullptr;
   QTimer                            m_statusTimer;

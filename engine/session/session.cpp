@@ -25,7 +25,18 @@ constexpr float kEmptyStageHalfWidth = 0.5f;
 // What a glTF opened on its own is to a scene file
 constexpr char kModelKind[] = "model";
 
+// A library path as a scene file has it (io::SceneProp::asset): UTF-8, its folders split by '/'
+std::string libraryPathOf(const std::filesystem::path& path) {
+  const std::u8string text = path.generic_u8string();
+  return std::string(text.begin(), text.end());
+}
+
 using Clock = std::chrono::steady_clock;
+
+// How many times an added DAZ asset's SubD geometry (a figure, most clothes) is subdivided: once, as
+// DAZ Studio draws a figure in its viewport; smooth at a whole figure's distance, with a quarter of the
+// triangles of twice. A scene file says its own (io::SceneFile::subdivision).
+constexpr int kAddedSubdivision = 1;
 
 scene::Bounds emptyStage() {
   scene::Bounds bounds;
@@ -542,6 +553,56 @@ void Session::openSceneFile(const std::filesystem::path& path) {
   });
 }
 
+void Session::addDazAsset(const std::string& file, const std::string& kindName) {
+  // its file's name without the folders and the extension (UTF-8, as the path is)
+  const std::string_view base = std::string_view(file).substr(file.rfind('/') + 1);
+  const std::string      name(base.substr(0, base.rfind('.')));
+  if(!m_daz) {
+    m_errors.push_back(std::format("{}: there is no DAZ content library to read it from", name));
+    return;
+  }
+  m_info.loadingName = name;
+  ++m_importsUnderWay;
+  updateLoading();
+  // added to a scene, the view on it stays; to none, it is framed (two added at once to none, too)
+  const bool keepView = !m_doc.scene->props.empty();
+  m_loader.post([this, file, kindName, name, keepView, daz = m_daz] {
+    const auto started  = Clock::now();
+    auto       loaded   = daz::loadAsset(*daz, {.asset = file}, {.subdivision = kAddedSubdivision});
+    const auto importMs = msSince(started);
+    if(!loaded) {
+      LOGW("Session: %s\n", loaded.error().c_str());
+      m_toUi([this, error = std::format("{}: {}", name, loaded.error())]() mutable {
+        --m_importsUnderWay;
+        m_errors.push_back(std::move(error));  // the scene stays as it was
+        updateLoading();
+      });
+      return;
+    }
+    for(const std::string& note : loaded->notes)
+      LOGW("Session: %s: %s\n", name.c_str(), note.c_str());
+    auto model = std::make_shared<const scene::Model>(std::move(loaded->model));
+    m_toUi([this, file, kindName, name, model, pose = std::move(loaded->pose), importMs, keepView]() mutable {
+      --m_importsUnderWay;
+      m_info.importMs = importMs;
+      // added to a scene, the view stays; to none, it is framed once drawn
+      if(!keepView && m_doc.scene->props.empty())
+        m_frameOnDraw = true;
+      // a new version, an undo step: what was there, shared, and the asset after it, saved by its
+      // library path as a scene file's DAZ prop is
+      auto scene = std::make_shared<doc::Scene>(*m_doc.scene);
+      scene->props.push_back({.id       = m_nextPropId++,
+                              .kind     = doc::Prop::Kind::Daz,
+                              .kindName = kindName,
+                              .name     = name,
+                              .source   = std::filesystem::path(std::u8string(file.begin(), file.end())),
+                              .model    = std::move(model),
+                              .pose     = std::move(pose)});
+      edit(std::move(scene), std::format("Add {}", name));
+    });
+  });
+}
+
 void Session::takeSceneFile(const io::SceneFile& read, File& file) {
   // what it doesn't give of the look and the lighting stays as it was
   read.look.applyTo(m_doc.stage.look);
@@ -605,7 +666,8 @@ std::string Session::save(const std::filesystem::path& path) {
                           .name      = prop.name,
                           .visible   = prop.shown,
                           .transform = prop.placement,
-                          .file      = prop.source});
+                          .file      = prop.kind == doc::Prop::Kind::Daz ? std::filesystem::path() : prop.source,
+                          .asset     = prop.kind == doc::Prop::Kind::Daz ? libraryPathOf(prop.source) : std::string()});
   }
 
   std::expected<std::shared_ptr<const io::SceneJson>, std::string> written = io::writeSceneFile(path, save);

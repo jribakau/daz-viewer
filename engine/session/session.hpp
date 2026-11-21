@@ -135,6 +135,14 @@ public:
   /// after a .fvscene keeps its view, unless the scene is framed before it comes. An open that lists
   /// props is a new document: its history starts again, and it is saved as it is.
   void open(const std::filesystem::path& path);
+  /// Adds the DAZ asset at library path `file` (UTF-8: a figure, a character, a prop, a set, a light
+  /// preset) to the scene as a new prop at the origin, beside what is there: read on the loader from the
+  /// content library (setContentLibrary) as a scene file's DAZ props are, then a new version of the
+  /// document's scene with it at the end. A scene that held nothing is framed once it is drawn; one that
+  /// did keeps its view. If it can't be read, takeErrors says why and the scene stays as it was. The add
+  /// is an undo step, and the prop is saved as a scene file's DAZ prop of kind `kindName` ("character",
+  /// "set", "prop": io::SceneProp's), by its library path.
+  void addDazAsset(const std::string& file, const std::string& kindName = "prop");
 
   /// The scene file the document was opened from or last saved to; empty for one that has none (a
   /// glTF opened, nothing opened yet), which a save must be told where to put

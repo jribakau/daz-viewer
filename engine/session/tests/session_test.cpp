@@ -775,3 +775,76 @@ TEST(Session, ASaveThatFailsSaysWhyAndLeavesTheDocumentModified) {
   EXPECT_TRUE(session.modified());
   EXPECT_TRUE(session.scenePath().empty());
 }
+
+TEST(Session, AnAddedDazAssetJoinsTheSceneBesideWhatIsThere) {
+  // a content library of one prop: a triangle of a box's geometry, 10 cm on a side
+  const std::filesystem::path library = folder() / "daz library";
+  std::filesystem::create_directories(library / "data");
+  std::filesystem::create_directories(library / "Props");
+  std::ofstream(library / "data/box.dsf", std::ios::binary) << R"({"geometry_library": [{"id": "box", "type": "polygon_mesh",
+      "vertices": {"count": 3, "values": [[10, 0, 0], [20, 0, 0], [10, 10, 0]]},
+      "polygon_material_groups": {"count": 1, "values": ["Wood"]}, "polylist": {"count": 1, "values": [[0, 0, 0, 1, 2]]}}],
+    "node_library": [{"id": "Box", "type": "node"}]})";
+  std::ofstream(library / "Props/Box.duf", std::ios::binary) << R"({"asset_info": {"type": "prop"},
+    "scene": {"nodes": [{"id": "Box-1", "url": "/data/box.dsf#Box", "geometries": [{"id": "box-1", "url": "/data/box.dsf#box"}]}]}})";
+
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.setViewSize(800, 600);
+  openAndBuild(session, display, ui);
+  const auto                  before = session.document().scene;
+  const fv::scene::CameraView view   = session.document().stage.view;
+
+  session.addDazAsset("Props/Box.duf");
+  EXPECT_TRUE(session.sceneInfo().loading);
+  ASSERT_TRUE(ui.runNext());  // read: a new version, the triangle and the box after it
+  const auto after = session.document().scene;
+  ASSERT_EQ(after->props.size(), 2u);
+  EXPECT_EQ(after->props[0].id, before->props[0].id);
+  EXPECT_EQ(after->props[0].model, before->props[0].model);  // shared, not copied
+  EXPECT_EQ(after->props[1].name, "Box");
+  EXPECT_NE(after->props[1].id, before->props[0].id);
+  EXPECT_EQ(fv::doc::toWorld(*after, after->props[1]), glm::mat4(1.0f));  // at the origin
+  EXPECT_EQ(after->props[1].kind, fv::doc::Prop::Kind::Daz);
+  EXPECT_EQ(session.history().undoLabel(), "Add Box");  // an undo step
+  EXPECT_EQ(before->props.size(), 1u);                  // the version before stays as it was
+  ASSERT_TRUE(ui.runNext());                            // posed and placed: the display is asked to build it
+  ASSERT_EQ(display.scenes.size(), 2u);
+  EXPECT_EQ(display.scenes.back().scene->parts.size(), 2u);
+  display.scenes.back().done({.triangles = 2, .parts = 2});
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_FALSE(session.sceneInfo().loading);
+  EXPECT_EQ(session.document().stage.view, view);  // added to a scene: its view stays
+  EXPECT_TRUE(session.takeErrors().empty());
+
+  // one that isn't in the library is said, and the scene stays
+  session.addDazAsset("Props/Missing.duf");
+  ASSERT_TRUE(ui.runNext());
+  const std::vector<std::string> errors = session.takeErrors();
+  ASSERT_EQ(errors.size(), 1u);
+  EXPECT_NE(errors[0].find("Missing"), std::string::npos) << errors[0];
+  EXPECT_EQ(session.document().scene, after);
+  EXPECT_FALSE(session.sceneInfo().loading);
+
+  // added to an empty scene, it is framed once it is drawn
+  FakeDisplay emptyDisplay;
+  Session     empty(emptyDisplay, ui.poster());
+  empty.setContentLibrary({library});
+  empty.setViewSize(800, 600);
+  const fv::scene::CameraView stage = empty.document().stage.view;
+  empty.addDazAsset("Props/Box.duf");
+  ASSERT_TRUE(ui.runNext());
+  ASSERT_TRUE(ui.runNext());
+  ASSERT_EQ(emptyDisplay.scenes.size(), 1u);
+  emptyDisplay.scenes[0].done({.triangles = 1, .parts = 1});
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_NE(empty.document().stage.view, stage);
+
+  // and without a library, none is read
+  Session lonely(display, ui.poster());
+  lonely.addDazAsset("Props/Box.duf");
+  ASSERT_EQ(lonely.takeErrors().size(), 1u);
+  EXPECT_TRUE(lonely.document().scene->props.empty());
+}
