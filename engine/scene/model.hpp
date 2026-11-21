@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/scene/scene.hpp"
+#include "engine/scene/shared_vector.hpp"
 #include "engine/scene/strands.hpp"
 #include "engine/scene/subdivision.hpp"
 
@@ -38,19 +39,22 @@ struct Influences {
 };
 
 /// A vertex set as the file has it: in its mesh's space, or, skinned, in the skin's bind space with
-/// what poses it.
+/// what poses it. What doesn't change as a figure is reshaped (its weights, its refinement, its
+/// strands) is shared by the sets made of it.
 struct ModelVertices {
-  Vertices                vertices;
-  std::optional<uint32_t> skin;
-  std::vector<Influences> influences;  ///< none unless skinned
+  Vertices                 vertices;
+  std::optional<uint32_t>  skin;
+  SharedVector<Influences> influences;  ///< none unless skinned
   /// Each vertex's share of dual quaternion skinning, 0 to 1, the rest linear (DAZ's blended dual
   /// quaternion): it keeps a twisting or bending joint's volume where a blend of matrices pinches
   /// it. None: linear for every vertex (glTF's).
-  std::vector<float> dualQuaternion;
+  SharedVector<float> dualQuaternion;
   /// A subdivision surface's: `vertices` are its cage (their positions), which flatten() refines once
   /// posed, as DAZ Studio subdivides a figure, and its parts index the vertices drawn of that. None:
   /// drawn as they are.
   std::shared_ptr<const Subdivision> subdivision;
+  /// A subdivision surface's detail (its HD morphs'), added to its levels as they are made; none: none
+  std::shared_ptr<const SubdivisionDetail> detail;
   /// Strand hair's: `vertices` are its strands' points (their positions), which flatten() draws as
   /// ribbons once posed, and its parts index the ribbons' vertices. None: drawn as they are.
   std::shared_ptr<const Strands> strands;
@@ -76,15 +80,17 @@ struct NodeLight {
 
 /// What a model file holds, as it holds it: its node hierarchy at rest, its skins unposed, its vertex
 /// sets and parts, and the nodes its parts and its lights are placed at. flatten() poses and places it for the
-/// renderer, as often as its pose changes, without the file.
+/// renderer, as often as its pose changes, without the file. A copy shares its vertex sets (each on its
+/// own: SharedItems) and its parts with it until it changes one: a reshaped figure's new model holds
+/// its own of what moved alone.
 struct Model {
   std::string                               name;
   std::vector<Material>                     materials;
   std::vector<std::shared_ptr<const Image>> images;  ///< what its materials read, decoded once: flatten shares them
   std::vector<Node>                         nodes;
   std::vector<Skin>                         skins;
-  std::vector<ModelVertices>                vertices;
-  std::vector<Part>                         parts;
+  SharedItems<ModelVertices>                vertices;
+  SharedVector<Part>                        parts;
   std::vector<NodePlacement>                placements;
   std::vector<NodeLight>                    lights;
 

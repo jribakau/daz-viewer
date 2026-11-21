@@ -3,6 +3,7 @@
 #include "engine/core/cancel.hpp"
 #include "engine/core/parallel.hpp"
 #include "engine/daz/figure.hpp"
+#include "engine/daz/shape_preset.hpp"
 #include "engine/io/gltf_import.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/io/scene_file.hpp"
@@ -39,6 +40,9 @@ using Clock = std::chrono::steady_clock;
 // DAZ Studio draws a figure in its viewport; smooth at a whole figure's distance, with a quarter of the
 // triangles of twice. A scene file says its own (io::SceneFile::subdivision).
 constexpr int kAddedSubdivision = 1;
+// A figure's reshape longer than this, ms, is logged with its steps: it is more than a slider's drag
+// can follow a frame at a time
+constexpr double kSlowReshapeMs = 100.0;
 
 scene::Bounds emptyStage() {
   scene::Bounds bounds;
@@ -94,12 +98,44 @@ static_assert(int(doc::Prop::Kind::Model) == int(io::SceneProp::Kind::Model)
               && int(doc::Prop::Kind::Light) == int(io::SceneProp::Kind::Light)
               && int(doc::Prop::Kind::Group) == int(io::SceneProp::Kind::Group));
 
-// What reading a prop's model brought: it and its pose, or why it couldn't be read
+// What reading a prop's model brought: it and its pose (a DAZ figure's, what shapes it again and what
+// it was shaped at), or why it couldn't be read
 struct Read {
-  std::shared_ptr<const scene::Model> model;
-  scene::NodePose                     pose;
-  std::string                         problem;
+  std::shared_ptr<const scene::Model>        model;
+  scene::NodePose                            pose;
+  std::shared_ptr<const daz::EditableFigure> figure;
+  std::shared_ptr<const daz::Shape>          shape;
+  std::string                                problem;
 };
+
+// `prop` as a DAZ figure: what shapes it again, and its dials and pose as it was shaped at them; nothing
+// for an asset with none
+void takeFigure(doc::Prop& prop, std::shared_ptr<const daz::EditableFigure> figure, std::shared_ptr<const daz::Shape> shape) {
+  if(!figure || !shape)
+    return;
+  prop.figure  = std::move(figure);
+  prop.shaping = std::make_shared<const daz::ShapeValues>(shape->values);
+  prop.shape   = std::move(shape);
+}
+
+// Whether `prop` is a DAZ figure whose model is behind its dials: they changed, and it isn't reshaped yet
+bool behind(const doc::Prop& prop) {
+  return prop.figure && prop.shaping && prop.model && (!prop.shape || !(prop.shape->values == *prop.shaping));
+}
+
+// Whether two versions draw the same: the same props, each where it stands, as shown, its model and pose
+// the same (a figure's new dials, its model not reshaped yet, draw nothing new)
+bool drawnAlike(const doc::Scene& a, const doc::Scene& b) {
+  if(a.props.size() != b.props.size())
+    return false;
+  for(size_t i = 0; i < a.props.size(); ++i) {
+    const doc::Prop &p = a.props[i], &q = b.props[i];
+    if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || !(p.placement == q.placement) || p.model != q.model
+       || p.pose != q.pose || p.settleHair != q.settleHair)
+      return false;
+  }
+  return true;
+}
 
 // A DAZ asset loaded for `prop` of the scene file `fileName`, the file's material edits on it and its
 // notes logged
@@ -115,7 +151,10 @@ Read takeAsset(std::expected<daz::LoadedAsset, std::string>& loaded, const io::S
       "Session: %s: read in %.0f ms, subdivided and its hair drawn in %.0f ms, shaped and fitted in %.0f ms; its images "
       "decoded beside them in %.0f ms, %.0f ms longer\n",
       prop.name.c_str(), steps.read, steps.drawn, steps.shaped, steps.images, steps.waited);
-  return {.model = std::make_shared<const scene::Model>(std::move(loaded->model)), .pose = std::move(loaded->pose)};
+  return {.model  = std::make_shared<const scene::Model>(std::move(loaded->model)),
+          .pose   = std::move(loaded->pose),
+          .figure = std::move(loaded->figure),
+          .shape  = std::move(loaded->shape)};
 }
 
 // `model` with the material edits of `prop`: a copy of it the other props of its file share, where the
@@ -147,6 +186,7 @@ Session::Session(Display& display, ToUi toUi)
   // share of their work (parallelFor's calling thread)
   m_loader.post([] { core::lowerThisThreadsPriority(); });
   m_imageLoader.post([] { core::lowerThisThreadsPriority(); });
+  m_shaper.post([] { core::lowerThisThreadsPriority(); });
   frameScene();
 }
 
@@ -298,8 +338,14 @@ void Session::select(uint32_t prop, std::optional<uint32_t> node) {
 
 void Session::drawScene() {
   readUnread();
-  if(!m_drawing && m_doc.scene != m_sent)
-    startDraw();
+  reshapeStale();
+  // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn
+  if(!m_drawing && m_doc.scene != m_sent) {
+    if(drawnAlike(*m_doc.scene, *m_sent))
+      m_sent = m_doc.scene;
+    else
+      startDraw();
+  }
   updateLoading();
 }
 
@@ -418,13 +464,19 @@ void Session::readUnread() {
           updateLoading();
           return;
         }
-        takeModel(id, std::move(read.model), std::move(read.pose));
+        takeModel(id, std::move(read.model), std::move(read.pose), std::move(read.figure), std::move(read.shape));
       });
     });
   }
 }
 
-void Session::takeModel(uint32_t id, std::shared_ptr<const scene::Model> model, scene::NodePose pose) {
+void Session::takeModel(uint32_t                                   id,
+                        std::shared_ptr<const scene::Model>        model,
+                        scene::NodePose                            pose,
+                        std::shared_ptr<const daz::EditableFigure> figure,
+                        std::shared_ptr<const daz::Shape>          shape) {
+  doc::Prop figured;  // its figure's, the same in every version
+  takeFigure(figured, std::move(figure), std::move(shape));
   // each version once, so the versions that were one (the saved one and a step back) stay one
   std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>> patched;
   const auto patch = [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
@@ -437,6 +489,9 @@ void Session::takeModel(uint32_t id, std::shared_ptr<const scene::Model> model, 
       doc::Prop with = *prop;
       with.model     = model;
       with.pose      = pose;
+      with.figure    = figured.figure;
+      with.shaping   = figured.shaping;
+      with.shape     = figured.shape;
       at->second     = doc::withProp(*version, with);
     }
     return at->second;
@@ -453,7 +508,8 @@ void Session::takeModel(uint32_t id, std::shared_ptr<const scene::Model> model, 
 }
 
 void Session::updateLoading() {
-  m_info.loading = m_importsUnderWay > 0 || m_drawing != nullptr;
+  m_info.shaping = !m_reshaping.empty();
+  m_info.loading = m_importsUnderWay > 0 || m_drawing != nullptr || m_info.shaping;
 }
 
 void Session::documentChanged() {
@@ -542,6 +598,7 @@ void Session::openSceneFile(const std::filesystem::path& path) {
           problems.push_back(std::move(loaded.problem));
         out.model = std::move(loaded.model);
         out.pose  = std::move(loaded.pose);
+        takeFigure(out, std::move(loaded.figure), std::move(loaded.shape));
       } else if(prop.kind == io::SceneProp::Kind::Model) {
         if(prop.file.empty()) {
           problems.push_back(std::format("{}: its model {} isn't found", name, prop.name));
@@ -630,7 +687,8 @@ void Session::addDazAsset(const std::string& file, const std::string& kindName) 
     for(const std::string& note : loaded->notes)
       LOGW("Session: %s: %s\n", name.c_str(), note.c_str());
     auto model = std::make_shared<const scene::Model>(std::move(loaded->model));
-    toUiUnlessStopped(stop, [this, file, kindName, name, model, pose = std::move(loaded->pose), importMs, keepView]() mutable {
+    toUiUnlessStopped(stop, [this, file, kindName, name, model, pose = std::move(loaded->pose),
+                             figure = std::move(loaded->figure), shape = std::move(loaded->shape), importMs, keepView]() mutable {
       --m_importsUnderWay;
       m_info.importMs = importMs;
       // added to a scene, the view stays; to none, it is framed once drawn
@@ -646,6 +704,7 @@ void Session::addDazAsset(const std::string& file, const std::string& kindName) 
                               .source   = std::filesystem::path(std::u8string(file.begin(), file.end())),
                               .model    = std::move(model),
                               .pose     = std::move(pose)});
+      takeFigure(scene->props.back(), std::move(figure), std::move(shape));
       edit(std::move(scene), std::format("Add {}", name));
     });
   });
@@ -706,16 +765,26 @@ std::string Session::save(const std::filesystem::path& path) {
     fileIds[prop.id] = id;
   }
   for(const doc::Prop& prop : props) {
-    const auto parent = fileIds.find(prop.parent);
-    save.props.push_back({.id        = fileIds[prop.id],
-                          .parent    = parent == fileIds.end() ? std::string() : parent->second,
-                          .kind      = io::SceneProp::Kind(prop.kind),
-                          .kindName  = prop.kindName,
-                          .name      = prop.name,
-                          .visible   = prop.shown,
-                          .transform = prop.placement,
-                          .file      = prop.kind == doc::Prop::Kind::Daz ? std::filesystem::path() : prop.source,
-                          .asset     = prop.kind == doc::Prop::Kind::Daz ? libraryPathOf(prop.source) : std::string()});
+    const auto     parent = fileIds.find(prop.parent);
+    io::SceneProp& saved  = save.props.emplace_back(
+        io::SceneProp{.id        = fileIds[prop.id],
+                      .parent    = parent == fileIds.end() ? std::string() : parent->second,
+                      .kind      = io::SceneProp::Kind(prop.kind),
+                      .kindName  = prop.kindName,
+                      .name      = prop.name,
+                      .visible   = prop.shown,
+                      .transform = prop.placement,
+                      .file      = prop.kind == doc::Prop::Kind::Daz ? std::filesystem::path() : prop.source,
+                      .asset     = prop.kind == doc::Prop::Kind::Daz ? libraryPathOf(prop.source) : std::string()});
+    // a figure's dials as the old app saved them, those off where its file stands them; over the
+    // record's only where they changed since it was opened or saved
+    if(prop.figure && prop.shaping) {
+      for(const auto& [name, value] : prop.shaping->dials)
+        if(const auto loaded = prop.figure->loadedValue(name); loaded && value != *loaded)
+          saved.morphs.emplace_back(name, value);
+      const doc::Prop* was = m_saved->find(prop.id);
+      saved.writesMorphs   = !was || !was->shaping || !(was->shaping->dials == prop.shaping->dials);
+    }
   }
 
   std::expected<std::shared_ptr<const io::SceneJson>, std::string> written = io::writeSceneFile(path, save);
@@ -752,6 +821,198 @@ void Session::setPlacement(uint32_t id, const scene::Transform& placement) {
   doc::Prop changed = *prop;
   changed.placement = placement;
   edit(doc::withProp(*m_doc.scene, changed), std::format("Place {}", changed.name), std::format("place {}", id));
+}
+
+void Session::setDials(uint32_t id, const doc::DialValues& changes, std::string label, std::string kind) {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure || !prop->shaping)
+    return;
+  auto values  = std::make_shared<daz::ShapeValues>(*prop->shaping);
+  bool changed = false;
+  for(const auto& [name, value] : changes) {
+    const auto loaded = prop->figure->loadedValue(name);
+    if(!loaded)
+      continue;
+    // back where the figure's file stands it: no longer the user's
+    if(value == *loaded) {
+      changed = values->dials.erase(name) > 0 || changed;
+      continue;
+    }
+    const auto [at, added] = values->dials.try_emplace(name, value);
+    if(!added && at->second == value)
+      continue;
+    at->second = value;
+    changed    = true;
+  }
+  if(!changed)
+    return;
+  doc::Prop next = *prop;
+  next.shaping   = std::move(values);
+  edit(doc::withProp(*m_doc.scene, next), std::move(label), std::move(kind));
+}
+
+void Session::resetDials(uint32_t id) {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure || !prop->shaping)
+    return;
+  auto values   = std::make_shared<daz::ShapeValues>(*prop->shaping);
+  values->dials = prop->figure->restValues();
+  if(values->dials == prop->shaping->dials)
+    return;
+  doc::Prop next = *prop;
+  next.shaping   = std::move(values);
+  edit(doc::withProp(*m_doc.scene, next), std::format("Reset the dials of {}", next.name));
+}
+
+void Session::applyShapePreset(uint32_t id, const std::string& file) {
+  const std::string_view base = std::string_view(file).substr(file.rfind('/') + 1);
+  const std::string      name(base.substr(0, base.rfind('.')));
+  const doc::Prop*       prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure) {
+    m_errors.push_back(std::format("{} is a DAZ shape preset: select a DAZ figure first, then put it on", name));
+    return;
+  }
+  if(!m_daz) {
+    m_errors.push_back(std::format("{}: there is no DAZ content library to read it from", name));
+    return;
+  }
+  m_info.loadingName = name;
+  ++m_importsUnderWay;
+  updateLoading();
+  postLoad(name, [this, id, file, name, daz = m_daz](std::stop_token stop) {
+    auto preset = daz::readShapePreset(*daz, file);
+    toUiUnlessStopped(stop, [this, id, name, preset = std::move(preset)]() mutable {
+      --m_importsUnderWay;
+      updateLoading();
+      const doc::Prop* prop = m_doc.scene->find(id);
+      if(!preset || !prop || !prop->figure || !prop->shaping) {
+        m_errors.push_back(preset ? std::format("{}: its figure has left the scene", name) :
+                                    std::format("{}: {}", name, preset.error()));
+        return;
+      }
+      // its dials as the figure names them, its values for the figure's own bone on its root
+      auto   values = std::make_shared<daz::ShapeValues>(*prop->shaping);
+      size_t missed = preset->unread;
+      for(const auto& [modifier, value] : preset->dials)
+        if(const std::string dial = prop->figure->nameOf(modifier); dial.empty())
+          ++missed;
+        else if(prop->figure->loadedValue(dial) == value)
+          values->dials.erase(dial);
+        else
+          values->dials[dial] = value;
+      for(daz::PoseValue value : preset->pose) {
+        if(value.bone.empty())
+          value.bone = prop->figure->rootBone();
+        const auto same = std::ranges::find_if(values->pose, [&](const daz::PoseValue& p) {
+          return p.bone == value.bone && p.motion == value.motion && p.axis == value.axis;
+        });
+        if(same != values->pose.end())
+          *same = value;
+        else
+          values->pose.push_back(value);
+      }
+      if(missed > 0)
+        LOGW("Session: %s: %zu of its values are for what %s hasn't\n", name.c_str(), missed, prop->name.c_str());
+      if(*values == *prop->shaping)
+        return;
+      doc::Prop next = *prop;
+      next.shaping   = std::move(values);
+      edit(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, next.name));
+    });
+  });
+}
+
+void Session::reshapeStale() {
+  if(!m_daz)
+    return;
+  const doc::Scene& scene = *m_doc.scene;
+  for(const doc::Prop& prop : scene.props) {
+    if(!behind(prop) || !doc::drawn(scene, prop) || m_reshaping.contains(prop.id))
+      continue;
+    // from the model it has and the shape it was made at: what comes out the same is shared
+    m_reshaping.insert(prop.id);
+    m_shaper.post([this, id = prop.id, figure = prop.figure, shaping = prop.shaping, model = prop.model,
+                   shape = prop.shape, daz = m_daz, stop = m_loads.get_token()] {
+      std::shared_ptr<daz::Reshaped> made;
+      std::string                    failed;
+      const auto                     started = Clock::now();
+      try {
+        made = std::make_shared<daz::Reshaped>(figure->reshape(*daz, *shaping, *model, shape.get(), stop));
+      } catch(const core::Cancelled&) {
+      } catch(const std::bad_alloc&) {
+        failed = "there isn't the memory to shape it";
+      } catch(const std::exception& e) {
+        failed = e.what();
+      }
+      m_toUi([this, id, figure, shaping, made, failed, ms = msSince(started)] {
+        reshaped(id, figure, shaping, made, failed, ms);
+      });
+    });
+  }
+}
+
+void Session::reshaped(uint32_t                                   id,
+                       std::shared_ptr<const daz::EditableFigure> figure,
+                       std::shared_ptr<const daz::ShapeValues>    shaping,
+                       std::shared_ptr<daz::Reshaped>             made,
+                       const std::string&                         failed,
+                       double                                     ms) {
+  m_reshaping.erase(id);
+  const doc::Prop* now = m_doc.scene->find(id);
+  if(!failed.empty()) {
+    const std::string problem = std::format("{}: {}", now ? now->name : std::string("a figure"), failed);
+    LOGW("Session: %s\n", problem.c_str());
+    m_errors.push_back(problem);
+    updateLoading();
+    return;
+  }
+  if(!made) {  // stopped: its document was left
+    drawScene();
+    return;
+  }
+  const char* name = now ? now->name.c_str() : "a figure";
+  for(const std::string& note : made->notes)
+    if(m_noted.insert(std::format("{}|{}", id, note)).second)
+      LOGW("Session: %s: %s\n", name, note.c_str());
+  m_info.shapedMs = ms;
+  if(ms > kSlowReshapeMs) {
+    const daz::Reshaped::Steps& steps = made->steps;
+    LOGI(
+        "Session: %s reshaped in %.0f ms: its formulas in %.0f ms, %zu dials' deltas read in %.0f ms, shaped in %.0f ms, "
+        "what it wears fitted in %.0f ms (%zu meshes kept), posed in %.0f ms\n",
+        name, ms, steps.channels, made->read, steps.read, steps.shaped, steps.fitted, made->kept, steps.posed);
+  }
+  // into the versions at those values; and into the document's, as the newest it has, while it is
+  // still behind its own (they changed again meanwhile: it is reshaped again, from this)
+  const auto                              model = std::make_shared<const scene::Model>(std::move(made->model));
+  const std::shared_ptr<const daz::Shape> shape = made->shape;
+  std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>> patched;
+  const auto patch = [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+    if(!version)
+      return version;
+    const auto [at, added] = patched.try_emplace(version.get(), version);
+    if(!added)
+      return at->second;
+    const doc::Prop* prop = version->find(id);
+    if(!prop || prop->figure != figure || !behind(*prop))
+      return version;
+    if(prop->shaping != shaping && !(*prop->shaping == *shaping) && version != m_doc.scene)
+      return version;
+    doc::Prop with = *prop;
+    with.model     = model;
+    with.pose      = made->pose;
+    with.shape     = shape;
+    at->second     = doc::withProp(*version, with);
+    return at->second;
+  };
+  const std::shared_ptr<const doc::Scene> current = patch(m_doc.scene);
+  m_saved                                         = patch(m_saved);
+  m_history.patch(patch);
+  if(current != m_doc.scene) {
+    m_doc.scene = current;
+    documentChanged();
+  }
+  drawScene();
 }
 
 void Session::undo() {

@@ -8,11 +8,21 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
+namespace fv::daz {
+class EditableFigure;
+struct ShapeValues;
+struct Shape;
+}  // namespace fv::daz
+
 namespace fv::doc {
+
+/// A DAZ figure's dials, by the name a scene file gives each (daz::DialValues)
+using DialValues = std::map<std::string, float, std::less<>>;
 
 /// A prop's parent when it stands in the world (ids start at 1)
 inline constexpr uint32_t kNoParent = 0;
@@ -40,6 +50,13 @@ struct Prop {
   scene::NodePose                     pose;  ///< each node's transform in its parent; none: as the file has them
   bool settleHair = false;  ///< its dForce strand hair settles under gravity as it is drawn (a scene file's dForce on)
   std::string fileId;  ///< its record's id in the scene file ("p:3"), which a save writes over; empty for one no file has
+  /// A DAZ figure's (none for anything else), shared by every version that has them: what shapes and
+  /// poses it again; what it is shaped and posed at (its dials, its bones' channels, over its own:
+  /// what a save writes and undo goes back to); and what its model and pose were made at, behind
+  /// `shaping` while the session reshapes it (Session::setDials)
+  std::shared_ptr<const daz::EditableFigure> figure;
+  std::shared_ptr<const daz::ShapeValues>    shaping;
+  std::shared_ptr<const daz::Shape>          shape;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an

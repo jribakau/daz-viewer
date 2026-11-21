@@ -58,7 +58,12 @@ int main(int argc, char* argv[]) {
   const QCommandLineOption library("library",
                                    "Show the Library, in an unattended run too (which hides it): it indexes the content "
                                    "library and draws its cards.");
-  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library});
+  const QCommandLineOption dial("dial",
+                                "Once the scene opened is drawn, select its first DAZ figure and set its dial <name=value> "
+                                "(a dial's name, id or file name) as the Morphs tab does; the log says how long its reshape "
+                                "and its drawing took.",
+                                "name=value");
+  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -110,6 +115,15 @@ int main(int argc, char* argv[]) {
     }
     if(parser.isSet(library))
       window.showLibrary();
+    if(parser.isSet(dial)) {
+      const QString text   = parser.value(dial);
+      const auto    equals = text.lastIndexOf('=');
+      bool          number = false;
+      const float   value  = equals > 0 ? text.mid(equals + 1).toFloat(&number) : 0.0f;
+      if(!number)
+        return stopWith(QString("--dial takes name=value: a dial's name and a number, as \"Proportion Height=0.5\""), &window);
+      window.setDialWhenDrawn(text.left(equals).toStdString(), value);
+    }
     for(const QString& file : parser.values(addDaz))
       window.addDazAsset(file);
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {

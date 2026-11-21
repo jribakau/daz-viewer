@@ -26,6 +26,7 @@ fv_module(scene
     scene/math.hpp
     scene/model.cpp scene/model.hpp
     scene/scene.cpp scene/scene.hpp
+    scene/shared_vector.hpp
     scene/stage.hpp
     scene/strands.cpp scene/strands.hpp
     scene/subdivision.cpp scene/subdivision.hpp
@@ -113,9 +114,11 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
 # inflated by nvpro_core2's zlib-ng), and what they hold as the scene's models
 fv_module(daz
   SOURCES
+    daz/body_sliders.cpp daz/body_sliders.hpp
     daz/dhdm.cpp daz/dhdm.hpp
     daz/disk_cache.cpp daz/disk_cache.hpp
     daz/dson.cpp daz/dson.hpp
+    daz/editable.cpp daz/editable.hpp
     daz/follow.cpp daz/follow.hpp
     daz/figure.cpp daz/figure.hpp
     daz/formula.cpp daz/formula.hpp
@@ -127,13 +130,14 @@ fv_module(daz
     daz/morph.cpp daz/morph.hpp
     daz/preset.cpp daz/preset.hpp
     daz/rig.cpp daz/rig.hpp
+    daz/shape_preset.cpp daz/shape_preset.hpp
     daz/subdivide.cpp daz/subdivide.hpp
   DEPS fastgltf::simdjson fv_scene
   PRIVATE_DEPS fv_core fv_io zlibstatic)
 fv_test(daz
   SOURCES daz/tests/dson_test.cpp daz/tests/disk_cache_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
-    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp
+    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp daz/tests/editable_test.cpp daz/tests/shape_preset_test.cpp
   DEPS fv_daz fv_io zlibstatic)
 
 # The content library as the Library browses it: its products (DAZ's install manifests) and the files a
@@ -163,4 +167,4 @@ fv_module(session
     session/session.cpp session/session.hpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp DEPS fv_session fv_io)
+fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp DEPS fv_session fv_io fv_daz)

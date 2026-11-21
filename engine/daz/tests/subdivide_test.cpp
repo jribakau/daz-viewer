@@ -29,9 +29,11 @@ PolygonMesh cube() {
   return m;
 }
 
-std::vector<glm::vec3> finest(const fv::scene::Subdivision& s, const std::vector<glm::vec3>& cage) {
+std::vector<glm::vec3> finest(const fv::scene::Subdivision&       s,
+                              const std::vector<glm::vec3>&       cage,
+                              const fv::scene::SubdivisionDetail* detail = nullptr) {
   // the drawn vertices back at the finest level's numbering
-  const auto             drawn = fv::scene::refine(s, cage);
+  const auto             drawn = fv::scene::refine(s, cage, detail);
   std::vector<glm::vec3> out(s.finestCount());
   for(size_t i = 0; i < s.vertexOf.size(); ++i)
     out[s.vertexOf[i]] = drawn.positions[i];
@@ -136,12 +138,13 @@ TEST(DazSubdivide, AnHdMorphsDetailLandsOnTheVertexItsFaceAndCornerName) {
   ASSERT_FALSE(claimed);
   EXPECT_NE(claimed.error().find("ends inside"), std::string::npos) << claimed.error();
 
-  const PolygonMesh mesh = square();
-  auto              once = subdivide(mesh, nullptr, 1, 1);
-  EXPECT_EQ(fv::daz::addDetail(*once.subdivision, mesh, *morph, 1.0f), 0u);
-  EXPECT_EQ(once.subdivision->firstProblem(), "");
+  const PolygonMesh            mesh = square();
+  auto                         once = subdivide(mesh, nullptr, 1, 1);
+  fv::scene::SubdivisionDetail detail;
+  EXPECT_EQ(fv::daz::addDetail(detail, *once.subdivision, mesh, *morph, 1.0f), 0u);
+  EXPECT_EQ(detail.firstProblem(*once.subdivision), "");
   // child 2's corner 1, the middle of the edge from corner 1 to 2, moved in corner 2's frame: x toward
   // corner 1 (-y), n the face's (+z), -y toward -x
-  const auto at = finest(*once.subdivision, mesh.positions);
+  const auto at = finest(*once.subdivision, mesh.positions, &detail);
   EXPECT_LT(glm::distance(at[6], glm::vec3(1, 0.5f, 0) + glm::vec3(-3, -1, 2)), 1e-5f);
 }

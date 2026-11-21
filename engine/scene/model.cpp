@@ -169,7 +169,11 @@ std::string Model::firstProblem() const {
         return std::format("vertex set {} has {} positions for a subdivision of a cage of {}", i, count, set.subdivision->cageCount);
       if(std::string problem = set.subdivision->firstProblem(); !problem.empty())
         return std::format("vertex set {}'s subdivision: {}", i, problem);
-    }
+      if(set.detail)
+        if(std::string problem = set.detail->firstProblem(*set.subdivision); !problem.empty())
+          return std::format("vertex set {}'s detail: {}", i, problem);
+    } else if(set.detail)
+      return std::format("vertex set {} has detail and no subdivision", i);
     for(const Influences& influences : set.influences) {
       if(!set.skin || influences.joints.size() != count || influences.weights.size() != count)
         return std::format("vertex set {} has influences that aren't one a vertex of a skin", i);
@@ -237,7 +241,7 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
     if(set.skin)
       poseVertices(set, skins[*set.skin], out);
     if(set.subdivision)
-      out = refine(*set.subdivision, out.positions, set.skin ? worldScale : 1.0f);
+      out = refine(*set.subdivision, out.positions, set.detail.get(), set.skin ? worldScale : 1.0f);
     if(set.strands) {
       if(settles(set))
         cages[i] = out.positions;

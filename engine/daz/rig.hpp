@@ -40,6 +40,7 @@ struct Bone {
   std::string             name;
   std::optional<uint32_t> parent;                           ///< a bone before it
   glm::vec3               center        = glm::vec3(0.0f);  ///< its joint at rest, centimetres in the figure
+  glm::vec3               end           = glm::vec3(0.0f);  ///< its end at rest, as its file has it
   glm::vec3               orientation   = glm::vec3(0.0f);  ///< its axes, degrees about the rotation order's
   std::string             rotationOrder = "XYZ";            ///< DSON's: its axes outermost first
   bool                    inheritsScale = true;             ///< its parent's own scale sizes it too

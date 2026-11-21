@@ -850,6 +850,15 @@ void writeTransform(const scene::Transform& transform, Json& out) {
   out["s"]           = vec3Json(transform.scale);
 }
 
+// A DAZ figure's dials as its record's `morphs` holds them, each to the old app's five places
+Json morphsJson(const std::vector<std::pair<std::string, float>>& morphs) {
+  constexpr double kPlaces = 1e5;  // the old app's: std::round(value * 1e5) / 1e5
+  Json             out     = Json::object();
+  for(const auto& [name, value] : morphs)
+    out[name] = std::round(double(value) * kPlaces) / kPlaces;
+  return out;
+}
+
 // A record for a prop the file hasn't yet, its keys in the order the app wrote them
 Json newRecord(const SceneProp& prop) {
   Json record       = Json::object();
@@ -878,6 +887,8 @@ Json newRecord(const SceneProp& prop) {
   }
   if(prop.kind == SceneProp::Kind::Model)
     objectIn(record, "model")["materials"] = Json::object();
+  if(prop.kind == SceneProp::Kind::Daz && prop.writesMorphs && !prop.morphs.empty())
+    objectIn(record, "figure")["morphs"] = morphsJson(prop.morphs);
   return record;
 }
 
@@ -903,6 +914,8 @@ void writeProps(const std::vector<SceneProp>& props, Json& file) {
       record["visible"] = prop.visible;
     if(transformOf(member(record, "transform")) != prop.transform)
       writeTransform(prop.transform, objectIn(record, "transform"));
+    if(prop.kind == SceneProp::Kind::Daz && prop.writesMorphs)
+      objectIn(record, "figure")["morphs"] = morphsJson(prop.morphs);
     out.push_back(std::move(record));
   }
   file["props"] = std::move(out);

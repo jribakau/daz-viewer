@@ -651,6 +651,53 @@ TEST(SceneFile, WhatChangedIsWrittenOverAndTheRestIsKept) {
   EXPECT_EQ(again.view, save.stage.view);
 }
 
+TEST(SceneFile, AFiguresDialsAreWrittenAsTheOldAppWroteThemWhereTheyChanged) {
+  const fv::io::SceneFile read = readSceneFile(writeFile("rich.fvscene", kRichScene));
+  ASSERT_TRUE(read.ok()) << read.error;
+  ASSERT_EQ(read.props[0].kind, fv::io::SceneProp::Kind::Daz);
+  EXPECT_EQ(read.props[0].morphs, (std::vector<std::pair<std::string, float>>{{"Smile", 0.5f}}));
+  // changed: in place of the record's, each to five places, the rest of its figure as it was
+  fv::io::SceneSave save           = saveOf(read);
+  save.props[0].morphs             = {{"Addy Florence Sultry", 0.1234567f}, {"fv_shape_waist", -0.5f}};
+  save.props[0].writesMorphs       = true;
+  const std::filesystem::path path = writeFile("rich dialled.fvscene", "");
+  ASSERT_TRUE(fv::io::writeSceneFile(path, save));
+  const Json before = Json::parse(kRichScene), after = jsonOf(path);
+  EXPECT_EQ(after["props"][0]["figure"]["morphs"], Json::parse(R"({"Addy Florence Sultry": 0.12346, "fv_shape_waist": -0.5})"));
+  for(const char* key : {"worn", "pose", "materials", "materialPresets", "physics"})
+    EXPECT_EQ(after["props"][0]["figure"][key], before["props"][0]["figure"][key]) << key;
+  const fv::io::SceneFile again = readSceneFile(path);
+  ASSERT_TRUE(again.ok()) << again.error;
+  ASSERT_EQ(again.props[0].morphs.size(), 2u);
+  EXPECT_EQ(again.props[0].morphs[0].first, "Addy Florence Sultry");
+  EXPECT_FLOAT_EQ(again.props[0].morphs[0].second, 0.12346f);
+
+  // not changed: the record's as they were, whatever the save holds
+  fv::io::SceneSave kept = saveOf(read);
+  kept.props[0].morphs   = {};
+  ASSERT_TRUE(fv::io::writeSceneFile(path, kept));
+  EXPECT_EQ(jsonOf(path)["props"][0]["figure"], before["props"][0]["figure"]);
+
+  // a figure no file had yet holds its dials in a figure of its own; one with none, none
+  fv::io::SceneSave fresh;
+  fresh.props.push_back({.id           = "p:1",
+                         .kind         = fv::io::SceneProp::Kind::Daz,
+                         .kindName     = "character",
+                         .name         = "Leyla 9",
+                         .asset        = "People/Leyla 9.duf",
+                         .morphs       = {{"Long-0x1", 0.25f}},
+                         .writesMorphs = true});
+  fresh.props.push_back(
+      {.id = "p:2", .kind = fv::io::SceneProp::Kind::Daz, .kindName = "character", .name = "Bare", .asset = "People/Bare.duf", .writesMorphs = true});
+  ASSERT_TRUE(fv::io::writeSceneFile(path, fresh));
+  const Json made = jsonOf(path);
+  EXPECT_EQ(made["props"][0]["figure"]["morphs"], Json::parse(R"({"Long-0x1": 0.25})"));
+  EXPECT_FALSE(made["props"][1].contains("figure"));
+  const fv::io::SceneFile freshRead = readSceneFile(path);
+  ASSERT_TRUE(freshRead.ok()) << freshRead.error;
+  EXPECT_EQ(freshRead.props[0].morphs, (std::vector<std::pair<std::string, float>>{{"Long-0x1", 0.25f}}));
+}
+
 TEST(SceneFile, ANewFileHoldsItsPropsAndTheWholeStage) {
   const std::filesystem::path model = writeFile("new chair.glb", "glTF");
   const std::filesystem::path sky   = writeFile("new sky.hdr", "HDR");

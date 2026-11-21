@@ -93,6 +93,7 @@ Bone readBone(Element node) {
   const std::string id(textOf(node, "id"));
   Bone              bone{.id = id, .name = std::string(textOf(node, "name", id))};
   takeAxes(member(node, "center_point"), bone.center);
+  takeAxes(member(node, "end_point"), bone.end);
   takeAxes(member(node, "orientation"), bone.orientation);
   const std::string_view order = textOf(node, "rotation_order");
   if(std::ranges::contains(kRotationOrders, order))

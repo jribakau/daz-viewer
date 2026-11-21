@@ -109,6 +109,9 @@ struct SceneProp {
   std::vector<PoseValue> pose;  ///< its bones' channels where they differ from how the figure loads
   /// Its dials the file sets (an expression, a body shape), by name, in the order of their names
   std::vector<std::pair<std::string, float>> morphs;
+  /// For a save: its `morphs` are written (its figure's `morphs`, each rounded as the old app rounded
+  /// it), in place of the record's; otherwise the record's stay as they are
+  bool writesMorphs = false;
   /// A DAZ figure's dForce is on (the file's `dforce`): its dForce hair settles under gravity, in
   /// whatever mode the file names (settle, gpu)
   bool dforce = false;
@@ -174,8 +177,9 @@ struct SceneSave {
   std::optional<scene::CameraView>   wasView;
   /// The props, in the order written. Each goes over its record in `original` (the n-th of an id over
   /// the n-th record of that id), its visibility and transform written where they differ from the
-  /// record's; one the original hasn't is a new record of its id, kind, name, parent, visibility,
-  /// transform and model file. A record no prop is written over is left out.
+  /// record's, a DAZ figure's morphs where it says to write them (SceneProp::writesMorphs); one the
+  /// original hasn't is a new record of its id, kind, name, parent, visibility, transform and model file
+  /// (a figure's morphs too). A record no prop is written over is left out.
   std::vector<SceneProp> props;
 };
 

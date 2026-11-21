@@ -27,7 +27,11 @@ struct SceneJson;
 }  // namespace fv::io
 namespace fv::daz {
 class AssetStore;
-}
+class EditableFigure;
+struct Shape;
+struct ShapeValues;
+struct Reshaped;
+}  // namespace fv::daz
 
 namespace fv::session {
 
@@ -99,6 +103,8 @@ public:
     std::string name;               ///< what the scene drawn holds: its prop's name, or the first's and how many more
     std::string loadingName;        ///< the last file asked for, while `loading`
     bool        loading   = false;  ///< until every file asked for is in the document and the scene is drawn
+    bool        shaping   = false;  ///< a figure's dials changed, and it is being reshaped (loading too, until drawn)
+    double      shapedMs  = 0;      ///< the last reshape's, a figure's new dials to its new model
     uint64_t    triangles = 0;
     uint32_t    parts     = 0;
     uint32_t    blases    = 0;
@@ -121,6 +127,7 @@ public:
   /// Stops what the loaders are doing (an import stops where it next looks) and joins them
   void stop() {
     m_loads.request_stop();
+    m_shaper.stop();
     m_imageLoader.stop();
     m_loader.stop();
   }
@@ -170,6 +177,20 @@ public:
   /// Places prop `id` in its parent: an undo step, but placings of the same prop within
   /// doc::History::kMergeWindow of each other are one
   void setPlacement(uint32_t id, const scene::Transform& placement);
+  /// Sets dials of DAZ figure `id` (Prop::figure), each by the name a scene file gives it
+  /// (daz::EditableFigure::dials()): a version named `label`, an undo step, which edits of the same
+  /// non-empty `kind` within doc::History::kMergeWindow join (a slider's drag is one step). A dial set
+  /// back to where the figure's file stands it is no longer the user's. Its model is reshaped on a
+  /// worker of the session's own (daz::EditableFigure::reshape), sharing what doesn't move; until it
+  /// is, the version drawn stays, and dials set meanwhile go after it, the newest only.
+  void setDials(uint32_t id, const doc::DialValues& changes, std::string label, std::string kind = {});
+  /// Every dial of DAZ figure `id` back to where its files stand it untouched, its character's shape
+  /// too (daz::EditableFigure::restValues): an undo step
+  void resetDials(uint32_t id);
+  /// Puts the DAZ shape preset at library path `file` (UTF-8) on figure `id`: its dials and its bones'
+  /// channels over the figure's, read on the loader, then an undo step. If it can't be read, takeErrors
+  /// says why; the dials it names that the figure hasn't are logged.
+  void applyShapePreset(uint32_t id, const std::string& file);
   /// Goes back to the version before the last edit, or forward to the one undone last; nothing when
   /// there is none. The stage stays as it is.
   void                undo();
@@ -270,8 +291,24 @@ private:
                   const Display::Built&                    built);
   /// Reads, on the loader, each prop the document draws that wasn't read when it was opened
   void readUnread();
-  /// Prop `id` is read: its model (and pose) into every version that has it without one
-  void takeModel(uint32_t id, std::shared_ptr<const scene::Model> model, scene::NodePose pose);
+  /// Prop `id` is read: its model (and pose; a DAZ figure's editable figure and shape) into every
+  /// version that has it without one
+  void takeModel(uint32_t                                   id,
+                 std::shared_ptr<const scene::Model>        model,
+                 scene::NodePose                            pose,
+                 std::shared_ptr<const daz::EditableFigure> figure = {},
+                 std::shared_ptr<const daz::Shape>          shape  = {});
+  /// Reshapes, on the shaper, each DAZ figure the document draws whose model is behind its dials,
+  /// unless one is on its way already
+  void reshapeStale();
+  /// Figure `id` reshaped at `shaping` (none: stopped; `failed` says why it failed): into every version
+  /// at those values, and into the document's as the newest it has while it is still behind them
+  void reshaped(uint32_t                                   id,
+                std::shared_ptr<const daz::EditableFigure> figure,
+                std::shared_ptr<const daz::ShapeValues>    shaping,
+                std::shared_ptr<daz::Reshaped>             made,
+                const std::string&                         failed,
+                double                                     ms);
   /// Whether anything is still on its way: a file, or the document's version to the display
   void updateLoading();
   /// Tells the document listener
@@ -334,10 +371,14 @@ private:
   std::map<uint32_t, std::shared_ptr<const Unread>> m_unread;        // props not read yet, by id
   std::set<uint32_t>                                m_reading;       // of those, the ones being read
   uint32_t                                          m_nextPropId = 1;
-  std::shared_ptr<daz::AssetStore> m_daz;    // the content library's files, read on the loader; none without one
-  std::stop_source                 m_loads;  // the document's loads under way (leaveDocumentLoads)
+  std::shared_ptr<daz::AssetStore> m_daz;        // the content library's files, read on the loader; none without one
+  std::stop_source                 m_loads;      // the document's loads under way (leaveDocumentLoads)
+  std::set<uint32_t>               m_reshaping;  // the figures being reshaped, by prop id
+  std::set<std::string>            m_noted;      // what reshapes noted, logged once ("<id>|<note>")
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
-  // their own, so one asked for doesn't wait behind a scene's import.
+  // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
+  // their own, so a slider's drag doesn't wait behind one either.
+  core::Worker m_shaper;
   core::Worker m_imageLoader;
   core::Worker m_loader;
 };

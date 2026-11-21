@@ -3,11 +3,13 @@
 #include "app/folders.hpp"
 #include "app/image_saver.hpp"
 #include "app/library_dock.hpp"
+#include "app/morphs_panel.hpp"
 #include "app/render_panel.hpp"
 #include "app/scene_panel.hpp"
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
 #include "app/viewport_widget.hpp"
+#include "engine/daz/editable.hpp"
 #include "engine/render/device.hpp"
 #include "engine/session/session.hpp"
 
@@ -93,7 +95,10 @@ MainWindow::MainWindow(render::Device& device)
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
   m_lightPanel  = new LightPanel(*m_session);
   m_cameraPanel = new CameraPanel(*m_session);
+  m_morphsPanel = new MorphsPanel(*m_session);
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
+  m_sidebar->addTab("morphs", tr("Morphs"),
+                    tr("The selected DAZ figure's dials: its shape, its face, its expressions and the rest"), m_morphsPanel);
   m_sidebar->addTab("light", tr("Light"),
                     tr("What lights the scene: the environment, the sun, the background and ground"), m_lightPanel);
   m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
@@ -113,6 +118,12 @@ MainWindow::MainWindow(render::Device& device)
   });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
   m_library = new LibraryDock(this, [this](const std::string& file, library::Kind kind) {
+    // a shape preset goes on the figure selected
+    if(kind == library::Kind::Shape) {
+      m_session->applyShapePreset(m_session->selected(), file);
+      updateStatus();
+      return;
+    }
     // what a scene file names it: a figure a character, a set a set, anything else a DAZ prop
     addDazAsset(QString::fromStdString(file), kind == library::Kind::Figure ? "character" :
                                               kind == library::Kind::Set    ? "set" :
@@ -218,6 +229,8 @@ void MainWindow::documentChanged() {
     m_redo->setText(history.canRedo() ? tr("&Redo %1").arg(QString::fromStdString(history.redoLabel())) : tr("&Redo"));
   }
   m_scenePanel->refresh();
+  if(m_morphsPanel)
+    m_morphsPanel->refresh();
 }
 
 bool MainWindow::save() {
@@ -343,6 +356,31 @@ void MainWindow::showUnattended() {
   lower();
 }
 
+void MainWindow::setDialOnceDrawn() {
+  const session::Session::SceneInfo& scene = m_session->sceneInfo();
+  if(scene.loading || scene.triangles == 0)
+    return;  // the scene, or the dial, is still on its way
+  const auto& [dial, value] = *m_dialWhenDrawn;
+  if(m_dialSet) {
+    LOGI("Dial: %s set to %g: reshaped in %.1f ms, drawn %.0f ms after it was set\n", dial.c_str(), double(value),
+         scene.shapedMs, scene.drawnMs);
+    m_dialWhenDrawn.reset();
+    return;
+  }
+  // the first DAZ figure's, selected, set as its Morphs tab sets it
+  const doc::Scene& document = *m_session->document().scene;
+  const auto figure = std::ranges::find_if(document.props, [](const doc::Prop& prop) { return prop.figure != nullptr; });
+  const std::string name = figure == document.props.end() ? std::string() : figure->figure->nameOf(dial);
+  if(name.empty()) {
+    LOGE("Dial: the scene has no DAZ figure with a dial %s\n", dial.c_str());
+    m_dialWhenDrawn.reset();
+    return;
+  }
+  m_session->setSelected(figure->id);
+  m_session->setDials(figure->id, {{name, value}}, "Set " + name);
+  m_dialSet = true;
+}
+
 void MainWindow::addDazAsset(const QString& file, const QString& kindName) {
   m_session->addDazAsset(file.toStdString(), kindName.toStdString());
   updateStatus();
@@ -385,8 +423,12 @@ void MainWindow::updateStatus() {
   const session::Session::SceneInfo& scene = m_session->sceneInfo();
   if(m_pickWhenDrawn && !scene.loading && scene.triangles > 0)
     m_session->pickAt(*std::exchange(m_pickWhenDrawn, std::nullopt));
+  if(m_dialWhenDrawn)
+    setDialOnceDrawn();
   QString sceneText;
-  if(scene.loading)
+  if(scene.shaping)
+    sceneText = tr(" · shaping…");
+  else if(scene.loading)
     sceneText = tr(" · loading %1…").arg(QString::fromStdString(scene.loadingName));
   else if(scene.triangles > 0)
     sceneText = tr(" · %1: %L2 triangles, %3 BLAS, %4 instances")

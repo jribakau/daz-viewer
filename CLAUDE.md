@@ -53,7 +53,7 @@ late (`core::Urgency::Late`: the lowest priority, and a process-wide cap on how 
 the log; an import's threads are `core::parallelFor`'s, not a `std::async` each. What is slow to make of the
 library's files (a Morphs folder's index, what an item's vertices are fitted by) is kept between runs in the user's
 cache folder (`daz/disk_cache.*`; `%LOCALAPPDATA%/Figure Viewer/Figure Viewer/cache/daz`), checked against the files'
-sizes and times: bump `kIndexCacheVersion` (`daz/morph.cpp`) or `kBindingCacheVersion` (`daz/figure.cpp`) whenever
+sizes and times: bump `kIndexCacheVersion` (`daz/morph.cpp`) or `kBindingCacheVersion` (`daz/editable.cpp`) whenever
 the same files would be indexed or fitted otherwise. A scene file's view
 through its active camera prop is its view, kept upright.
 Tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
@@ -90,6 +90,20 @@ what was read is kept in the disk cache, so bump `kCacheVersion` (`library/index
 read otherwise. It indexes the first time it shows; its cards' pictures are decoded off the UI thread as they are drawn
 (`app/thumbnails.*`). A figure, a prop, a set or a light preset goes into the scene through `Session::addDazAsset`;
 `--add-daz <library path>` adds one in a smoke run, and `--library` shows the Library in one.
+
+A loaded DAZ figure stays editable (`daz/editable.*`, `daz::EditableFigure`, kept on `doc::Prop::figure` and shared by
+every version): its meshes at rest, its rig, its formulas (one `ChannelGraph`), what its items are bound by, its SubD
+refinements; a dial's deltas and an HD morph are read the first time they are used and kept by the store. `reshape`
+makes a new `scene::Model` from dial values and bones' channels (`daz::ShapeValues`), sharing what came out the same:
+a model's vertex sets are shared one by one (`scene::SharedItems`), its parts and skin weights whole
+(`scene::SharedVector`), a SubD set's HD detail apart from its refinement (`ModelVertices::detail`). The dials the
+user set are the prop's `shaping` (a scene file's `figure.morphs`, by the old app's names: a character's dial by its
+id, the rest by their file's name, those off where the figure's file stands them); `Session::setDials` makes a
+version at once and reshapes on a worker of its own (`m_shaper`): until the model catches up the version drawn stays,
+and dials set meanwhile go after it, the newest only. The Morphs tab (`app/morphs_panel.*`, its sorting in
+`app/morph_list.*`, the old app's morphList.ts) lists the selected figure's dials, with the old app's body sliders
+(`daz/body_sliders.*`, its Shape tab); a shape preset from the Library goes on the selected figure
+(`Session::applyShapePreset`, `daz/shape_preset.*`). `--dial name=value` sets a dial of the first figure in a smoke run.
 
 ## Conventions for `engine/` and `app/`
 

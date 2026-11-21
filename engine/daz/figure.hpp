@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/daz/editable.hpp"
 #include "engine/daz/library.hpp"
 #include "engine/daz/rig.hpp"
 #include "engine/scene/model.hpp"
@@ -36,6 +37,10 @@ struct LoadedAsset {
   size_t shapedBy   = 0;           ///< the morphs that moved its meshes, and its items' own copies of them that did
   size_t fitted     = 0;           ///< the meshes of what it wears fitted to its shape
   size_t detailedBy = 0;           ///< the HD morphs whose detail it is drawn with
+  /// A figure's (the asset's first figure's) kept to be shaped and posed again, and what its model was
+  /// made at (its dials as a scene file names them, its pose); none for an asset with no figure
+  std::shared_ptr<const EditableFigure> figure;
+  std::shared_ptr<const Shape>          shape;
 
   /// How long its loading's steps took, milliseconds: what a slow scene's log says it went on
   struct Steps {
@@ -46,14 +51,6 @@ struct LoadedAsset {
     double waited = 0.0;  ///< how much longer than its shaping its images took
   };
   Steps steps;
-};
-
-/// A value a scene sets on a bone's channel (a scene file's pose)
-struct PoseValue {
-  std::string bone;  ///< its id, or its name
-  Motion      motion = Motion::Rotation;
-  int         axis   = 0;  ///< 0 to 2, or kGeneralAxis for a general scale
-  float       value  = 0.0f;
 };
 
 /// An item a figure wears, and the material preset chosen for it
@@ -98,7 +95,8 @@ constexpr std::string_view kFiberBrows    = "G9EyebrowFibers";
 /// body under it moves (each vertex bound to the closest point of the body at rest, of its own limb),
 /// a rigid group (an eyeball) as one block. A SubD geometry is subdivided `options.subdivision` times
 /// as DAZ Studio subdivides it (daz::subdivide), once posed (scene::Subdivision), with the detail of
-/// its HD morphs. Not yet: props' nodes' own transforms.
+/// its HD morphs. Its shaping is an EditableFigure's (LoadedAsset::figure, kept for a figure), which shapes
+/// it again at other dials without reading it again. Not yet: props' nodes' own transforms.
 /// @return the model, or why the asset couldn't be loaded; a worn item or a preset that can't be is a note
 [[nodiscard]] std::expected<LoadedAsset, std::string> loadAsset(AssetStore&         store,
                                                                 const AssetRequest& request,
