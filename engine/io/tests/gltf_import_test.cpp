@@ -354,6 +354,18 @@ TEST(GltfImport, AFileWithNoTrianglesIsRefused) {
   const auto result = importGltf(folder / "points.gltf");
   EXPECT_FALSE(result.ok());
   EXPECT_NE(result.error.find("triangles"), std::string::npos) << result.error;
+
+  // lights with nothing to light
+  write(folder / "lights.gltf", R"({
+  "asset": {"version": "2.0"},
+  "extensionsUsed": ["KHR_lights_punctual"],
+  "extensions": {"KHR_lights_punctual": {"lights": [{"type": "point", "intensity": 5}]}},
+  "nodes": [{"extensions": {"KHR_lights_punctual": {"light": 0}}}],
+  "scenes": [{"nodes": [0]}]
+})");
+  const auto lights = importGltf(folder / "lights.gltf");
+  EXPECT_FALSE(lights.ok());
+  EXPECT_NE(lights.error.find("triangles"), std::string::npos) << lights.error;
 }
 
 TEST(GltfImport, ATextureWhoseKtx2CantBeReadFallsBackToItsPngAndBadCoordinatesAreANote) {
@@ -581,6 +593,52 @@ TEST(GltfImport, AMaterialsAlphaModeAndCutoffComeInAndFigureViewersFilmAndWeaveT
   EXPECT_FALSE(materials[3].film);
   EXPECT_TRUE(materials[3].woven);
   EXPECT_FALSE(materials[4].woven);  // not a bool: as if it weren't there
+}
+
+TEST(GltfImport, ItsLightsStandAtTheirNodesWithTheirSizesAndItsEmissionComesInWithItsStrength) {
+  const auto        folder = testFolder("lights");
+  std::vector<char> bin;
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});
+  std::ofstream(folder / "lit.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
+  write(folder / "lit.gltf", R"({
+  "asset": {"version": "2.0"},
+  "extensionsUsed": ["KHR_lights_punctual", "KHR_materials_emissive_strength"],
+  "extensions": {"KHR_lights_punctual": {"lights": [
+    {"type": "spot", "color": [1, 0.5, 0], "intensity": 20, "spot": {"innerConeAngle": 0.1, "outerConeAngle": 0.6}, "extras": {"radius": 0.105}},
+    {"type": "directional", "intensity": 3, "extras": {"radius": 696000}},
+    {"type": "point", "intensity": 5}]}},
+  "buffers": [{"uri": "lit.bin", "byteLength": 36}],
+  "bufferViews": [{"buffer": 0, "byteLength": 36}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
+  "materials": [{"emissiveFactor": [1, 0.5, 0.25], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 4}}}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
+  "nodes": [{"mesh": 0, "children": [1]}, {"translation": [0, 2, 0], "extensions": {"KHR_lights_punctual": {"light": 0}}},
+            {"extensions": {"KHR_lights_punctual": {"light": 1}}}, {"extensions": {"KHR_lights_punctual": {"light": 2}}}],
+  "scenes": [{"nodes": [0, 2, 3]}]
+})");
+  const auto result = importGltf(folder / "lit.gltf");
+  ASSERT_TRUE(result.ok()) << result.error;
+  const auto& model = result.model;
+  EXPECT_EQ(model.materials[0].emissive, glm::vec3(4, 2, 1));
+  ASSERT_EQ(model.lights.size(), 3u);
+  using Type       = fv::scene::Light::Type;
+  const auto& spot = model.lights[0];
+  EXPECT_EQ(spot.light.type, Type::Spot);
+  EXPECT_EQ(spot.light.color, glm::vec3(1, 0.5f, 0));
+  EXPECT_FLOAT_EQ(spot.light.intensity, 20.0f);
+  EXPECT_FLOAT_EQ(spot.light.size, 0.105f);
+  EXPECT_FLOAT_EQ(spot.light.innerCone, 0.1f);
+  EXPECT_FLOAT_EQ(spot.light.outerCone, 0.6f);
+  EXPECT_EQ(model.nodes[spot.node].name, model.nodes[1].name);
+  EXPECT_EQ(model.nodes[spot.node].parent, std::optional<uint32_t>(0u));
+  // a directional light's radius is a sun's at the sun's distance: the sun's own is about a quarter degree
+  EXPECT_EQ(model.lights[1].light.type, Type::Directional);
+  EXPECT_NEAR(model.lights[1].light.size, 0.004652f, 1e-5f);
+  EXPECT_EQ(model.lights[2].light.size, 0.0f);  // none given
+  fv::scene::RenderScene drawn;
+  fv::scene::flatten(model, {}, glm::mat4(1.0f), drawn);
+  ASSERT_EQ(drawn.lights.size(), 3u);
+  EXPECT_EQ(drawn.lights[0].position, glm::vec3(0, 2, 0));
 }
 
 TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) {

@@ -1,5 +1,7 @@
 #include "engine/scene/scene.hpp"
 
+#include "engine/scene/strands.hpp"
+
 #include <algorithm>
 #include <format>
 
@@ -69,6 +71,20 @@ std::string RenderScene::firstProblem() const {
   for(size_t i = 0; i < placements.size(); ++i)
     if(placements[i].part >= parts.size())
       return std::format("placement {} names part {}, of {}", i, placements[i].part, parts.size());
+  for(size_t i = 0; i < settling.size(); ++i) {
+    const SettlingStrands& s = settling[i];
+    if(s.vertices >= vertices.size() || !s.strands)
+      return std::format("settling strands {} draw vertex set {}, of {}", i, s.vertices, vertices.size());
+    if(std::string problem = s.strands->firstProblem(s.cage.size()); !problem.empty())
+      return std::format("settling strands {}: {}", i, problem);
+    if(vertices[s.vertices].positions.size() != s.strands->drawnCount()
+       || vertices[s.vertices].normals.size() != s.strands->drawnCount())
+      return std::format("settling strands {} draw {} vertices, where vertex set {} has {}", i, s.strands->drawnCount(),
+                         s.vertices, vertices[s.vertices].positions.size());
+    for(size_t j = 0; j < i; ++j)
+      if(settling[j].vertices == s.vertices)
+        return std::format("vertex set {} settles twice", s.vertices);
+  }
   return {};
 }
 

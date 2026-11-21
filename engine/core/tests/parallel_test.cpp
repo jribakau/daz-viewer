@@ -51,3 +51,30 @@ TEST(BackgroundThreads, LeavesCoresFreeButAlwaysAtLeastOne) {
   EXPECT_GE(fv::core::backgroundThreads(), 1u);
   EXPECT_LE(fv::core::backgroundThreads(), std::max(std::thread::hardware_concurrency(), 1u));
 }
+
+TEST(ParallelFor, RunsInsideAnothersJobsRunEveryIndexOnce) {
+  const size_t                  outer = fv::core::backgroundThreads() * 2;
+  std::vector<std::atomic<int>> runs(outer * 50);
+  parallelFor(outer, outer, [&](size_t o) {
+    parallelFor(50, 8, [&](size_t i) {
+      std::this_thread::sleep_for(std::chrono::microseconds(100));
+      runs[o * 50 + i].fetch_add(1);
+    });
+  });
+  for(size_t i = 0; i < runs.size(); ++i)
+    ASSERT_EQ(runs[i].load(), 1) << i;
+}
+
+TEST(ParallelFor, LateWorkRunsEveryIndexBesideNormalWork) {
+  // its helpers a job at a time in the late slots, which Late runs beside each other share
+  std::vector<std::atomic<int>> others(300);
+  std::jthread                  later(
+      [&] { parallelFor(others.size(), 64, [&](size_t i) { others[i].fetch_add(1); }, fv::core::Urgency::Late); });
+  std::vector<std::atomic<int>> late(300), normal(300);
+  std::jthread beside([&] { parallelFor(normal.size(), 8, [&](size_t i) { normal[i].fetch_add(1); }); });
+  parallelFor(late.size(), 8, [&](size_t i) { late[i].fetch_add(1); }, fv::core::Urgency::Late);
+  beside.join();
+  later.join();
+  for(size_t i = 0; i < late.size(); ++i)
+    ASSERT_TRUE(late[i].load() == 1 && normal[i].load() == 1 && others[i].load() == 1) << i;
+}

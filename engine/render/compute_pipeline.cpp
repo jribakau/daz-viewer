@@ -81,7 +81,8 @@ void ComputePipeline::dispatch(VkCommandBuffer                       cmd,
                                uint32_t                              groupSize,
                                std::span<const VkDescriptorSet>      moreSets) const {
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline);
-  vkCmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, uint32_t(writes.size()), writes.data());
+  if(!writes.empty())  // a pass that reads only through addresses pushes no set
+    vkCmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, uint32_t(writes.size()), writes.data());
   if(!moreSets.empty())
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 1, uint32_t(moreSets.size()),
                             moreSets.data(), 0, nullptr);

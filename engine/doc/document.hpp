@@ -22,6 +22,7 @@ struct Prop {
   std::shared_ptr<const scene::Model> model;   ///< as read, shared by every version that has it
   glm::mat4                           toWorld = glm::mat4(1.0f);
   scene::NodePose                     pose;  ///< each node's transform in its parent; none: as the file has them
+  bool settleHair = false;  ///< its dForce strand hair settles under gravity as it is drawn (a scene file's dForce on)
 };
 
 /// What is in the scene: its props. Never changed once made: an edit makes a new version that shares

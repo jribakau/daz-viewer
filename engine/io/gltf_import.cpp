@@ -182,6 +182,14 @@ struct FvMaterial {
   std::optional<FvSpecular2> specular2;      ///< extensions.FV_materials_specular2
 };
 
+/// What a glTF's JSON says that fastgltf doesn't read: Figure Viewer's material extras and extensions,
+/// one a material, and each KHR_lights_punctual light's size (extras.radius, the old renderer's:
+/// metres, a directional light's a sun's in km), 0 where it gives none
+struct FvExtras {
+  std::vector<FvMaterial> materials;
+  std::vector<float>      lightRadii;
+};
+
 float numberOr(simdjson::dom::object object, std::string_view key, float fallback) {
   double value = 0.0;
   return object[key].get_double().get(value) == simdjson::SUCCESS ? float(value) : fallback;
@@ -219,19 +227,27 @@ std::optional<FvTextureInfo> textureInfoOf(simdjson::simdjson_result<simdjson::d
   return info;
 }
 
-/// Figure Viewer's material extras and extensions in a glTF's JSON (gltfJson), one a material in
-/// the asset's order. A key that's missing or of another type leaves its default; JSON that can't
-/// be parsed gives none, and fastgltf has refused it by then.
-std::vector<FvMaterial> readFvMaterials(std::span<const std::byte> json) {
+/// Figure Viewer's extras and extensions in a glTF's JSON (gltfJson), each in the asset's order. A key
+/// that's missing or of another type leaves its default; JSON that can't be parsed gives none, and
+/// fastgltf has refused it by then.
+FvExtras readFvExtras(std::span<const std::byte> json) {
   simdjson::dom::parser  parser;
   simdjson::dom::element root;
-  simdjson::dom::array   materials;
-  if(parser.parse(reinterpret_cast<const char*>(json.data()), json.size()).get(root) != simdjson::SUCCESS
-     || root["materials"].get(materials) != simdjson::SUCCESS)
+  if(parser.parse(reinterpret_cast<const char*>(json.data()), json.size()).get(root) != simdjson::SUCCESS)
     return {};
-  std::vector<FvMaterial> out;
+  FvExtras             out;
+  simdjson::dom::array lights;
+  if(root["extensions"]["KHR_lights_punctual"]["lights"].get(lights) == simdjson::SUCCESS)
+    for(const simdjson::dom::element light : lights) {
+      simdjson::dom::object extras;
+      out.lightRadii.push_back(
+          light["extras"].get(extras) == simdjson::SUCCESS ? std::max(numberOr(extras, "radius", 0.0f), 0.0f) : 0.0f);
+    }
+  simdjson::dom::array materials;
+  if(root["materials"].get(materials) != simdjson::SUCCESS)
+    return out;
   for(const simdjson::dom::element material : materials) {
-    FvMaterial& fv = out.emplace_back();
+    FvMaterial& fv = out.materials.emplace_back();
     (void)material["extras"]["fvFilm"].get_bool().get(fv.film);
     (void)material["extras"]["fvWoven"].get_bool().get(fv.woven);
     simdjson::dom::object specular2;
@@ -242,6 +258,20 @@ std::vector<FvMaterial> readFvMaterials(std::span<const std::byte> json) {
                                  .roughnessTexture = textureInfoOf(specular2["specular2RoughnessTexture"])};
   }
   return out;
+}
+
+/// A KHR_lights_punctual light as the scene has it, its size from the radius the file gives it
+scene::Light lightOf(const fastgltf::Light& light, float radius) {
+  using Type      = scene::Light::Type;
+  const Type type = light.type == fastgltf::LightType::Directional ? Type::Directional :
+                    light.type == fastgltf::LightType::Spot        ? Type::Spot :
+                                                                     Type::Point;
+  return {.type      = type,
+          .color     = glm::vec3(light.color[0], light.color[1], light.color[2]),
+          .intensity = light.intensity,
+          .size      = type == Type::Directional ? scene::Light::directionalSize(radius) : radius,
+          .innerCone = light.innerConeAngle.value_or(0.0f),
+          .outerCone = light.outerConeAngle.value_or(scene::Light::kDefaultOuterCone)};
 }
 
 /// Every buffer's bytes, wherever they are: the GLB chunk and external files mapped, data URIs as
@@ -342,12 +372,12 @@ std::string attributeOfSet(std::string_view name, size_t n) {
 /// scene::flatten does that.
 class Importer {
 public:
-  Importer(const fastgltf::Asset&         asset,
-           const BufferBytes&             buffers,
-           const std::filesystem::path&   folder,
-           const std::vector<FvMaterial>& fv,
-           Model&                         model,
-           std::vector<std::string>&      notes)
+  Importer(const fastgltf::Asset&       asset,
+           const BufferBytes&           buffers,
+           const std::filesystem::path& folder,
+           const FvExtras&              fv,
+           Model&                       model,
+           std::vector<std::string>&    notes)
       : m_asset(asset)
       , m_buffers(buffers)
       , m_folder(folder)
@@ -360,7 +390,7 @@ public:
       const fastgltf::Material& material = m_asset.materials[m];
       const auto&               pbr      = material.pbrData;
       const auto                name     = std::string(std::string_view(material.name));
-      const FvMaterial          fv       = m < m_fv.size() ? m_fv[m] : FvMaterial{};
+      const FvMaterial          fv       = m < m_fv.materials.size() ? m_fv.materials[m] : FvMaterial{};
       const FvSpecular2         second   = fv.specular2.value_or(FvSpecular2{});
       // KHR_materials_specular's, or its defaults where the material has none: glTF's own reflection
       const fastgltf::MaterialSpecular  plain;
@@ -386,7 +416,11 @@ public:
            .specular2                 = second.factor,
            .specular2Roughness        = second.roughness,
            .specular2Texture          = textureOf(second.texture, false, name),
-           .specular2RoughnessTexture = textureOf(second.roughnessTexture, false, name)});
+           .specular2RoughnessTexture = textureOf(second.roughnessTexture, false, name),
+           // KHR_materials_emissive_strength's strength is in the factor
+           .emissive = glm::vec3(material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2])
+                       * float(material.emissiveStrength),
+           .emissiveTexture = textureOf(material.emissiveTexture, true, name)});
     }
     if(std::string error = readNodes(); !error.empty())
       return error;
@@ -416,6 +450,7 @@ public:
           makeTangents(set, waits.mappedParts[set]);
       }
     });
+    releaseDecodeScratch();  // this thread lives on: its helpers' went with them
     for(size_t job = 0; job < geometry; ++job)
       if(!errors[job].empty())
         return std::move(errors[job]);
@@ -516,8 +551,9 @@ private:
     return roots;
   }
 
-  // Places the node's primitives at it, and its children's at them. A node KHR_node_visibility hides
-  // is skipped with everything below it.
+  // Places the node's primitives and its light at it, and its children's at them. A node
+  // KHR_node_visibility hides is skipped with everything below it. A light's range isn't kept: it
+  // lights as far as it reaches.
   void visit(size_t nodeIndex) {
     const fastgltf::Node& node = m_asset.nodes[nodeIndex];
     if(!node.visible)
@@ -527,6 +563,11 @@ private:
       for(size_t p = 0; p < mesh.primitives.size(); ++p)
         if(const auto part = partOf(*node.meshIndex, p, node.skinIndex))
           m_model.placements.push_back({.part = *part, .node = m_nodeIndex[nodeIndex]});
+    }
+    if(node.lightIndex && *node.lightIndex < m_asset.lights.size()) {
+      const size_t l = *node.lightIndex;
+      m_model.lights.push_back({.light = lightOf(m_asset.lights[l], l < m_fv.lightRadii.size() ? m_fv.lightRadii[l] : 0.0f),
+                                .node = m_nodeIndex[nodeIndex]});
     }
     for(const size_t child : node.children)
       visit(child);
@@ -905,7 +946,7 @@ private:
   const fastgltf::Asset&                      m_asset;
   const BufferBytes&                          m_buffers;
   const std::filesystem::path&                m_folder;  // what an image's URI is relative to
-  const std::vector<FvMaterial>&              m_fv;      // readFvMaterials
+  const FvExtras&                             m_fv;      // readFvExtras
   Model&                                      m_model;
   std::vector<std::string>&                   m_notes;
   std::vector<ImageSource>                    m_imageSources;  // one a model image
@@ -962,11 +1003,12 @@ ImportResult importGltf(const std::filesystem::path& path) {
     return fail(error);
 
   result.model.name = path.filename().string();
-  // what fastgltf leaves unread: Figure Viewer's own material extras and extensions
-  const std::vector<FvMaterial> fv = readFvMaterials(gltfJson(file.bytes()));
-  Importer                      importer(asset, buffers, folder, fv, result.model, result.notes);
+  // what fastgltf leaves unread: Figure Viewer's own material extras and extensions, and lights' sizes
+  const FvExtras fv = readFvExtras(gltfJson(file.bytes()));
+  Importer       importer(asset, buffers, folder, fv, result.model, result.notes);
   if(std::string error = importer.run(); !error.empty())
     return fail(error);
+  // lights alone light nothing the renderer draws (SceneBuilder builds a scene of triangles)
   if(result.model.placements.empty())
     return fail("nothing visible in it is made of triangles");
   if(std::string problem = result.model.firstProblem(); !problem.empty())

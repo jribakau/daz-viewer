@@ -147,3 +147,42 @@ TEST(ImageDecode, AnEnvironmentThatIsntHdrIsRefusedWithAReason) {
   EXPECT_NE(fv::io::decodeEnvironmentImage(exr).error.find("OpenEXR"), std::string::npos);
   EXPECT_FALSE(fv::io::readEnvironmentImage("no such sky.hdr").ok());
 }
+
+TEST(ImageDecode, ACappedImagesLevelsAreTheFullOnesFromTheFirstThatFits) {
+  // 8 x 4 of every value, as colour: capped at 2, its levels are the full image's from its 2 x 1 down
+  std::vector<uint8_t> pixels(8 * 4 * 4);
+  for(size_t i = 0; i < pixels.size(); ++i)
+    pixels[i] = uint8_t(i * 7);
+  const auto file   = png(pixels, 8, 4);
+  const auto full   = decodeImage(file, true);
+  const auto capped = decodeImage(file, true, 2);
+  const auto small  = decodeImage(file, true, 1);
+  ASSERT_TRUE(full.ok() && capped.ok() && small.ok());
+  EXPECT_EQ(capped.image.width, 2u);
+  EXPECT_EQ(capped.image.height, 1u);
+  ASSERT_EQ(capped.image.levels.size(), 2u);
+  EXPECT_EQ(capped.image.levels[0], full.image.levels[2]);
+  EXPECT_EQ(capped.image.levels[1], full.image.levels[3]);
+  EXPECT_EQ(small.image.levels, std::vector<std::vector<std::byte>>{full.image.levels[3]});
+  EXPECT_EQ(decodeImage(file, true, 8).image.levels, full.image.levels);  // one that fits is as it is
+}
+
+TEST(ImageDecode, ImagesDecodedOneAfterAnotherOnAThreadComeOutWhole) {
+  // the decoder's blocks kept between images: a larger image after smaller ones, and the first again
+  std::vector<std::vector<std::byte>> files;
+  std::vector<std::vector<uint8_t>>   pixels;
+  for(const int size : {600, 300, 1100, 600}) {  // large enough for blocks of a megabyte and more
+    std::vector<uint8_t>& p = pixels.emplace_back(size_t(size) * size * 4);
+    for(size_t i = 0; i < p.size(); ++i)
+      p[i] = uint8_t((i * 31 + size) % 251);
+    files.push_back(png(p, size, size));
+  }
+  for(size_t k = 0; k < files.size(); ++k) {
+    const auto decoded = decodeImage(files[k], false);
+    ASSERT_TRUE(decoded.ok()) << decoded.error;
+    ASSERT_EQ(decoded.image.levels[0].size(), pixels[k].size());
+    EXPECT_EQ(std::memcmp(decoded.image.levels[0].data(), pixels[k].data(), pixels[k].size()), 0) << k;
+  }
+  fv::io::releaseDecodeScratch();
+  EXPECT_TRUE(decodeImage(files[0], false).ok());
+}

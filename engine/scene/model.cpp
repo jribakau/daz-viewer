@@ -159,6 +159,17 @@ std::string Model::firstProblem() const {
       return std::format("vertex set {} has {} dual quaternion shares for {} positions", i, set.dualQuaternion.size(), count);
     if(set.skin && *set.skin >= skins.size())
       return std::format("vertex set {} is posed by skin {}, which doesn't exist", i, *set.skin);
+    if(set.subdivision && set.strands)
+      return std::format("vertex set {} is both subdivided and strands", i);
+    if(set.strands)
+      if(std::string problem = set.strands->firstProblem(count); !problem.empty())
+        return std::format("vertex set {}'s strands: {}", i, problem);
+    if(set.subdivision) {
+      if(set.subdivision->cageCount != count)
+        return std::format("vertex set {} has {} positions for a subdivision of a cage of {}", i, count, set.subdivision->cageCount);
+      if(std::string problem = set.subdivision->firstProblem(); !problem.empty())
+        return std::format("vertex set {}'s subdivision: {}", i, problem);
+    }
     for(const Influences& influences : set.influences) {
       if(!set.skin || influences.joints.size() != count || influences.weights.size() != count)
         return std::format("vertex set {} has influences that aren't one a vertex of a skin", i);
@@ -180,7 +191,7 @@ std::string Model::firstProblem() const {
       return std::format("part {} indexes vertex set {}, which doesn't exist", p, part.vertices);
     if(part.material >= materials.size())
       return std::format("part {} has material {}, which doesn't exist", p, part.material);
-    const size_t count = vertices[part.vertices].vertices.positions.size();
+    const size_t count = vertices[part.vertices].drawnCount();
     for(const uint32_t index : part.indices)
       if(index >= count)
         return std::format("part {} has an index {} past its {} vertices", p, index, count);
@@ -188,10 +199,13 @@ std::string Model::firstProblem() const {
   for(const NodePlacement& placement : placements)
     if(placement.part >= parts.size() || placement.node >= nodes.size())
       return std::format("a placement of part {} at node {} names one that doesn't exist", placement.part, placement.node);
+  for(size_t i = 0; i < lights.size(); ++i)
+    if(lights[i].node >= nodes.size())
+      return std::format("light {} is at node {}, of {}", i, lights[i].node, nodes.size());
   return {};
 }
 
-void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld, RenderScene& into) {
+void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld, RenderScene& into, const FlattenOptions& options) {
   const auto materialBase = uint32_t(into.materials.size());
   const auto vertexBase   = uint32_t(into.vertices.size());
   const auto partBase     = uint32_t(into.parts.size());
@@ -207,15 +221,33 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
   for(const Skin& skin : model.skins)
     skins.push_back(jointsOf(skin, world));
 
-  // the vertex sets: a skinned one posed into the world, the rest as they are (their placements put them)
+  // the vertex sets: a skinned one posed into the world, the rest as they are (their placements put
+  // them); a subdivision surface's cage refined once posed, its detail sized as the world sizes it
+  const float worldScale = std::cbrt(std::abs(glm::determinant(glm::mat3(toWorld))));
   into.vertices.resize(vertexBase + model.vertices.size());
+  // strand hair that settles, posed into the world by its skin: its cage, posed, kept for the renderer
+  const auto settles = [&](const ModelVertices& set) {
+    return options.settleStrands && set.strands && set.skin && set.strands->settles();
+  };
+  std::vector<std::vector<glm::vec3>> cages(model.vertices.size());
   core::parallelFor(model.vertices.size(), core::backgroundThreads(), [&](size_t i) {
     const ModelVertices& set = model.vertices[i];
     Vertices&            out = into.vertices[vertexBase + i];
     out                      = set.vertices;
     if(set.skin)
       poseVertices(set, skins[*set.skin], out);
+    if(set.subdivision)
+      out = refine(*set.subdivision, out.positions, set.skin ? worldScale : 1.0f);
+    if(set.strands) {
+      if(settles(set))
+        cages[i] = out.positions;
+      out = expandStrands(*set.strands, out.positions);
+    }
   });
+  for(size_t i = 0; i < model.vertices.size(); ++i)
+    if(settles(model.vertices[i]))
+      into.settling.push_back(
+          {.vertices = vertexBase + uint32_t(i), .strands = model.vertices[i].strands, .cage = std::move(cages[i])});
 
   // the images, each once however many times it is flattened: where each of the model's is in `into`
   std::vector<uint32_t> imageAt(model.images.size());
@@ -236,6 +268,15 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
   for(const NodePlacement& placement : model.placements) {
     const bool skinned = model.vertices[model.parts[placement.part].vertices].skin.has_value();
     into.placements.push_back({.part = partBase + placement.part, .toWorld = skinned ? glm::mat4(1.0f) : world[placement.node]});
+  }
+  // a light where its node stands, shining down its -Z; one whose node is scaled to nothing points
+  // nowhere, and is left out
+  for(const NodeLight& light : model.lights) {
+    const glm::mat4& at   = world[light.node];
+    const glm::vec3  down = -glm::vec3(at[2]);
+    if(!(glm::length(down) > 0.0f))
+      continue;
+    into.lights.push_back({.light = light.light, .position = glm::vec3(at[3]), .direction = glm::normalize(down)});
   }
 }
 

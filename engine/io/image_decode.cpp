@@ -1,27 +1,126 @@
 #include "engine/io/image_decode.hpp"
 
 #include "engine/core/mapped_file.hpp"
+#include "engine/io/tiff.hpp"
 
 #include <nvimageformats/nv_ktx.h>
 #include <nvimageformats/texture_formats.h>
 #include <vulkan/utility/vk_format_utils.h>
 #include <vulkan/vulkan_core.h>
 
-// stb_image's code, here only: the PNG and JPEG readers, and Radiance HDR's for environments
-#define STBI_ONLY_PNG
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_HDR
-#define STB_IMAGE_IMPLEMENTATION
-#include <stb_image.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <vector>
+
+namespace fv::io {
+
+namespace {
+// stb_image's allocations: a thread's large blocks kept for the image it decodes next, rather than
+// given back to the system and asked of it again. A block that large comes fresh from the system a
+// page at a time, each zeroed as it is first touched: a 4K JPEG's pixels and planes are 100 to 200
+// MB of them, faulted in afresh for every image. (With its pixels no longer copied, this took a
+// set's 190 images from 2.3 s to 1.4 s.)
+namespace stb_blocks {
+// The least block kept, bytes: a 512 x 512 plane; smaller ones are the heap's to recycle
+constexpr size_t kKeptFrom = size_t(1) << 20;
+// The most bytes a thread keeps: a 4K progressive JPEG's blocks (its pixels, planes and
+// coefficients); an 8K image's larger ones go back to the system
+constexpr size_t kMostKept = size_t(256) << 20;
+// A block's header before what stb_image is given: its capacity, in a malloc alignment's room
+constexpr size_t kHeader = alignof(std::max_align_t);
+// A block kept is given for a size from half its capacity up, so a large one isn't held by a small ask
+constexpr size_t kMostWaste = 2;
+
+struct Kept {
+  std::vector<std::byte*> blocks;  // each from its header
+  size_t                  bytes = 0;
+  Kept()                        = default;
+  Kept(const Kept&)             = delete;
+  Kept& operator=(const Kept&)  = delete;
+  ~Kept() { clear(); }
+  void clear() {
+    for(std::byte* block : blocks)
+      std::free(block);
+    blocks.clear();
+    bytes = 0;
+  }
+};
+thread_local Kept t_kept;
+
+size_t capacityOf(const std::byte* block) {
+  size_t capacity = 0;
+  std::memcpy(&capacity, block, sizeof(capacity));
+  return capacity;
+}
+
+void* allocate(size_t size) {
+  if(size >= kKeptFrom) {
+    auto best = t_kept.blocks.end();
+    for(auto at = t_kept.blocks.begin(); at != t_kept.blocks.end(); ++at)
+      if(const size_t capacity = capacityOf(*at); capacity >= size && capacity <= size * kMostWaste
+                                                  && (best == t_kept.blocks.end() || capacity < capacityOf(*best)))
+        best = at;
+    if(best != t_kept.blocks.end()) {
+      std::byte* block = *best;
+      t_kept.bytes -= capacityOf(block);
+      t_kept.blocks.erase(best);
+      return block + kHeader;
+    }
+  }
+  auto* block = static_cast<std::byte*>(std::malloc(size + kHeader));
+  if(!block)
+    return nullptr;
+  std::memcpy(block, &size, sizeof(size));
+  return block + kHeader;
+}
+
+void release(void* given) {
+  if(!given)
+    return;
+  std::byte*   block    = static_cast<std::byte*>(given) - kHeader;
+  const size_t capacity = capacityOf(block);
+  if(capacity >= kKeptFrom && t_kept.bytes + capacity <= kMostKept) {
+    t_kept.blocks.push_back(block);
+    t_kept.bytes += capacity;
+    return;
+  }
+  std::free(block);
+}
+
+void* reallocate(void* given, size_t size) {
+  if(!given)
+    return allocate(size);
+  const size_t capacity = capacityOf(static_cast<std::byte*>(given) - kHeader);
+  if(size <= capacity)
+    return given;
+  void* grown = allocate(size);
+  if(grown) {
+    std::memcpy(grown, given, capacity);
+    release(given);
+  }
+  return grown;
+}
+}  // namespace stb_blocks
+}  // namespace
+}  // namespace fv::io
+
+// stb_image's code, here only: the PNG and JPEG readers, and Radiance HDR's for environments; its
+// memory from stb_blocks
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_HDR
+#define STBI_MALLOC(size) fv::io::stb_blocks::allocate(size)
+#define STBI_REALLOC(given, size) fv::io::stb_blocks::reallocate(given, size)
+#define STBI_FREE(given) fv::io::stb_blocks::release(given)
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
 
 namespace fv::io {
 
@@ -158,6 +257,31 @@ const SrgbTables& srgbTables() {
   return tables;
 }
 
+// Light in fixed point, of 16 bits: a dark byte's light is some 20 steps of it, so a mean of four
+// rounds to the byte the float one does, but where it falls within a step of a rounding edge
+constexpr uint32_t kFixedOne = 0xFFFF;
+
+// The 8-bit sRGB values' light in fixed point, and the byte each fixed-point light encodes to: an
+// even level's 2 x 2 box in integers, a lookup a channel rather than a search (in floats, with a
+// search a channel, the levels were 70% of a scene's 4K JPEGs' decoding)
+struct FixedSrgbTables {
+  std::array<uint16_t, kByteValues> linear{};
+  std::vector<uint8_t>              encoded = std::vector<uint8_t>(kFixedOne + 1);
+
+  FixedSrgbTables() {
+    const SrgbTables& tables = srgbTables();
+    for(size_t b = 0; b < linear.size(); ++b)
+      linear[b] = uint16_t(std::lround(tables.linear[b] * float(kFixedOne)));
+    for(uint32_t v = 0; v <= kFixedOne; ++v)
+      encoded[v] = tables.encoded(float(v) / float(kFixedOne));
+  }
+};
+
+const FixedSrgbTables& fixedSrgbTables() {
+  static const FixedSrgbTables tables;
+  return tables;
+}
+
 // What a texel of the level below takes along one axis of `n` texels: the two above it, evenly; where
 // `n` is odd, three, each by how much of it the texel covers (a box over the whole level, so the last
 // row and column count too)
@@ -182,9 +306,38 @@ std::vector<Taps> tapsOf(uint32_t n) {
   return taps;
 }
 
+// The level below `above` (w x h RGBA8, both even): each texel the mean of the 2 x 2 above it, its
+// colour's in linear light when `srgb` (alpha is linear); halved()'s, in integers
+std::vector<std::byte> halvedEvenly(std::span<const std::byte> above, uint32_t w, uint32_t h, bool srgb) {
+  constexpr uint32_t     kTexels = 4;  // in a 2 x 2: their sum's mean is (sum + 2) / 4, rounded
+  const uint32_t         w2 = w / 2, h2 = h / 2;
+  const FixedSrgbTables& fixed = fixedSrgbTables();
+  std::vector<std::byte> out(size_t(w2) * h2 * kRgbaChannels);
+  const size_t           row = size_t(w) * kRgbaChannels;
+  const auto*            in  = reinterpret_cast<const uint8_t*>(above.data());
+  auto*                  to  = reinterpret_cast<uint8_t*>(out.data());
+  const int              lit = srgb ? kRgbaChannels - 1 : 0;  // the channels averaged in light
+  for(uint32_t y = 0; y < h2; ++y) {
+    const uint8_t* top    = in + size_t(2 * y) * row;
+    const uint8_t* bottom = top + row;
+    for(uint32_t x = 0; x < w2; ++x, top += 2 * kRgbaChannels, bottom += 2 * kRgbaChannels, to += kRgbaChannels) {
+      for(int c = 0; c < lit; ++c) {
+        const uint32_t sum = uint32_t(fixed.linear[top[c]]) + fixed.linear[top[c + kRgbaChannels]]
+                             + fixed.linear[bottom[c]] + fixed.linear[bottom[c + kRgbaChannels]];
+        to[c]              = fixed.encoded[(sum + kTexels / 2) / kTexels];
+      }
+      for(int c = lit; c < kRgbaChannels; ++c)
+        to[c] = uint8_t((uint32_t(top[c]) + top[c + kRgbaChannels] + bottom[c] + bottom[c + kRgbaChannels] + kTexels / 2) / kTexels);
+    }
+  }
+  return out;
+}
+
 // The level below `above` (w x h RGBA8), filtered by tapsOf each way: its colour in linear light when
 // `srgb` (alpha is linear)
-std::vector<std::byte> halved(const std::vector<std::byte>& above, uint32_t w, uint32_t h, bool srgb) {
+std::vector<std::byte> halved(std::span<const std::byte> above, uint32_t w, uint32_t h, bool srgb) {
+  if(w % 2 == 0 && h % 2 == 0)
+    return halvedEvenly(above, w, h, srgb);
   const std::vector<Taps> across = tapsOf(w), down = tapsOf(h);
   const auto              w2 = uint32_t(across.size()), h2 = uint32_t(down.size());
   const SrgbTables&       tables = srgbTables();
@@ -206,7 +359,33 @@ std::vector<std::byte> halved(const std::vector<std::byte>& above, uint32_t w, u
   return out;
 }
 
-DecodedImage decodeStb(std::span<const std::byte> bytes, bool srgb) {
+// An RGBA8 image of `top`'s pixels (w x h), its levels from the largest no larger than `maxSize`
+// down: those above it made from `top` and dropped, so `top` is copied only when it is kept; `owned`,
+// when given, holds `top`, and is taken rather than copied
+scene::Image levelsFrom(std::span<const std::byte> top, std::vector<std::byte>* owned, uint32_t w, uint32_t h, bool srgb, uint32_t maxSize) {
+  scene::Image           image{.format = rgba8Format(srgb)};
+  std::vector<std::byte> below;  // the level made last from those above it
+  for(std::span<const std::byte> above = top; std::max(w, h) > maxSize && (w > 1 || h > 1); above = below) {
+    below = halved(above, w, h, srgb);
+    w = std::max(w / 2, 1u), h = std::max(h / 2, 1u);
+  }
+  image.width  = w;
+  image.height = h;
+  image.levels.push_back(!below.empty() ? std::move(below) :
+                         owned          ? std::move(*owned) :
+                                          std::vector<std::byte>(top.begin(), top.end()));
+  makeLevels(image, srgb);
+  return image;
+}
+
+DecodedImage decodeTiffImage(std::span<const std::byte> bytes, bool srgb, uint32_t maxSize) {
+  auto pixels = decodeTiff(bytes);
+  if(!pixels)
+    return failed(std::format("TIFF: {}", pixels.error()));
+  return {.image = levelsFrom(pixels->pixels, &pixels->pixels, pixels->width, pixels->height, srgb, maxSize)};
+}
+
+DecodedImage decodeStb(std::span<const std::byte> bytes, bool srgb, uint32_t maxSize) {
   int  width = 0, height = 0, channels = 0;
   auto pixels = std::unique_ptr<stbi_uc, decltype(&stbi_image_free)>(
       stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()), int(bytes.size()), &width, &height, &channels, kRgbaChannels),
@@ -214,16 +393,25 @@ DecodedImage decodeStb(std::span<const std::byte> bytes, bool srgb) {
   if(!pixels)
     return failed(std::format("PNG or JPEG: {}", stbi_failure_reason()));
 
-  DecodedImage out;
-  out.image.format  = rgba8Format(srgb);
-  out.image.width   = uint32_t(width);
-  out.image.height  = uint32_t(height);
-  const auto* first = reinterpret_cast<const std::byte*>(pixels.get());
-  out.image.levels.emplace_back(first, first + size_t(width) * size_t(height) * kRgbaChannels);
-  makeLevels(out.image, srgb);
-  return out;
+  const std::span<const std::byte> top(reinterpret_cast<const std::byte*>(pixels.get()), size_t(width) * size_t(height) * kRgbaChannels);
+  return {.image = levelsFrom(top, nullptr, uint32_t(width), uint32_t(height), srgb, maxSize)};
+}
+
+// `image`'s levels from the largest no larger than `maxSize` (or its smallest) down
+void keepUpTo(scene::Image& image, uint32_t maxSize) {
+  size_t drop = 0;
+  while(drop + 1 < image.levels.size() && std::max(image.width, image.height) > maxSize) {
+    image.width  = std::max(image.width / 2, 1u);
+    image.height = std::max(image.height / 2, 1u);
+    ++drop;
+  }
+  image.levels.erase(image.levels.begin(), image.levels.begin() + std::ptrdiff_t(drop));
 }
 }  // namespace
+
+void releaseDecodeScratch() {
+  stb_blocks::t_kept.clear();
+}
 
 uint32_t rgba8Format(bool srgb) {
   return srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
@@ -250,6 +438,10 @@ DecodedEnvironment decodeEnvironmentImage(std::span<const std::byte> bytes) {
     return fail(std::format("its header can't be read ({})", stbi_failure_reason()));
   if(uint32_t(width) > kMaxEnvironmentWidth)
     return fail(std::format("it is {} pixels wide, more than the {} the GPU takes", width, kMaxEnvironmentWidth));
+  // one image at a time, on a thread that lives on: what its decoding kept is given back after it
+  struct Released {
+    ~Released() { releaseDecodeScratch(); }
+  } released;
   std::unique_ptr<float, decltype(&stbi_image_free)> pixels(
       stbi_loadf_from_memory(data, size, &width, &height, &channels, kRgbaChannels), &stbi_image_free);
   if(!pixels)
@@ -272,12 +464,17 @@ DecodedEnvironment readEnvironmentImage(const std::filesystem::path& path) {
   return decoded;
 }
 
-DecodedImage decodeImage(std::span<const std::byte> bytes, bool srgb) {
-  if(startsWith(bytes, kKtxIdentifier))
-    return decodeKtx(bytes, srgb);
+DecodedImage decodeImage(std::span<const std::byte> bytes, bool srgb, uint32_t maxSize) {
+  if(startsWith(bytes, kKtxIdentifier)) {
+    DecodedImage decoded = decodeKtx(bytes, srgb);
+    keepUpTo(decoded.image, maxSize);
+    return decoded;
+  }
   if(startsWith(bytes, kPngSignature) || startsWith(bytes, kJpegSignature))
-    return decodeStb(bytes, srgb);
-  return failed("an image format the importer can't read (only KTX2, PNG and JPEG)");
+    return decodeStb(bytes, srgb, maxSize);
+  if(isTiff(bytes))
+    return decodeTiffImage(bytes, srgb, maxSize);
+  return failed("an image format the importer can't read (only KTX2, PNG, JPEG and TIFF)");
 }
 
 }  // namespace fv::io

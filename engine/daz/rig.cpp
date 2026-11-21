@@ -89,6 +89,21 @@ void takeChannels(Element node, BoneChannels& into) {
     }
 }
 
+Bone readBone(Element node) {
+  const std::string id(textOf(node, "id"));
+  Bone              bone{.id = id, .name = std::string(textOf(node, "name", id))};
+  takeAxes(member(node, "center_point"), bone.center);
+  takeAxes(member(node, "orientation"), bone.orientation);
+  const std::string_view order = textOf(node, "rotation_order");
+  if(std::ranges::contains(kRotationOrders, order))
+    bone.rotationOrder = std::string(order);
+  bool inherits = true;
+  if(const auto held = member(node, "inherits_scale"); held && held->get_bool().get(inherits) == simdjson::SUCCESS)
+    bone.inheritsScale = inherits;
+  takeChannels(node, bone.channels);
+  return bone;
+}
+
 std::optional<Skeleton> readSkeleton(const DsonFile& file) {
   simdjson::dom::array nodes;
   if(const auto held = member(file.root(), "node_library"); !held || held->get_array().get(nodes) != simdjson::SUCCESS)
@@ -103,16 +118,7 @@ std::optional<Skeleton> readSkeleton(const DsonFile& file) {
     if((type != kBoneType && type != kFigureType) || id.empty()
        || std::ranges::any_of(read, [&](const Bone& b) { return b.id == id; }))
       continue;  // the first of an id wins
-    Bone bone{.id = id, .name = std::string(textOf(node, "name", id))};
-    takeAxes(member(node, "center_point"), bone.center);
-    takeAxes(member(node, "orientation"), bone.orientation);
-    const std::string_view order = textOf(node, "rotation_order");
-    if(std::ranges::contains(kRotationOrders, order))
-      bone.rotationOrder = std::string(order);
-    bool inherits = true;
-    if(const auto held = member(node, "inherits_scale"); held && held->get_bool().get(inherits) == simdjson::SUCCESS)
-      bone.inheritsScale = inherits;
-    takeChannels(node, bone.channels);
+    Bone                   bone   = readBone(node);
     const std::string_view parent = textOf(node, "parent");
     parentOf.push_back(decodeUri(parent.substr(parent.find('#') + 1)));
     read.push_back(std::move(bone));

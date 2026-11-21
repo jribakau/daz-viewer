@@ -9,6 +9,7 @@
 #include "engine/render/render_settings.hpp"
 #include "engine/render/still_denoiser.hpp"
 #include "engine/render/still_pace.hpp"
+#include "engine/render/strand_settle_pass.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/math.hpp"
 #include "engine/scene/stage.hpp"
@@ -111,6 +112,10 @@ private:
   void lightChanged(bool appearance);
   /// Adds this frame's samples to the still's light (StillPace), up to the settings' still samples
   void recordSample(VkCommandBuffer cmd, VkExtent2D extent);
+  /// Settles the scene's strand hair by a frame's share of its steps, out of sight, while it settles,
+  /// and draws it where it came to rest on the last; puts it back as drawn when the settings turn
+  /// settling off, and settles it anew when on. The light changes as it is drawn.
+  void recordSettle(VkCommandBuffer cmd);
   /// Whether NGX has started (on its thread, since init): said in the log the frame it's known
   bool startedRayReconstruction();
   /// Whether the still denoiser's pipelines have been made (on their thread, since init): said in the
@@ -160,6 +165,14 @@ private:
   RenderSettings                       m_settings;           ///< as setSettings was given them, within their ranges
   float                                m_viewAspect = 0.0f;  // this frame's width over height
 
+  StrandSettlePass m_strandSettle;
+  double           m_settledSeconds = 0.0;    ///< how long the scene's strand hair has settled, of kSettleSeconds
+  bool             m_settleDone     = true;   ///< it has, or has nothing to settle: no more steps
+  bool             m_settleOn       = true;   ///< the settings' settleHair as the hair last was
+  uint32_t         m_settleFrames   = 0;      ///< the frames it has settled over, for the log
+  double           m_settleSeconds  = 0.0;    ///< and how long that took
+  bool             m_settleLog      = false;  ///< the log is yet to say so, once the GPU's times are read back
+  std::chrono::steady_clock::time_point m_settleStarted;  ///< for the log
   PathTracePass                         m_pathTrace;
   GpuTimer                              m_timer;           ///< the path tracer's samples, a stretch a frame
   StillPace                             m_pace;            ///< how many of them a frame traces

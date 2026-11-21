@@ -56,3 +56,64 @@ TEST(DazMorph, AFiguresMorphsFolderIsIndexedOnceItsDialsByIdNameAndFile) {
   EXPECT_EQ((*deltas)[1].first, 5u);
   EXPECT_EQ((*deltas)[1].second, glm::vec3(100, 0, 0));
 }
+
+TEST(DazMorph, AFoldersIndexIsKeptOnDiskAndAFileReadAgainOnlyOnceItChanges) {
+  const std::filesystem::path cache = library() / "cache";
+  std::filesystem::remove_all(cache);
+  std::filesystem::remove_all(library() / "data/Kept");  // what a run before this one left
+  const std::string dial = R"({"modifier_library": [{"id": "Wide-0x3", "name": "Wide", "channel": {"id": "value", "value": 0.25},
+      "formulas": [{"output": "Figure:#Other?value", "operations": [{"op": "push", "url": "Figure:#Wide-0x3?value"}, {"op": "push", "val": 2}, {"op": "mult"}]}],
+      "morph": {"vertex_count": 4, "hd_url": "/data/Figure/HD/Wide.dhdm", "deltas": {"count": 1, "values": [[1, 1, 0, 0]]}}}]})";
+  write("data/Kept/Morphs/Wide.dsf", dial);
+  const auto first = indexMorphs(*std::make_unique<AssetStore>(Library({library()}), cache), "data/Kept/Morphs");
+  ASSERT_EQ(first->dials.size(), 1u);
+  ASSERT_FALSE(std::filesystem::is_empty(cache));
+
+  // the file's bytes changed but not its size or time: the next run's store takes the cache's
+  const std::filesystem::path file    = library() / "data/Kept/Morphs/Wide.dsf";
+  const auto                  written = std::filesystem::last_write_time(file);
+  std::string                 renamed = dial;
+  renamed.replace(renamed.find("\"Wide\""), 6, "\"Thin\"");
+  write("data/Kept/Morphs/Wide.dsf", renamed);
+  std::filesystem::last_write_time(file, written);
+  const auto kept = indexMorphs(*std::make_unique<AssetStore>(Library({library()}), cache), "data/Kept/Morphs");
+  ASSERT_EQ(kept->dials.size(), 1u);
+  const fv::daz::MorphDial& wide = kept->dials[0];
+  EXPECT_EQ(wide.name, "Wide");
+  EXPECT_EQ(wide.id, "Wide-0x3");
+  EXPECT_EQ(wide.file, "data/Kept/Morphs/Wide.dsf");
+  EXPECT_EQ(wide.value, 0.25f);
+  EXPECT_EQ(wide.vertexCount, 4u);
+  EXPECT_EQ(wide.hdFile, "data/Figure/HD/Wide.dhdm");
+  ASSERT_EQ(kept->formulas.size(), first->formulas.size());
+  EXPECT_EQ(kept->formulas[0].output, first->formulas[0].output);
+  EXPECT_EQ(kept->formulas[0].steps.size(), first->formulas[0].steps.size());
+
+  // a new time is a changed file: read again; and a file added is read with it
+  std::filesystem::last_write_time(file, written + std::chrono::seconds(2));
+  write("data/Kept/Morphs/Tall.dsf", R"({"modifier_library": [{"id": "Tall", "name": "Tall", "channel": {"id": "value", "value": 0}}]})");
+  const auto changed = indexMorphs(*std::make_unique<AssetStore>(Library({library()}), cache), "data/Kept/Morphs");
+  ASSERT_EQ(changed->dials.size(), 2u);
+  EXPECT_TRUE(changed->find("Thin"));
+  EXPECT_TRUE(changed->find("Tall"));
+
+  // a file that can't be read is tried again each run, as it may have failed only then, but isn't
+  // kept, so the cache isn't written again for it
+  std::filesystem::path index;
+  for(const auto& entry : std::filesystem::directory_iterator(cache))
+    if(entry.path().filename().string().starts_with("morphs-"))
+      index = entry.path();
+  ASSERT_FALSE(index.empty());
+  const auto before = std::filesystem::last_write_time(index) - std::chrono::hours(1);
+  std::filesystem::last_write_time(index, before);
+  write("data/Kept/Morphs/Broken.dsf", "{not a file");
+  for(int run = 0; run < 2; ++run) {
+    const auto broken = indexMorphs(*std::make_unique<AssetStore>(Library({library()}), cache), "data/Kept/Morphs");
+    EXPECT_EQ(broken->dials.size(), 2u);
+    EXPECT_EQ(broken->unread, changed->unread + 1);
+  }
+  EXPECT_EQ(std::filesystem::last_write_time(index), before);
+
+  // a store with no cache folder reads the files as they are
+  EXPECT_TRUE(indexMorphs(*std::make_unique<AssetStore>(Library({library()})), "data/Kept/Morphs")->find("Thin"));
+}

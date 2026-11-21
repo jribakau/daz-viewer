@@ -36,6 +36,9 @@ public:
     uint32_t    instances    = 0;
     uint32_t    textures     = 0;
     uint64_t    textureBytes = 0;  ///< their levels', as uploaded
+    uint32_t    lights       = 0;
+    uint32_t    emitters     = 0;  ///< emitting triangles, as placed
+    uint32_t    settling     = 0;  ///< strands that settle as it is drawn (a dForce hair's guides)
     double      buildMs      = 0;
   };
 
@@ -94,10 +97,11 @@ public:
 
   /// Opens a .gltf or .glb (imported on the loader, then the document's one prop, in place of what it
   /// held) or a .fvscene: its view, what it gives of the look and the lighting (the rest stays), and its
-  /// props in place of the document's, read on the loader: its glTF models, and its DAZ figures and
-  /// what they wear from the content library (setContentLibrary), at rest. Its DAZ sets, lights and
-  /// cameras aren't yet; one that lists no props leaves the document's as they are. Whatever is opened
-  /// after a .fvscene keeps its view, unless the scene is framed before it comes.
+  /// props in place of the document's, read on the loader: its glTF models, and its DAZ figures (posed,
+  /// shaped, and what they wear), sets and vehicles from the content library (setContentLibrary), side
+  /// by side, and its lights; its view through the camera it looks through, if it does. One that lists
+  /// no props leaves the document's as they are. Whatever is opened after a .fvscene keeps its view,
+  /// unless the scene is framed before it comes.
   void open(const std::filesystem::path& path);
 
   /// Camera moves, in the view's pixels (OrbitCamera)
@@ -121,8 +125,10 @@ public:
   /// The view's lens: the camera stays where it stands, and its field follows
   void setLens(const scene::Lens& lens);
   /// The DAZ content library a scene file's figures are read from: its folders, searched in order.
-  /// Files opened after it read from it; none at first, when a figure is reported missing.
-  void setContentLibrary(std::vector<std::filesystem::path> folders);
+  /// Files opened after it read from it; none at first, when a figure is reported missing. What is
+  /// slow to make of its files (its Morphs folders' indexes, what clothes are fitted by) is kept in
+  /// `cacheFolder` between runs; none with no folder.
+  void setContentLibrary(std::vector<std::filesystem::path> folders, std::filesystem::path cacheFolder = {});
   /// What to call, on the UI thread, once a file has set the stage's look, surroundings or view, or an
   /// environment image has come in, so what shows them reads them again; the setters above don't
   /// call it

@@ -1,9 +1,12 @@
 // The path tracer: one sample of each pixel's light a dispatch, added to the light image's running
 // mean, as the old renderer's still accumulates (gltf_pathtrace.slang). A path leaves the camera with
 // a Gaussian jitter in its pixel and goes on until it escapes, runs out of bounces, or Russian
-// roulette ends it. At each surface it hit, it takes a light sample of the environment and one of the
-// sun, each weighed against the BSDF's own sample by the power heuristic, its shadow ray traced only as
-// often as it can matter once the pixel has a few samples (contribution_roulette.h); the BSDF is nvshaders',
+// roulette ends it. At each surface it hit, it takes a light sample of the environment, one of the
+// sun, one of the scene's lights (picked by what each could give there) and one of its emitting
+// triangles (drawn by their power), each weighed against the BSDF's own sample by the power heuristic
+// where that could find it too, its shadow ray traced only as often as it can matter once the pixel
+// has a few samples (contribution_roulette.h); a surface that gives off light adds it where a ray
+// meets it. The BSDF is nvshaders',
 // the old renderer's (metal-roughness, its diffuse, dielectric and metal lobes). The ground is a
 // surface too, met with the probability its fade leaves. The camera sees the background where nothing
 // is hit (the environment blurred, or a colour); every other ray sees the environment's sharp image.
@@ -27,6 +30,7 @@
 #include "cutout_cell.h"
 #include "contribution_roulette.h"
 #include "shader_io.h"
+#include "shadow_ray.h"
 #include "woven_opacity.h"
 #include "nvshaders/bsdf_functions.h.slang"     // bsdfEvaluateAll, bsdfSampleMixture
 #include "nvshaders/constants.h.slang"          // DIRAC, M_PI, M_TWO_PI
@@ -143,6 +147,19 @@ static const float kMinCutoutSlantCos = 0.05;
 static const float kMinViewDepth = 1e-30;
 // The pdf a light sample of the environment has toward any direction when it has no image
 static const float kUniformSpherePdf = 1.0 / (4.0 * M_PI);
+// The most lights a light sample weighs against each other by what they could give the point
+// (pickLight), each scored for every sample; past it, one is picked evenly (the old renderer's
+// LIGHT_PICK_MAX_LIGHTS)
+static const uint kMostLightsWeighed = 64;
+// The least squared distance a light's strength is divided by, scene units: a point light at the
+// shading point would give it endless light
+static const float kMinLightDistance2 = 1e-8;
+// The least cosine an emitting triangle is seen at by a light sample, or met at by a ray for its pdf:
+// one seen edge-on gives nothing, and would divide by nothing
+static const float kMinEmitterCos = 1e-6;
+// The share of its distance a shadow ray toward an emitting triangle stops short of it, so it doesn't
+// meet the triangle itself (a millimetre at 10 m)
+static const float kEmitterShortfall = 1e-4;
 // Ray Reconstruction's guides (the old renderer's, after NVIDIA's RR guide): the sky's diffuse albedo
 // (0 makes it boil at a silhouette); and a surface whose albedos add up to less than this all but
 // black, which the network is then given at least this grey for (dlssEnforceMinAlbedo)
@@ -180,6 +197,8 @@ struct Hit
   float  ior;            // the dielectric's index of refraction (KHR_materials_ior's)
   float  specular2;           // the second specular lobe's weight (FV_materials_specular2's)
   float  specular2Roughness;  // and its roughness, perceptual
+  float3 emission;    // the radiance it gives off toward the ray's origin
+  float  emitterPdf;  // the pdf over solid angle a light sample from the ray's origin had of it; 0: none could
 };
 
 // The BSDF's material at a hit: nvshaders' metal-roughness, its dielectric weighed and tinted by
@@ -530,6 +549,7 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
   // the side facing the ray is the one lit: the face's normal turned toward it, and the shading normal
   // to the face's side (each by its own facing: a mirrored part's winding disagrees with its normals),
   // its frame with it
+  const float3 wound = hit.Ng;  // the side its winding faces: an emitter's front
   if(dot(hit.Ng, ray.Direction) > 0.0)
     hit.Ng = -hit.Ng;
   const float side = dot(hit.N, hit.Ng) < 0.0 ? -1.0 : 1.0;
@@ -605,6 +625,20 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
     bend.xy *= material.normalScale;
     hit.N = normalize(T * bend.x + B * bend.y + hit.N * bend.z);
   }
+  // what it gives off toward the ray: off its front alone for an emitter so made (the side its
+  // winding faces, as the emitters' table has it); and the pdf a light sample from the ray's origin
+  // had of the point, from its triangle's share of the table's power
+  if(maxChannel(material.emissive.rgb) > 0.0 && (material.emissive.w == 0.0 || dot(wound, ray.Direction) < 0.0))
+  {
+    hit.emission         = material.emissive.rgb * readTexture(material.emissiveTexture, uv, width).rgb;
+    const uint  base     = frame.emitterCount > 0 ? frame.instanceEmitters[query.CommittedInstanceIndex()] : kNoEmitter;
+    const float cosLight = abs(dot(wound, ray.Direction));
+    if(base != kNoEmitter && cosLight >= kMinEmitterCos)
+    {
+      const GpuEmitter emitter = frame.emitters[base + part.emitterOffset + query.CommittedPrimitiveIndex()];
+      hit.emitterPdf           = emitter.p1.w * tScene * tScene / cosLight;
+    }
+  }
   return true;
 }
 
@@ -612,14 +646,15 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
 // through, the ground letting through what its fade leaves of it where it is crossed. A surface that
 // isn't opaque lets through what its opacity leaves, exactly (the old renderer's shadowCrossSurface:
 // a draw made lash and hair-card shadows noisy), rouletted below kShadowRouletteBelow. The ray's cone
-// is `coneWidth` across where it starts, the path's there: a far cut-out's cells (opacityAt).
-float visibility(PathFrame frame, float3 origin, float3 direction, float coneWidth, inout uint seed)
+// is `coneWidth` across where it starts, the path's there: a far cut-out's cells (opacityAt). It goes
+// `tMax` far: to the light, or kRayFar for the sky's.
+float visibility(PathFrame frame, float3 origin, float3 direction, float tMax, float coneWidth, inout uint seed)
 {
   RayDesc ray   = {};
   ray.Origin    = origin;
   ray.Direction = direction;
   ray.TMin      = 0.0;
-  ray.TMax      = kRayFar;
+  ray.TMax      = tMax;
   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
   query.TraceRayInline(g_tlas, RAY_FLAG_NONE, kAllInstances, ray);
   float through = 1.0;
@@ -721,6 +756,19 @@ bool sunOn(PathFrame frame)
   return frame.sunIrradiance.w != 0.0 && maxChannel(frame.sunIrradiance.rgb) > 0.0;
 }
 
+// A direction drawn evenly over the cone about `centre` whose half angle has `oneMinusCos` (more
+// than 0): its pdf is 1 / (2 pi oneMinusCos)
+float3 coneDirection(float3 centre, float oneMinusCos, float2 xi)
+{
+  const float u        = xi.x * oneMinusCos;  // 1 - cos of the sample's angle from the centre
+  const float cosTheta = 1.0 - u;
+  const float sinTheta = sqrt(max(0.0, u * (2.0 - u)));
+  const float phi      = M_TWO_PI * xi.y;
+  float3      tangent, bitangent;
+  orthonormalBasis(centre, tangent, bitangent);
+  return normalize((tangent * cos(phi) + bitangent * sin(phi)) * sinTheta + centre * cosTheta);
+}
+
 // The sun's radiance (its irradiance for a point) and a direction in its disk, its pdf DIRAC for a point
 float3 sampleSun(PathFrame frame, float2 xi, out float3 toLight, out float pdf)
 {
@@ -732,13 +780,7 @@ float3 sampleSun(PathFrame frame, float2 xi, out float3 toLight, out float pdf)
     pdf     = DIRAC;
     return frame.sunIrradiance.rgb;
   }
-  const float u        = xi.x * oneMinusCos;  // 1 - cos of the sample's angle from the centre
-  const float cosTheta = 1.0 - u;
-  const float sinTheta = sqrt(max(0.0, u * (2.0 - u)));
-  const float phi      = M_TWO_PI * xi.y;
-  float3      tangent, bitangent;
-  orthonormalBasis(centre, tangent, bitangent);
-  toLight = normalize((tangent * cos(phi) + bitangent * sin(phi)) * sinTheta + centre * cosTheta);
+  toLight = coneDirection(centre, oneMinusCos, xi);
   pdf     = 1.0 / (M_TWO_PI * oneMinusCos);
   return frame.sunIrradiance.rgb * pdf;
 }
@@ -749,6 +791,185 @@ bool inSun(PathFrame frame, float3 direction)
 {
   const float3 apart = direction - frame.toSun.xyz;
   return frame.toSun.w > 0.0 && 0.5 * dot(apart, apart) <= frame.toSun.w;
+}
+
+// --- the scene's lights (scene::Light): a point or a spot, a sphere that lights as a point of its
+// intensity would from afar, sampled evenly over the cone it fills from the shading point; a
+// directional light, a disk sampled as the sun's (nvshaders' singleLightContribution, the old
+// renderer's). No ray meets one, so a light sample alone finds it, weighed against nothing.
+
+// glTF's spot falloff along `fromLight` (KHR_lights_punctual; nvshaders' getSpotAttenuation): whole
+// within the inner cone, the square of its cosine's share between the cones after, nothing past the
+// outer; 1 for a light that isn't a spot
+float spotFalloff(GpuLight light, float3 fromLight)
+{
+  if(light.type != kLightSpot)
+    return 1.0;
+  const float c = dot(light.direction.xyz, fromLight);
+  if(c <= light.cosOuter)
+    return 0.0;
+  if(c >= light.cosInner)
+    return 1.0;
+  const float share = (c - light.cosOuter) / (light.cosInner - light.cosOuter);
+  return share * share;
+}
+
+// What `light` could give a surface at `pos` whose smooth normal is `normal`: its strength there (no
+// nearer than its sphere's radius), its spot's falloff, and its slant to the surface, nothing where it
+// is wholly under the surface's horizon. What the pick between lights goes by (the old renderer's
+// punctualLightPickEstimate, plainer): more than 0 wherever the light's sample could be.
+float lightEstimate(GpuLight light, float3 pos, float3 normal)
+{
+  const float strength = maxChannel(light.intensity.rgb);
+  if(light.type == kLightDirectional)
+  {
+    const float oneMinusCos = light.direction.w;
+    const float sinRadius   = sqrt(max(0.0, oneMinusCos * (2.0 - oneMinusCos)));  // of the disk's angular radius
+    return strength * saturate(dot(normal, -light.direction.xyz) + sinRadius);
+  }
+  const float3 offset = light.position.xyz - pos;
+  const float  d2     = dot(offset, offset);
+  const float  r      = light.position.w;
+  if(d2 <= r * r)
+    return strength / max(r * r, kMinLightDistance2);  // in its sphere: lit from every side
+  const float  d   = sqrt(d2);
+  const float3 dir = offset / d;
+  return strength * spotFalloff(light, -dir) * saturate(dot(normal, dir) + r / d) / max(d2, kMinLightDistance2);
+}
+
+// One of the scene's lights for a light sample at `pos` (smooth normal `normal`), drawn by `u`: up to
+// kMostLightsWeighed, each by its estimate's share; past that, evenly. -1 where none could light it;
+// `chance` the one picked's.
+int pickLight(PathFrame frame, float3 pos, float3 normal, float u, out float chance)
+{
+  chance       = 0.0;
+  const uint n = frame.lightCount;
+  if(n == 0)
+    return -1;
+  if(n > kMostLightsWeighed)
+  {
+    chance = 1.0 / float(n);
+    return int(min(uint(u * float(n)), n - 1));
+  }
+  // one pass, each light scored once (weighted reservoir sampling): a light takes the pick by its share
+  // of the estimates so far, the draw stretched over what is left of it, so the one draw serves them all
+  u              = min(u, kBelowOne);
+  float total    = 0.0;
+  float estimate = 0.0;
+  int   picked   = -1;
+  for(uint i = 0; i < n; ++i)
+  {
+    const float e = lightEstimate(frame.lights[i], pos, normal);
+    if(!(e > 0.0))
+      continue;
+    total += e;
+    const float share = e / total;
+    if(u < share)
+    {
+      picked   = int(i);
+      estimate = e;
+      u        = min(u / share, kBelowOne);
+    }
+    else
+      u = min((u - share) / (1.0 - share), kBelowOne);
+  }
+  if(picked < 0)
+    return -1;
+  chance = estimate / total;
+  return picked;
+}
+
+// A light sample of `light` from `pos`: its radiance (a point's or a sharp directional light's
+// irradiance), a direction toward it, that direction's pdf (DIRAC for those two), and how far its
+// shadow ray goes to reach it
+float3 sampleLight(GpuLight light, float3 pos, float2 xi, out float3 toLight, out float pdf, out float tMax)
+{
+  toLight = float3(0.0, 1.0, 0.0);
+  pdf     = 0.0;
+  tMax    = kRayFar;
+  if(light.type == kLightDirectional)
+  {
+    const float3 centre      = -light.direction.xyz;
+    const float  oneMinusCos = light.direction.w;
+    if(oneMinusCos <= 0.0)
+    {
+      toLight = centre;
+      pdf     = DIRAC;
+      return light.intensity.rgb;
+    }
+    toLight = coneDirection(centre, oneMinusCos, xi);
+    pdf     = 1.0 / (M_TWO_PI * oneMinusCos);
+    return light.intensity.rgb * pdf;  // a disk of that irradiance facing it
+  }
+  const float3 offset = light.position.xyz - pos;
+  const float  d      = length(offset);
+  if(!(d > 0.0))
+    return float3(0.0);
+  const float3 centre  = offset / d;
+  const float  falloff = spotFalloff(light, -centre);
+  if(falloff <= 0.0)
+    return float3(0.0);
+  const float r = light.position.w;
+  if(r <= 0.0)
+  {
+    toLight = centre;
+    pdf     = DIRAC;
+    tMax    = d;
+    return light.intensity.rgb * falloff / max(d * d, kMinLightDistance2);
+  }
+  // the cone the sphere fills, sin = r / d, its 1 - cos without the cancellation; from in it, the
+  // hemisphere toward its centre
+  const float sin2        = min(r * r / (d * d), 1.0);
+  const float oneMinusCos = sin2 / (1.0 + sqrt(1.0 - sin2));
+  toLight                 = coneDirection(centre, oneMinusCos, xi);
+  pdf                     = 1.0 / (M_TWO_PI * oneMinusCos);
+  // as far as the sphere, along the sample
+  const float along = d * dot(toLight, centre);
+  tMax              = max(along - sqrt(max(r * r - (d * d - along * along), 0.0)), 0.0);
+  return light.intensity.rgb * falloff / (M_PI * r * r);  // the sphere's radiance: from afar, its intensity
+}
+
+// --- the emitting triangles (scene_lights.hpp): a light sample draws one by its power, then a point
+// on it evenly; a ray that meets one sees what it gives off too (traceNearest), the two weighed
+// against each other by the power heuristic
+
+// An emitter drawn from the table by `u`, in one step (Vose's alias method): a bin, kept or its alias
+uint drawEmitter(PathFrame frame, float u)
+{
+  const uint       n      = frame.emitterCount;
+  const float      scaled = u * float(n);
+  const uint       bin    = min(uint(scaled), n - 1);
+  const GpuEmitter e      = frame.emitters[bin];
+  return scaled - float(bin) < e.p0.w ? bin : e.alias;
+}
+
+// A light sample of the emitting triangles from `pos`: what the point drawn gives off toward `pos`, the
+// direction toward it, its pdf over solid angle, and how far the shadow ray goes (short of it)
+float3 sampleEmitter(PathFrame frame, float3 pos, float3 xi, out float3 toLight, out float pdf, out float tMax)
+{
+  toLight                 = float3(0.0, 1.0, 0.0);
+  pdf                     = 0.0;
+  tMax                    = 0.0;
+  const GpuEmitter e      = frame.emitters[drawEmitter(frame, xi.x)];
+  const float      s      = sqrt(xi.y);
+  const float3     bary   = float3(s * (1.0 - xi.z), 1.0 - s, s * xi.z);  // even over the triangle
+  const float3     p      = e.p0.xyz * bary.x + e.p1.xyz * bary.y + e.p2.xyz * bary.z;
+  const float3     wound  = cross(e.p1.xyz - e.p0.xyz, e.p2.xyz - e.p0.xyz);
+  const float3     offset = p - pos;
+  const float      d2     = dot(offset, offset);
+  const float      twice  = length(wound);  // twice its area
+  if(!(d2 > 0.0) || !(twice > 0.0))
+    return float3(0.0);
+  const float d              = sqrt(d2);
+  toLight                    = offset / d;
+  const GpuMaterial material = frame.materials[e.material];
+  const float       facing   = -dot(wound, toLight) / twice;  // the cosine at the emitter, its front toward pos
+  if((material.emissive.w != 0.0 && facing <= 0.0) || abs(facing) < kMinEmitterCos)
+    return float3(0.0);
+  pdf             = e.p1.w * d2 / abs(facing);
+  tMax            = d * (1.0 - kEmitterShortfall);
+  const float2 uv = e.uv0 * bary.x + e.uv1 * bary.y + e.uv2 * bary.z;
+  return material.emissive.rgb * readTexture(material.emissiveTexture, uv, 0.0).rgb;
 }
 
 // --- a path
@@ -764,11 +985,11 @@ void addLight(PathFrame frame, inout float3 sample, float3 light, bool indirect)
 
 // The light a light sample adds to the pixel through the BSDF at `hit`, along a path of `throughput`
 // toward the eye along `toEye`: a direction toward the light and its radiance, `pdf` its light-sample
-// pdf (DIRAC for a point), weighed against the BSDF's sample unless no BSDF sample follows (`last`).
-// Its shadow ray is traced only as often as it can matter to a pixel holding `rest` of light
-// (contribution_roulette.h; 0: always).
+// pdf (DIRAC for a point), weighed against the BSDF's sample unless that can't find it (`alone`: no
+// BSDF sample follows, or no ray meets the light). Its shadow ray goes `tMax` far, and is traced only
+// as often as it can matter to a pixel holding `rest` of light (contribution_roulette.h; 0: always).
 float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, float3 throughput, float3 toLight,
-                    float3 radiance, float pdf, bool last, float rest, inout uint seed)
+                    float3 radiance, float pdf, float tMax, bool alone, float rest, inout uint seed)
 {
   // A surface that only reflects (every one, until transmission) takes no light from under its smooth
   // normal, which is the relief's own shadow (bumpShadowing), and its shadow ray leaves on the side the
@@ -785,7 +1006,7 @@ float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, flo
   const float3 bsdf = eval.bsdf_diffuse + eval.bsdf_glossy;  // with the cosine
   if(maxChannel(bsdf) <= 0.0)
     return float3(0.0);
-  const float weight = pdf == DIRAC ? 1.0 : (last ? 1.0 : powerHeuristic(pdf, eval.pdf)) / pdf;
+  const float weight = pdf == DIRAC ? 1.0 : (alone ? 1.0 : powerHeuristic(pdf, eval.pdf)) / pdf;
   float3      light  = throughput * bsdf * radiance * weight;
 
   // a light sample that would add little beside what the pixel holds is traced only that often, and
@@ -799,8 +1020,10 @@ float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, flo
     light /= chance;
   }
 
-  const float3 origin  = leaveSurface(hit.shadowPos, hit.Ng);
-  const float  through = visibility(frame, origin, toLight, hit.coneWidth, seed);
+  // the light sample's tMax is from hit.pos, the shadow ray's origin lifted off it (shadow_ray.h)
+  const float3    origin  = leaveSurface(hit.shadowPos, hit.Ng);
+  const ShadowRay shadow  = shadowRayFrom(origin, hit.pos, toLight, tMax, kRayFar);
+  const float     through = visibility(frame, origin, shadow.direction, shadow.tMax, hit.coneWidth, seed);
   return through > 0.0 ? light * through : float3(0.0);
 }
 
@@ -1000,20 +1223,48 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     mat.roughness = maxRoughness;
 #endif
 
-    // light samples: the environment's and the sun's
+    // what the surface gives off toward the ray's origin: whole seen from the camera or past a
+    // mirror's bounce, else weighed against the light sample that could have found it
+    if(maxChannel(hit.emission) > 0.0)
+    {
+      const float weight = depth == 0 || lastPdf == DIRAC || hit.emitterPdf <= 0.0 ? 1.0 : powerHeuristic(lastPdf, hit.emitterPdf);
+      addLight(frame, sample, throughput * hit.emission * weight, indirect);
+    }
+
+    // light samples: the environment's, the sun's, one of the lights' and one of the emitters'
     if(environmentLights(frame))
     {
       float3       toLight;
       float        pdf;
       const float3 radiance = sampleEnvironment(frame, rand3(seed), toLight, pdf);
-      addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, last, rest, seed), indirect);
+      addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, kRayFar, last, rest, seed), indirect);
     }
     if(sunOn(frame))
     {
       float3       toLight;
       float        pdf;
       const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), toLight, pdf);
-      addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, last, rest, seed), indirect);
+      addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, kRayFar, last, rest, seed), indirect);
+    }
+    if(frame.lightCount > 0)
+    {
+      float     chance;
+      const int picked = pickLight(frame, hit.pos, hit.Ns, rand(seed), chance);
+      if(picked >= 0)
+      {
+        float3       toLight;
+        float        pdf, tMax;
+        const float3 radiance = sampleLight(frame.lights[picked], hit.pos, float2(rand(seed), rand(seed)), toLight, pdf, tMax);
+        addLight(frame, sample,
+                 lightThrough(frame, hit, mat, toEye, throughput / chance, toLight, radiance, pdf, tMax, true, rest, seed), indirect);
+      }
+    }
+    if(frame.emitterCount > 0)
+    {
+      float3       toLight;
+      float        pdf, tMax;
+      const float3 radiance = sampleEmitter(frame, hit.pos, rand3(seed), toLight, pdf, tMax);
+      addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, tMax, last, rest, seed), indirect);
     }
     if(last)
       break;

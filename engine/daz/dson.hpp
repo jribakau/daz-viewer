@@ -28,10 +28,13 @@ using Element = simdjson::dom::element;
 class DsonFile {
 public:
   /// Parses `bytes`, the file as it is on disk; `name` is its path in the content library, which a
-  /// reference made in it ("#id") means
+  /// reference made in it ("#id") means. With `skipped` named, every member of that name whose value
+  /// is an object or an array has it empty: what a skim doesn't read and needn't parse (a morph's
+  /// "deltas", nearly all of a hair's 40 MB morph file).
   /// @return the file, or why it couldn't be read
   [[nodiscard]] static std::expected<std::shared_ptr<const DsonFile>, std::string> parse(std::span<const std::byte> bytes,
-                                                                                         std::string name);
+                                                                                         std::string      name,
+                                                                                         std::string_view skipped = {});
   DsonFile(const DsonFile&)            = delete;
   DsonFile& operator=(const DsonFile&) = delete;
 
@@ -63,12 +66,16 @@ std::string_view textOf(Element e, std::string_view key, std::string_view fallba
 /// A number member (whole or not), or `fallback`
 double numberOf(Element e, std::string_view key, double fallback = 0.0);
 
-/// Calls `row` with each row of a table of numbers (`[[x, y, z], [x, y, z], ...]`, as DSON keeps its
-/// vertices, polygons, UVs, weights and deltas), a row of up to kMostRowCells numbers at a time
-/// @return false when `table` isn't one: an array of arrays of numbers, none of them too long
-bool eachRow(Element table, const std::function<void(std::span<const double>)>& row);
 /// The most numbers a table's row may hold: a polygon's group, material and vertices (DSON's polygons
 /// are triangles and quads, a few n-gons)
 constexpr size_t kMostRowCells = 64;
+/// The most a strand hair's polyline may: its group, its material and its points (a strand of DAZ's
+/// is tens of points, a long one's a few hundred)
+constexpr size_t kMostStrandCells = 4096;
+
+/// Calls `row` with each row of a table of numbers (`[[x, y, z], [x, y, z], ...]`, as DSON keeps its
+/// vertices, polygons, strands, UVs, weights and deltas), a row of up to `mostCells` numbers at a time
+/// @return false when `table` isn't one: an array of arrays of numbers, none of them too long
+bool eachRow(Element table, const std::function<void(std::span<const double>)>& row, size_t mostCells = kMostRowCells);
 
 }  // namespace fv::daz

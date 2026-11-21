@@ -74,7 +74,7 @@ MainWindow::MainWindow(render::Device& device)
     QMetaObject::invokeMethod(this, std::move(job), Qt::QueuedConnection);
   });
   m_viewport->setSession(m_session.get());
-  m_session->setContentLibrary(contentLibrary());
+  m_session->setContentLibrary(contentLibrary(), contentCache());
   m_sidebar = new Sidebar(this);
   m_renderPanel =
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });

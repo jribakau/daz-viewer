@@ -27,9 +27,16 @@ using scene::Surroundings;
 // The newest scene file version this reader knows (sceneFile.ts's SCENE_VERSION); a newer one is
 // read as far as it goes, with a note
 constexpr int kSceneVersion = 3;
-// A free view's up this close to +Y (the distance between unit vectors) is upright: a saved float's
-// noise isn't a lean, and a lean this small wouldn't show
+// the most Subdivision the app's Render tab offers, and so a scene file saves; more isn't one of its
+constexpr int kMostSubdivision = 2;
+// A free view's up this close to +Y (the distance between unit vectors) is upright, as is a camera's
+// right this close to level: a saved float's noise isn't a lean, and a lean this small wouldn't show
 constexpr float kUprightTolerance = 1e-4f;
+// How far ahead of a camera prop that doesn't say the point it orbits is, metres: a figure across a
+// room (the app's fixed focus)
+constexpr float kDefaultCameraTarget = 3.0f;
+// The widest a spot's cone may be, radians from its axis: a quarter turn (glTF's bound)
+constexpr float kWidestCone = 1.57079633f;
 // "#rrggbb": the hash, then two hex digits a channel
 constexpr size_t kHexColorLength = 7;
 constexpr int    kHexBase        = 16;
@@ -154,9 +161,6 @@ void readView(const Json& file, SceneFile& out) {
   const Json* view = member(file, "view");
   if(!view)
     return;
-  if(const Json* active = member(*view, "active"); active && !active->is_null())
-    out.notes.push_back(
-        std::format("the view looks through camera {}, which isn't read yet: the free view stands in", active->dump()));
   const Json* free = member(*view, "free");
   if(!free)
     return;
@@ -445,6 +449,84 @@ void readPose(const Json* pose, SceneProp& prop, std::vector<std::string>& notes
     notes.push_back(std::format("{} of {}'s pose values aren't a bone's rotation, translation or scale", unknown, prop.name));
 }
 
+// A light prop's light (the app's PropLight): what it doesn't give stays as scene::Light has it. One
+// that gives none is left out; its linking to the props it lights or shadows is noted.
+std::optional<scene::Light> readLight(const Json* record, const std::string& name, std::vector<std::string>& notes) {
+  if(!record || !record->is_object()) {
+    notes.push_back(std::format("its light {} says nothing of its light: it is left out", name));
+    return std::nullopt;
+  }
+  using Type = scene::Light::Type;
+  scene::Light      light;
+  const std::string type = stringOf(member(*record, "type"));
+  light.type             = type == "spot" ? Type::Spot : type == "directional" ? Type::Directional : Type::Point;
+  if(type != "point" && type != "spot" && type != "directional")
+    notes.push_back(std::format("its light {} is of a kind this app doesn't know ({}): a point light stands in", name, type));
+  if(const auto rgb = hexColorOf(member(*record, "color")))
+    light.color = scene::linearFromSrgb(*rgb);
+  if(const auto intensity = numberOf(member(*record, "intensity")); intensity && *intensity >= 0.0f)
+    light.intensity = *intensity;
+  const float radius = std::max(numberOf(member(*record, "radius")).value_or(0.0f), 0.0f);
+  light.size         = light.type == Type::Directional ? scene::Light::directionalSize(radius) : radius;
+  if(const auto outer = numberOf(member(*record, "outer")); outer && *outer >= 0.0f)
+    light.outerCone = std::min(*outer, kWidestCone);
+  if(const auto inner = numberOf(member(*record, "inner")); inner && *inner >= 0.0f)
+    light.innerCone = std::min(*inner, light.outerCone);
+  // light linking (protocol 77): "only" with any list, or "except" with props in it, lights or
+  // shadows less than everything
+  const auto linked = [&](std::string_view mode, std::string_view props) {
+    const std::string how  = stringOf(member(*record, mode));
+    const Json*       list = member(*record, props);
+    return how == "only" || (how == "except" && list && list->is_array() && !list->empty());
+  };
+  if(linked("litMode", "litProps") || linked("shadowMode", "shadowProps"))
+    notes.push_back(std::format("its light {}'s linking (what it lights, what casts its shadows) isn't applied: it lights everything",
+                                name));
+  return light;
+}
+
+// A camera prop's lens and target (the app's PropCamera): what it doesn't give stays as scene::Lens
+// has it
+SceneProp::Camera readCamera(const Json* record, const std::string& name, std::vector<std::string>& notes) {
+  SceneProp::Camera camera{.targetDistance = kDefaultCameraTarget};
+  if(!record || !record->is_object())
+    return camera;
+  if(const auto focalLength = numberOf(member(*record, "focalLength")); focalLength && *focalLength > 0.0f)
+    camera.lens.focalLengthMm = *focalLength;
+  readLens(*record, camera.lens);
+  if(const auto target = numberOf(member(*record, "targetDistance")); target && *target > 0.0f)
+    camera.targetDistance = *target;
+  if(const auto flash = numberOf(member(*record, "flash")); flash && *flash > 0.0f)
+    notes.push_back(std::format("its camera {}'s flash isn't drawn yet", name));
+  return camera;
+}
+
+// The view through the camera prop the file's view looks through (`view.active`), in place of its
+// free view: where the camera stands, looking down its -Z at the point its target distance ahead,
+// through its lens. One that leans is kept upright.
+void readActiveCamera(const Json& file, SceneFile& out) {
+  const Json* view   = member(file, "view");
+  const Json* active = view ? member(*view, "active") : nullptr;
+  if(!active || active->is_null())
+    return;
+  const std::string id    = stringOf(active);
+  const auto        found = std::ranges::find(out.props, id, &SceneProp::id);
+  const glm::vec3   ahead = found != out.props.end() ? -glm::vec3(found->toWorld[2]) : glm::vec3(0.0f);
+  if(found == out.props.end() || !found->camera || !(glm::length(ahead) > 0.0f)) {
+    out.notes.push_back(std::format("the view looks through {}, which isn't a camera it has: {}", active->dump(),
+                                    out.view ? "the free view stands in" : "the view stays as it was"));
+    return;
+  }
+  const glm::vec3 eye(found->toWorld[3]);
+  const glm::vec3 forward = glm::normalize(ahead);
+  out.view =
+      scene::CameraView{.eye = eye, .target = eye + forward * found->camera->targetDistance, .lens = found->camera->lens};
+  // its right, across its view, should be level
+  if(const glm::vec3 right = glm::cross(forward, glm::vec3(found->toWorld[1]));
+     glm::length(right) > 0.0f && std::abs(glm::normalize(right).y) > kUprightTolerance)
+    out.notes.push_back(std::format("the camera {} it looks through leans: it is kept upright", found->name));
+}
+
 // A prop's material edits, by key (each material's are its own: their order doesn't matter)
 MaterialEditList readMaterials(const Json* materials) {
   MaterialEditList out;
@@ -507,9 +589,15 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
         for(const auto& [name, value] : morphs->items())
           if(const auto number = numberOf(&value))
             prop.morphs.emplace_back(name, *number);
+      const Json* dforce = member(*figure, "dforce");
+      prop.dforce        = dforce && dforce->is_boolean() && dforce->get<bool>();
     }
     if(const Json* model = member(record, "model"); model && prop.kind == Kind::Model)
       prop.materials = readMaterials(member(*model, "materials"));
+    if(prop.kind == Kind::Light)
+      prop.light = readLight(member(record, "light"), prop.name, out.notes);
+    if(prop.kind == Kind::Camera)
+      prop.camera = readCamera(member(record, "camera"), prop.name, out.notes);
     toParent.push_back(transformOf(member(record, "transform")));
     const Json* shown = member(record, "visible");
     visible.push_back(!shown || !shown->is_boolean() || shown->get<bool>());
@@ -537,11 +625,6 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
 }
 
 void noteTheRest(const Json& file, SceneFile& out) {
-  const auto count = [&](Kind kind) { return std::ranges::count(out.props, kind, &SceneProp::kind); };
-  if(const auto lights = count(Kind::Light))
-    out.notes.push_back(std::format("its {} light(s) aren't drawn yet", lights));
-  if(const auto cameras = count(Kind::Camera))
-    out.notes.push_back(std::format("its {} camera(s) aren't looked through yet", cameras));
   // a backdrop of no kind, or "none", is nothing to draw
   if(const Json* backdrop = member(file, "backdrop")) {
     if(const std::string kind = stringOf(member(*backdrop, "kind")); !kind.empty() && kind != "none")
@@ -646,10 +729,14 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
   // whole, so the folders above it can be looked in for what has moved with it
   std::error_code             unresolved;
   const std::filesystem::path folder = std::filesystem::absolute(path, unresolved).parent_path();
+  if(const auto subdivision = numberOf(member(json, "subdivision"));
+     subdivision && *subdivision == std::floor(*subdivision) && *subdivision >= 0.0f && *subdivision <= float(kMostSubdivision))
+    out.subdivision = int(*subdivision);
   readView(json, out);
   readLook(json, out);
   readSurroundings(json, folder, out);
   readProps(json, folder, out);
+  readActiveCamera(json, out);
   noteTheRest(json, out);
   return out;
 }

@@ -113,14 +113,14 @@ std::expected<std::shared_ptr<const DsonFile>, std::string> AssetStore::file(con
   return parsed.get();
 }
 
-AssetStore::Parsed AssetStore::read(const std::string& file) const {
+AssetStore::Parsed AssetStore::read(const std::string& file, std::string_view skipped) const {
   const auto path = m_library.find(file);
   if(!path)
     return std::unexpected(std::format("{} isn't in the content library", file));
   const core::MappedFile mapped = core::MappedFile::open(*path);
   if(!mapped.ok())
     return std::unexpected(mapped.error());
-  return DsonFile::parse(mapped.bytes(), file);
+  return DsonFile::parse(mapped.bytes(), file, skipped);
 }
 
 std::expected<AssetStore::Found, std::string> AssetStore::resolve(const AssetRef& ref, std::string_view library) {

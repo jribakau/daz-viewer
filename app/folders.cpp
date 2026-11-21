@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStringList>
 
 namespace fv::app {
@@ -10,6 +11,7 @@ namespace {
 // the settings' list of content folders, and the repository's own library
 constexpr char kLibrariesKey[]  = "daz/libraries";
 constexpr char kAssetsLibrary[] = "assets/daz";
+constexpr char kContentCache[]  = "daz";
 }  // namespace
 
 std::filesystem::path findFolderAbove(const std::filesystem::path& from, const std::filesystem::path& relative) {
@@ -32,6 +34,11 @@ std::vector<std::filesystem::path> contentLibrary() {
        !assets.empty())
       folders.push_back(std::move(assets));
   return folders;
+}
+
+std::filesystem::path contentCache() {
+  const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+  return cache.isEmpty() ? std::filesystem::path() : std::filesystem::path(cache.toStdWString()) / kContentCache;
 }
 
 }  // namespace fv::app

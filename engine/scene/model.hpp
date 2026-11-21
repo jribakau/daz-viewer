@@ -1,11 +1,14 @@
 #pragma once
 
 #include "engine/scene/scene.hpp"
+#include "engine/scene/strands.hpp"
+#include "engine/scene/subdivision.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/type_precision.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -44,6 +47,18 @@ struct ModelVertices {
   /// quaternion): it keeps a twisting or bending joint's volume where a blend of matrices pinches
   /// it. None: linear for every vertex (glTF's).
   std::vector<float> dualQuaternion;
+  /// A subdivision surface's: `vertices` are its cage (their positions), which flatten() refines once
+  /// posed, as DAZ Studio subdivides a figure, and its parts index the vertices drawn of that. None:
+  /// drawn as they are.
+  std::shared_ptr<const Subdivision> subdivision;
+  /// Strand hair's: `vertices` are its strands' points (their positions), which flatten() draws as
+  /// ribbons once posed, and its parts index the ribbons' vertices. None: drawn as they are.
+  std::shared_ptr<const Strands> strands;
+
+  /// How many vertices its parts index: its subdivision's or its ribbons' drawn ones, else its own
+  size_t drawnCount() const {
+    return subdivision ? subdivision->vertexOf.size() : strands ? strands->drawnCount() : vertices.positions.size();
+  }
 };
 
 /// A part placed at a node. A part on skinned vertices is posed by its skin instead, wherever its node
@@ -53,8 +68,14 @@ struct NodePlacement {
   uint32_t node = 0;
 };
 
+/// A light at a node, shining down its -Z
+struct NodeLight {
+  Light    light;
+  uint32_t node = 0;
+};
+
 /// What a model file holds, as it holds it: its node hierarchy at rest, its skins unposed, its vertex
-/// sets and parts, and the nodes its parts are placed at. flatten() poses and places it for the
+/// sets and parts, and the nodes its parts and its lights are placed at. flatten() poses and places it for the
 /// renderer, as often as its pose changes, without the file.
 struct Model {
   std::string                               name;
@@ -65,6 +86,7 @@ struct Model {
   std::vector<ModelVertices>                vertices;
   std::vector<Part>                         parts;
   std::vector<NodePlacement>                placements;
+  std::vector<NodeLight>                    lights;
 
   /// What makes it unfit to pose or draw (a parent after its child, a joint that isn't a node, a
   /// vertex weighted to a joint its skin hasn't, ...), or empty when it is fine
@@ -75,11 +97,20 @@ struct Model {
 /// own (Node::local)
 using NodePose = std::vector<glm::mat4>;
 
+/// What flatten() does beside posing and placing a model
+struct FlattenOptions {
+  /// Its skinned strand hair that settles (Strands::settles) is listed in RenderScene::settling, for
+  /// the renderer to settle; otherwise it is drawn as it stands
+  bool settleStrands = false;
+};
+
 /// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it
 /// to `into`: its materials and the images they read, its vertex sets (posed, if skinned: each vertex by its joints, blended by
 /// its weights, its normal by their inverse transpose; by its share of their dual quaternions'
-/// blend, their uniform scales blended beside it), its parts and its placements, numbered on from
-/// what `into` holds. A vertex without weight stays as it is. `model` must be fit (firstProblem).
-void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld, RenderScene& into);
+/// blend, their uniform scales blended beside it; a subdivision surface's cage posed, then refined;
+/// strands posed, then drawn as ribbons),
+/// its parts and its placements, numbered on from what `into` holds, and its lights where their nodes
+/// stand. A vertex without weight stays as it is. `model` must be fit (firstProblem).
+void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld, RenderScene& into, const FlattenOptions& options = {});
 
 }  // namespace fv::scene

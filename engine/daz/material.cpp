@@ -2,9 +2,13 @@
 
 #include "engine/daz/layered.hpp"
 #include "engine/daz/library.hpp"
+#include "engine/daz/light.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <format>
+#include <numbers>
 
 namespace fv::daz {
 
@@ -24,6 +28,81 @@ constexpr std::string_view kGlossyRough    = "Glossy Roughness";
 constexpr std::string_view kDualLobeWeight = "Dual Lobe Specular Weight";
 constexpr std::string_view kLobeRough      = "Specular Lobe 1 Roughness";
 constexpr std::string_view kNormalMap      = "Normal Map";
+constexpr std::string_view kEmission       = "Emission Color";
+constexpr std::string_view kEmissionKelvin = "Emission Temperature";
+constexpr std::string_view kLuminance      = "Luminance";
+constexpr std::string_view kLuminanceUnits = "Luminance Units";
+constexpr std::string_view kEfficacy       = "Luminous Efficacy";
+constexpr std::string_view kTwoSidedLight  = "Two Sided Light";
+// a hair's channels (OmniHair's, the hair bricks')
+constexpr std::string_view kHairRoot      = "Hair Root Color";
+constexpr std::string_view kHairTip       = "Hair Tip Color";
+constexpr std::string_view kRootToTipBias = "Root To Tip Bias";
+constexpr std::string_view kRootToTipGain = "Root to Tip Gain";
+constexpr std::string_view kHairRoughness = "Roughness";
+constexpr std::string_view kTipRoughness  = "Roughness Tip";
+// OmniHair's (OmniHairBase.mdl, as the old renderer reads it)
+constexpr std::string_view kMelanin         = "Melanin";
+constexpr std::string_view kMelaninPreset   = "Melanin Presets";
+constexpr std::string_view kMelaninRedness  = "Melanin Redness";
+constexpr std::string_view kDyeWeight       = "Diffuse Strength";
+constexpr std::string_view kAzimuthal       = "Azimuthal Roughness";
+constexpr std::string_view kAnisotropicHair = "Anisotropic Roughness";
+// its Melanin Presets, White to Black; the eighth, Custom, takes the Melanin slider
+constexpr std::array<double, 7> kMelaninPresets = {0.0, 0.0025, 0.1, 0.175, 0.3, 0.65, 1.0};
+// melanin's concentration is its amount squared times this; and a dye's colour is scaled by it on its
+// way to absorption, so a channel past 1 / 2.4 absorbs nothing (melanin_gamma)
+constexpr double kMelaninGamma = 2.4;
+// eumelanin's and pheomelanin's absorption per unit, linear RGB (Bitterli's spectra, as the MDL has them)
+constexpr glm::dvec3 kEumelanin(0.506, 0.841, 1.653);
+constexpr glm::dvec3 kPheomelanin(0.343, 0.733, 1.924);
+// OmniHair's defaults: half melanin, half red, a dye at 0.8, roughness 0.2
+constexpr double kDefaultMelanin   = 0.5;
+constexpr double kDefaultRedness   = 0.5;
+constexpr double kDefaultDyeWeight = 0.8;
+constexpr double kDefaultHairRough = 0.2;
+// The darkest colour the fit turns into an absorption: black would absorb without end
+constexpr float kDarkestHair = 1e-3f;
+
+// Chiang, Bitterli, Tappan and Burley 2016's fit of a lock's colour to its fibres' absorption, at an
+// azimuthal roughness `b`: colour = exp(-sqrt(absorption) fit(b))
+float hairColorFit(float b) {
+  b = std::clamp(b, 0.0f, 1.0f);
+  return 5.969f - 0.215f * b + 2.532f * b * b - 10.73f * b * b * b + 5.574f * b * b * b * b + 0.245f * b * b * b * b * b;
+}
+float hairLockColor(float absorption, float b) {
+  return std::exp(-std::sqrt(std::max(absorption, 0.0f)) * hairColorFit(b));
+}
+float hairAbsorption(float colour, float b) {
+  const float l = std::log(std::clamp(colour, kDarkestHair, 1.0f)) / hairColorFit(b);
+  return l * l;
+}
+// A bias or gain that leaves its input as it is
+constexpr double kEvenBlend = 0.5;
+// The bias and gain a blend takes, kept off 0 and 1, where Perlin's functions are a step
+constexpr double kLeastBlend = 1e-4;
+// The least a hair's highlight is roughened to: a flat ribbon glints along its length where a round
+// strand would scatter the light round it (until hair has a BSDF of its own)
+constexpr float kLeastHairRoughness = 0.35f;
+
+// Perlin's bias and gain, as DAZ's Root To Tip Bias and Gain blend (the old renderer's biasOf and gainOf)
+double biasOf(double t, double b) {
+  return b == kEvenBlend ? t : std::pow(t, std::log(std::clamp(b, kLeastBlend, 1.0 - kLeastBlend)) / std::log(kEvenBlend));
+}
+double gainOf(double t, double g) {
+  return t < kEvenBlend ? biasOf(2.0 * t, 1.0 - g) / 2.0 : 1.0 - biasOf(2.0 - 2.0 * t, 1.0 - g) / 2.0;
+}
+// An emission colour's channels adding up to less than this give off nothing (the old renderer's)
+constexpr float kLeastEmission = 0.01f;
+// Iray's emission temperature where a material leaves it out, kelvin
+constexpr double kIrayEmissionKelvin = 6500.0;
+// Luminance Units' values, in order: cd/m2, kcd/m2, cd/ft2, cd/cm2, lm, W; each a luminance's scale
+// to cd/m2, or a flux's to lumens. A watt is lumens at the material's Luminous Efficacy (lm/W, DAZ's
+// default 15: a lamp's, not the 683 of pure 555 nm light)
+constexpr std::array<double, 6> kUnitScale     = {1.0, 1000.0, 10.7639, 10000.0, 1.0, 1.0};
+constexpr int                   kFirstFluxUnit = 4;
+constexpr int                   kWatts         = 5;
+constexpr double                kDazEfficacy   = 15.0;
 // A refraction weight over this is a clear surface (a cornea, the eye's moisture, a tear), which the
 // renderer draws as nothing until it refracts
 constexpr double kClearFrom = 0.5;
@@ -150,6 +229,41 @@ std::optional<std::string> Channels::image(std::string_view channel) const {
   return found->second.image;
 }
 
+float biasGain(float t, float bias, float gain) {
+  return float(gainOf(biasOf(std::clamp(double(t), 0.0, 1.0), bias), gain));
+}
+
+glm::vec3 HairBlend::dyed(const glm::vec3& dye) const {
+  if(!melanin)
+    return dye;
+  // a white dye at full weight is none; any other is mixed with the melanin by its square root
+  const Melanin& m      = *melanin;
+  const bool     undyed = dye.x >= 1.0f && dye.y >= 1.0f && dye.z >= 1.0f && m.dyeWeight >= 1.0f;
+  glm::vec3      out;
+  for(glm::length_t i = 0; i < 3; ++i) {
+    float absorption = m.absorption[i];
+    if(!undyed) {
+      const float ofDye = hairAbsorption(float(dye[i] * m.dyeWeight * kMelaninGamma), m.roughness);
+      absorption        = ofDye + (m.absorption[i] - ofDye) * std::sqrt(m.amount);
+    }
+    out[i] = hairLockColor(absorption, m.roughness);
+  }
+  return out;
+}
+
+glm::vec3 HairBlend::at(float along) const {
+  // the dye is blended root to tip before it is mixed with the melanin, as the brick blends it
+  return dyed(root + (tip - root) * biasGain(along, bias, gain));
+}
+
+glm::vec3 emissiveOf(const EmittedFlux& flux, double areaM2, bool frontOnly) {
+  if(!(areaM2 > 0.0))
+    return glm::vec3(0.0f);
+  // a flux leaves a Lambertian surface as a luminance of it over pi times its area, each side's
+  const double luminance = flux.lumens / (std::numbers::pi * areaM2 * (frontOnly ? 1.0 : 2.0));
+  return flux.color * float(luminance * kScenePerNit);
+}
+
 Lowered lower(const Channels& channels, std::string name) {
   Lowered          out;
   scene::Material& m   = out.material;
@@ -170,6 +284,63 @@ Lowered lower(const Channels& channels, std::string name) {
   if(const auto normal = channels.image(kNormalMap)) {
     out.images.normal = normal;
     m.normalScale     = float(channels.number(kNormalMap).value_or(1.0));
+  }
+
+  // the light it gives off: Iray's luminance in the scene's light, or a flux the loader spreads over
+  // its area; without a luminance, a plain glow of its colour (the old renderer's). A luminance of 0
+  // is an emitter switched off, as in Iray (the old renderer glowed it plainly too).
+  const std::optional<double> luminance = channels.number(kLuminance);
+  if(const glm::vec3 emission = channels.color(kEmission).value_or(glm::vec3(0.0f));
+     emission.x + emission.y + emission.z > kLeastEmission && (!luminance || *luminance > 0.0)) {
+    const glm::vec3 color = emission * blackbody(float(channels.number(kEmissionKelvin).value_or(kIrayEmissionKelvin)));
+    out.images.emissive   = channels.image(kEmission);
+    m.emitsFrontOnly      = channels.number(kTwoSidedLight).value_or(1.0) == 0.0;  // DAZ leaves it out when on
+    const int unit        = int(channels.number(kLuminanceUnits).value_or(0.0));
+    if(!luminance)
+      m.emissive = color;
+    else if(const double amount = *luminance * (unit >= 0 && unit < int(kUnitScale.size()) ? kUnitScale[size_t(unit)] : 1.0);
+            unit >= kFirstFluxUnit && unit < int(kUnitScale.size()))
+      out.flux =
+          EmittedFlux{.color = color,
+                      .lumens = amount * (unit == kWatts ? std::max(channels.number(kEfficacy).value_or(kDazEfficacy), 0.0) : 1.0)};
+    else
+      m.emissive = color * float(amount * kScenePerNit);
+  }
+
+  // a hair's colours, root to tip (their mean on anything but its strands), and its highlight no
+  // sharper than a flat ribbon bears
+  const auto melanin = channels.number(kMelanin);
+  if(const auto root = channels.color(kHairRoot); root || melanin) {
+    HairBlend& hair = out.hair.emplace();
+    hair.root       = root.value_or(glm::vec3(1.0f));
+    hair.tip        = channels.color(kHairTip).value_or(hair.root);
+    hair.bias       = float(channels.number(kRootToTipBias).value_or(kEvenBlend));
+    hair.gain       = float(channels.number(kRootToTipGain).value_or(kEvenBlend));
+    if(melanin) {
+      // OmniHair: its melanin's absorption (Melanin^2 x 2.4, split by its redness), and the azimuthal
+      // roughness the MDL reads its colours at (the longitudinal one's fit where it isn't separate)
+      const double preset = channels.number(kMelaninPreset).value_or(double(kMelaninPresets.size()));
+      const double amount = preset >= 0.0 && preset < double(kMelaninPresets.size()) ? kMelaninPresets[size_t(preset)] :
+                                                                                       std::clamp(*melanin, 0.0, 1.0);
+      const double red    = std::clamp(channels.number(kMelaninRedness).value_or(kDefaultRedness), 0.0, 1.0);
+      const double total  = amount * amount * kMelaninGamma;
+      const bool   anisotropic = channels.number(kAnisotropicHair).value_or(1.0) != 0.0;
+      const double rough       = std::clamp(channels.number(kHairRoughness).value_or(kDefaultHairRough), 0.0, 1.0);
+      // the MDL's longitudinal roughness's fit, which stands in when the azimuthal isn't separate
+      const double longitudinal = std::pow(0.726 * rough + 0.812 * rough * rough + 3.7 * std::pow(rough, 20.0), 2.0);
+      hair.melanin              = HairBlend::Melanin{
+          .absorption = glm::vec3(total * (1.0 - red) * kEumelanin + total * red * kPheomelanin),
+          .amount     = float(amount),
+          .dyeWeight  = float(std::clamp(channels.number(kDyeWeight).value_or(kDefaultDyeWeight), 0.0, 1.0)),
+          .roughness = float(anisotropic ? std::clamp(channels.number(kAzimuthal).value_or(kDefaultHairRough), 0.0, 1.0) : longitudinal)};
+    }
+    m.baseColor = glm::vec4(hair.dyed((hair.root + hair.tip) * 0.5f), m.baseColor.w);
+    m.metallic  = 0.0f;
+    if(const auto rough = channels.number(kHairRoughness)) {
+      const double tip = channels.number(kTipRoughness).value_or(*rough);
+      m.roughness      = float((*rough + tip) * 0.5);
+    }
+    m.roughness = std::max(m.roughness, kLeastHairRoughness);
   }
 
   // what shows through: a cut-out (lashes, a hair card, brows), or a clear surface

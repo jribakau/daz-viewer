@@ -401,13 +401,20 @@ TEST(Session, AScenesModelsAreItsPropsWhereItPutsThem) {
     {"id": "p:3", "kind": "model", "name": "hidden", "parent": null, "visible": false, "source": {"path": ")"
                                               + triangle + R"(", "rel": null, "format": "gltf"}},
     {"id": "p:4", "kind": "model", "name": "lost", "parent": null, "visible": true, "source": {"path": "F:/gone/lost.glb", "rel": null, "format": "glb"}},
-    {"id": "p:5", "kind": "figure", "name": "Leyla 9", "parent": null, "visible": true, "source": {"path": null, "rel": "People/Genesis 9/Characters/Leyla 9.duf", "format": "duf"}}]})"));
+    {"id": "p:5", "kind": "figure", "name": "Leyla 9", "parent": null, "visible": true, "source": {"path": null, "rel": "People/Genesis 9/Characters/Leyla 9.duf", "format": "duf"}},
+    {"id": "p:6", "kind": "light", "name": "Lamp", "parent": "p:1", "visible": true, "light": {"type": "point", "intensity": 6}},
+    {"id": "p:7", "kind": "light", "name": "Off", "parent": null, "visible": false, "light": {"type": "point", "intensity": 6}}]})"));
   EXPECT_TRUE(session.sceneInfo().loading);
   ASSERT_TRUE(ui.runNext());  // read, and its models imported
 
   const auto& props = session.document().scene->props;
-  ASSERT_EQ(props.size(), 1u);  // the shown model found: not the hidden one, the lost one or the figure
+  // the shown model found and the shown light: not the hidden ones, the lost one or the figure
+  ASSERT_EQ(props.size(), 2u);
   EXPECT_EQ(props[0].name, "triangle");
+  EXPECT_EQ(props[1].name, "Lamp");
+  ASSERT_EQ(props[1].model->lights.size(), 1u);
+  EXPECT_FLOAT_EQ(props[1].model->lights[0].light.intensity, 6.0f);
+  EXPECT_EQ(glm::vec3(props[1].toWorld[3]), glm::vec3(1, 0, 0));
   EXPECT_NEAR(glm::distance(glm::vec3(props[0].toWorld[3]), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
   // its material as the file edits it (the importer's own for a mesh that names none)
   ASSERT_EQ(props[0].model->materials.size(), 1u);
@@ -422,4 +429,6 @@ TEST(Session, AScenesModelsAreItsPropsWhereItPutsThem) {
   ASSERT_TRUE(ui.runNext());  // posed and placed: the display is asked to build it
   ASSERT_EQ(display.scenes.size(), 2u);
   EXPECT_NEAR(display.scenes.back().bounds.min.z, 2.0f, 1e-5f);
+  ASSERT_EQ(display.scenes.back().scene->lights.size(), 1u);  // the lamp, where its group puts it
+  EXPECT_EQ(display.scenes.back().scene->lights[0].position, glm::vec3(1, 0, 0));
 }

@@ -63,6 +63,10 @@ struct RenderSettings {
   bool        stillDenoiser = true;
   float       keepDetail    = 0.4f;  ///< 0 to 1, of kKeepDetailFullNoise: 0 is fully denoised
   BounceClamp bounceClamp   = BounceClamp::Normal;
+  // the scene
+  /// Strand hair a scene file has dForce on for settles under gravity as frames go by (StrandSettlePass);
+  /// off, it is drawn as it was styled
+  bool settleHair = true;
   // the display
   bool     vsync      = true;  ///< frames at the display's refresh; off, as fast as they are drawn
   uint32_t frameLimit = 0;     ///< frames a second at most (core::FramePacer's range); 0: no limit

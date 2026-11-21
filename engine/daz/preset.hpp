@@ -18,6 +18,7 @@ struct Surface {
   std::string group;     ///< its surface's name ("EyeMoisture Left")
   std::string shader;    ///< the shader it is (shaderOf())
   Channels    channels;
+  bool        strands = false;  ///< it is a strand hair's, drawn as ribbons
 };
 
 /// The shader a material (a scene's, a preset's) is: the definition it names in another file ("PBRSkin"
@@ -43,7 +44,9 @@ struct PresetResult {
 ///   to the innermost) is the surfaces of that name on the node of that name; the surface of that name
 ///   on the selection when no node has it, as a preset made for another item (brows of another style)
 ///   sets its values there but keeps the maps it would take off;
-/// - name://@selection is the selection's surfaces of that name.
+/// - name://@selection is the selection's surfaces of that name; one that names no surface (a shader
+///   preset's, "materials:"), the selection's surfaces of the preset's shader (a hair colour's onto
+///   its strands, not its scalp).
 /// A surface's name stands for those it was split into when none has it ("Eyelashes" for Eyelashes
 /// Upper and Eyelashes Lower), then for those it ends after a product's prefix ("Base" for FE Base).
 /// A whole material (kWholeMaterial values or more) whose scene material is another shader than the

@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -84,16 +85,62 @@ struct Material {
   float      specular2Roughness = 0.0f;
   TextureRef specular2Texture;           ///< red: times `specular2`
   TextureRef specular2RoughnessTexture;  ///< green: times `specular2Roughness`
+  /// The light it gives off (glTF's emissive, times KHR_materials_emissive_strength's): radiance in
+  /// the scene's light, times its texture's (sRGB) where it has one. 0: none.
+  glm::vec3  emissive = glm::vec3(0.0f);
+  TextureRef emissiveTexture;
+  /// It gives light off its front alone, the side its triangles wind counter-clockwise toward (an Iray
+  /// emitter that isn't Two Sided); else off both
+  bool emitsFrontOnly = false;
 
+  /// Whether it gives off light
+  bool emits() const { return emissive.x > 0.0f || emissive.y > 0.0f || emissive.z > 0.0f; }
   /// Every texture it reads, for a pass over them all
-  std::array<TextureRef*, 7> textures() {
-    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture, &specularTexture, &specularColorTexture,
-            &specular2Texture, &specular2RoughnessTexture};
+  std::array<TextureRef*, 8> textures() {
+    return {&baseColorTexture, &metallicRoughnessTexture,  &normalTexture,  &specularTexture, &specularColorTexture,
+            &specular2Texture, &specular2RoughnessTexture, &emissiveTexture};
   }
-  std::array<const TextureRef*, 7> textures() const {
-    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture, &specularTexture, &specularColorTexture,
-            &specular2Texture, &specular2RoughnessTexture};
+  std::array<const TextureRef*, 8> textures() const {
+    return {&baseColorTexture, &metallicRoughnessTexture,  &normalTexture,  &specularTexture, &specularColorTexture,
+            &specular2Texture, &specular2RoughnessTexture, &emissiveTexture};
   }
+};
+
+/// A light that isn't a surface (glTF's KHR_lights_punctual, with a size as the old renderer gave
+/// one): a point or a spot, a sphere that lights as a point of its intensity would from afar, or a
+/// directional light, a disk in the sky. A spot and a directional light shine down their node's -Z.
+/// No ray meets one, so the camera doesn't see it; light samples alone find it.
+struct Light {
+  enum class Type : uint8_t { Point, Spot, Directional };
+
+  static constexpr float kDefaultOuterCone = 0.785398163f;  ///< glTF's spot's: a quarter of a half turn
+  /// How far off a directional light's radius is taken to be, km: the sun's distance (the old renderer
+  /// read a directional light's radius as a sun's, in km)
+  static constexpr double kSunDistanceKm = 149597870.0;
+
+  /// A directional light's angular radius (`size`) from the radius a file gives it, as the old renderer
+  /// read it: a sun's of that radius, in km, at the sun's distance (696,000 for the sun's half degree)
+  static float directionalSize(float radius) { return float(std::atan(double(radius) / kSunDistanceKm)); }
+
+  Type      type  = Type::Point;
+  glm::vec3 color = glm::vec3(1.0f);  ///< linear
+  /// What it gives a surface facing it, in the scene's light: a point or a spot (along its axis) at a
+  /// metre, falling off with the distance squared (glTF's candela); a directional light anywhere (lux)
+  float intensity = 1.0f;
+  /// A point's or a spot's sphere's radius, metres; a directional light's disk's angular radius,
+  /// radians. How soft its shadows are; 0: sharp.
+  float size      = 0.0f;
+  float innerCone = 0.0f;               ///< a spot's: radians from its axis to where its light starts to fall off
+  float outerCone = kDefaultOuterCone;  ///< and to where it is gone (glTF's)
+
+  bool operator==(const Light&) const = default;
+};
+
+/// A light where the scene has it
+struct PlacedLight {
+  Light     light;
+  glm::vec3 position  = glm::vec3(0.0f);
+  glm::vec3 direction = glm::vec3(0.0f, 0.0f, -1.0f);  ///< the way a spot or a directional light shines, unit length
 };
 
 /// Vertices in their own space that parts index: a glTF mesh's vertex arrays, which its primitives
@@ -124,6 +171,16 @@ struct Placement {
   glm::mat4 toWorld = glm::mat4(1.0f);
 };
 
+struct Strands;
+
+/// Strand hair the renderer settles under gravity (Strands::dynamics): a vertex set drawn as its
+/// strands' ribbons, posed into the world, which the renderer draws again as they settle
+struct SettlingStrands {
+  uint32_t                       vertices = 0;  ///< the vertex set its ribbons are, placed where they are (unmoved)
+  std::shared_ptr<const Strands> strands;
+  std::vector<glm::vec3>         cage;  ///< the points its strands run through, posed: where they settle from
+};
+
 /// What the renderer draws: the scene's props posed and placed in the world (scene::flatten), as
 /// materials, vertex sets, the parts that index them and where the parts are placed.
 struct RenderScene {
@@ -133,6 +190,8 @@ struct RenderScene {
   std::vector<Vertices>                     vertices;
   std::vector<Part>                         parts;
   std::vector<Placement>                    placements;
+  std::vector<PlacedLight>                  lights;
+  std::vector<SettlingStrands>              settling;  ///< its strand hair that settles, one a vertex set
 
   /// The placed triangles' bounds in world space
   Bounds bounds() const;

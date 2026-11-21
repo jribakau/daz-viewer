@@ -17,23 +17,43 @@ opens files on a loader thread of its own; the viewport only draws what it is se
 stage, a scene to build) and is never read back. A scene's GPU build runs on the viewport's build
 thread, on a second queue (`SceneBuilder`), so anything that waits for the whole device
 (`Device::waitIdle`, a swapchain rebuild) must hold `Device::queueLock()`; the render thread waits on
-its own queue otherwise. The renderer path traces a still into an accumulation; while the view
+its own queue otherwise. The renderer path traces a still into an accumulation, lit by the environment, the
+sun, the scene's lights (`scene::Light` on a model's node: a scene file's light props, glTF's KHR_lights_punctual,
+a DAZ set's; one picked a bounce by what it could give there) and its emitting triangles (`render/scene_lights.*`:
+a table drawn by power, weighed against the rays that meet them); while the view
 changes, DLSS Ray Reconstruction draws it instead (`render/ray_reconstruction.*`, the shader's
 `path_trace_dlss.slang` variant), and a second network of it denoises the still as it refines
 (`render/still_denoiser.*`, `path_trace_still.slang`). How it draws is the user's `render::RenderSettings`,
 which the sidebar's Render tab (`app/sidebar.*`, `app/render_panel.*`) keeps between runs; its Light and Camera tabs (`app/stage_panels.*`) edit the document's stage through the session; an HDR environment (`Environment::Source::Image`) is read on the session's loader, its sampling made on the viewport's build thread and its upload on the render thread, and the document takes it once it is drawn; a `--smoke` run draws with the defaults. Materials' images are decoded at import
-(`io/image_decode.*`: KTX2 through nvimageformats, PNG and JPEG through stb_image) and read by the
+(`io/image_decode.*`: KTX2 through nvimageformats, PNG and JPEG through stb_image, TIFF through `io/tiff.*`) and read by the
 path tracer from a bindless set (`render/scene_textures.*`), their level of detail by ray cones. Its SDK is the old renderer's build's copy
 when that exists, otherwise nvpro_core2's FindNGX downloads it (1.4 GB unpacked). A scene file's DAZ figures are read
 by `engine/daz` (a port of the old `fv_figure`, reworked) from the content library, `assets/daz` above the exe or the settings'
-`daz/libraries`: their geometry skinned to their skeleton (the model's nodes, what they wear following its bones) and posed as
+`daz/libraries`: every node of the asset's scene a node of the model's (a set's props, groups, lights and other figures, each
+where its channels put it under its parent; a photometric light as the renderer's, `daz/light.*`), their geometry skinned to their skeleton (what they wear following its bones) and posed as
 the scene has them (`Prop::pose`, skinned by `scene::flatten`, linear and dual quaternion), shaped by the dials of the
 Morphs folder beside the figure's .dsf (`daz/morph.*`: every file skimmed once a store, its formulas evaluated with the
 bones' channels in `daz/formula.*`: a character's shape, its joints, an expression, the joint correctives), what they wear
 fitted to that shape as DAZ Studio's auto-follow fits it (`daz/follow.*`: each vertex bound to the closest point of the body
 at rest, of its own limb, and moved as that point is, but by an item's own copy of a dial where it has one; a rigidity
-group as one block), then the material presets a character's script and the scene put on, lowered to the renderer's
-materials; tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
+group as one block), a SubD mesh subdivided as the scene file asks (`daz/subdivide.*`, OpenSubdiv's numbering, its cage
+posed first: `scene::Subdivision`, refined by `flatten`) with its HD morphs' detail (`daz/dhdm.*`), a strand hair's
+strands posed as its cage and drawn as flat ribbons (`scene::Strands`, expanded by `flatten`: their width and root-to-tip
+colour its material's; a dForce hair of a figure the scene file has dForce on for settles under gravity on the GPU over
+its first frames, `render/strand_settle*` and `shaders/strand_settle.h`: each guide stepped follow-the-leader with its
+surface's shape stiffness, kept off the scene by rays from each point's parent, out of sight, then its ribbons drawn
+again and its own BLASes built; the Render tab's Settle dForce hair), then the material
+presets a character's script and the scene put on, lowered to the renderer's materials (Iray's emission, and its lights,
+in the scene's light at the old renderer's EV 13: `daz::kScenePerNit`); DAZ figures load side by side, each
+reading its files ahead in parallel and decoding its images on a thread of their own beside its meshes' work, their helpers
+late (`core::Urgency::Late`: the lowest priority, and a process-wide cap on how many decode at once), its steps' times in
+the log; an import's threads are `core::parallelFor`'s, not a `std::async` each. What is slow to make of the
+library's files (a Morphs folder's index, what an item's vertices are fitted by) is kept between runs in the user's
+cache folder (`daz/disk_cache.*`; `%LOCALAPPDATA%/Figure Viewer/Figure Viewer/cache/daz`), checked against the files'
+sizes and times: bump `kIndexCacheVersion` (`daz/morph.cpp`) or `kBindingCacheVersion` (`daz/figure.cpp`) whenever
+the same files would be indexed or fitted otherwise. A scene file's view
+through its active camera prop is its view, kept upright.
+Tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
 
 ## Conventions for `engine/` and `app/`
 

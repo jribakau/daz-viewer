@@ -37,7 +37,10 @@ constexpr uint32_t kGuideBindings[] = {kDiffuseAlbedoBinding, kSpecularAlbedoBin
 
 static_assert(sizeof(shaderio::GpuPart) == 48);
 static_assert(sizeof(shaderio::GpuTexture) == 32);
-static_assert(sizeof(shaderio::GpuMaterial) == 304);
+static_assert(sizeof(shaderio::GpuMaterial) == 352);
+static_assert(offsetof(shaderio::GpuMaterial, emissive) == 304);
+static_assert(sizeof(shaderio::GpuLight) == 64);
+static_assert(sizeof(shaderio::GpuEmitter) == 80);
 static_assert(offsetof(shaderio::GpuMaterial, baseColorTexture) == 32);
 static_assert(offsetof(shaderio::GpuMaterial, specularColor) == 144);
 static_assert(offsetof(shaderio::GpuMaterial, specularColorTexture) == 192);
@@ -45,7 +48,8 @@ static_assert(offsetof(shaderio::GpuMaterial, specular2Texture) == 240);
 static_assert(offsetof(shaderio::PathFrame, parts) == 240);
 static_assert(offsetof(shaderio::PathFrame, jitter) == 288);
 static_assert(offsetof(shaderio::PathFrame, pixelAngle) == 304);
-static_assert(sizeof(shaderio::PathFrame) == 336);
+static_assert(offsetof(shaderio::PathFrame, lights) == 336);
+static_assert(sizeof(shaderio::PathFrame) == 368);
 static_assert(sizeof(shaderio::PathTracePush) == 16);
 
 }  // namespace

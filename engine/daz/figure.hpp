@@ -18,6 +18,10 @@ struct LoadOptions {
   /// skins come at 4096; at 2048 a figure's maps take a quarter of the memory, and a figure filling
   /// a 1080p view shows no difference.
   uint32_t maxTextureSize = 2048;
+  /// How many times a SubD geometry (a figure, most clothes) is subdivided, as DAZ Studio subdivides
+  /// it for its render: its cage posed, then refined, its HD morphs' detail added at each level made.
+  /// 0 draws the cage. Each level has four times the triangles of the one before.
+  int subdivision = 0;
 };
 
 /// A DAZ asset as the renderer draws it, and what was left out
@@ -25,8 +29,19 @@ struct LoadedAsset {
   scene::Model             model;
   scene::NodePose          pose;   ///< how its nodes stand: its skeleton posed; none when it has none
   std::vector<std::string> notes;  ///< what of it isn't drawn, or couldn't be read, a line each
-  size_t shapedBy = 0;             ///< the morphs that moved its meshes, and its items' own copies of them that did
-  size_t fitted   = 0;             ///< the meshes of what it wears fitted to its shape
+  size_t shapedBy   = 0;           ///< the morphs that moved its meshes, and its items' own copies of them that did
+  size_t fitted     = 0;           ///< the meshes of what it wears fitted to its shape
+  size_t detailedBy = 0;           ///< the HD morphs whose detail it is drawn with
+
+  /// How long its loading's steps took, milliseconds: what a slow scene's log says it went on
+  struct Steps {
+    double read   = 0.0;  ///< its files read, its nodes placed, its material presets put on
+    double drawn  = 0.0;  ///< its SubD meshes subdivided, its strand hairs drawn as ribbons
+    double shaped = 0.0;  ///< its morphs read and added, what it wears fitted, its skeleton posed
+    double images = 0.0;  ///< its images decoded, beside the drawing and shaping, which don't wait on them
+    double waited = 0.0;  ///< how much longer than its shaping its images took
+  };
+  Steps steps;
 };
 
 /// A value a scene sets on a bone's channel (a scene file's pose)
@@ -66,15 +81,20 @@ constexpr std::string_view kFiberBrows    = "G9EyebrowFibers";
 /// those a character's post-load script names for each add-on it wears (Genesis 9's eyes, mouth,
 /// lashes), each item's colour, then the request's presets.
 ///
-/// A figure's skeleton is the model's nodes, its geometry skinned to them (each vertex by its node
-/// weights, its skin's dual quaternion share); what it wears follows its bones of the same name, an
-/// item's own bones (a skirt's) hanging from them. Its channels are its bones' (the file's, the
+/// Every node of the asset's scene is a node of the model's, under its scene parent, at its
+/// definition's joint and moved by its channels: a set's props, groups, lights and cameras, each
+/// prop's geometry placed at its node; a figure's skeleton (the first figure's is the rig, another's is
+/// added beside it), its geometry skinned to it (each vertex by its node weights, its skin's dual
+/// quaternion share); what it wears follows the rig's bones of the same name, an item's own bones (a
+/// skirt's) hanging from them. Its channels are its bones' (the file's, the
 /// request's pose over them) and the dials of the Morphs folder beside its .dsf (the files', the
 /// request's morphs over them), each with every formula that drives it: the dials' deltas shape its
 /// meshes, their formulas move its joints and correct its pose. What it wears is fitted to that shape
 /// as DAZ Studio's auto-follow fits it: by its own copies of the dials where it has them, else as the
 /// body under it moves (each vertex bound to the closest point of the body at rest, of its own limb),
-/// a rigid group (an eyeball) as one block. Not yet: subdivision, and props' nodes' own transforms.
+/// a rigid group (an eyeball) as one block. A SubD geometry is subdivided `options.subdivision` times
+/// as DAZ Studio subdivides it (daz::subdivide), once posed (scene::Subdivision), with the detail of
+/// its HD morphs. Not yet: props' nodes' own transforms.
 /// @return the model, or why the asset couldn't be loaded; a worn item or a preset that can't be is a note
 [[nodiscard]] std::expected<LoadedAsset, std::string> loadAsset(AssetStore&         store,
                                                                 const AssetRequest& request,

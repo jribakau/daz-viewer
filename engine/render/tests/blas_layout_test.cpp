@@ -92,6 +92,21 @@ TEST(BlasLayout, PartsPlacedOnceAtDifferentTransformsShareBlasesByTransform) {
   expectEntriesFollowTheBlases(layout);
 }
 
+TEST(BlasLayout, ASettlingStrandSetsPartsHaveABlasOfTheirOwn) {
+  // parts 1 and 2 draw vertex set 1, the strands that settle; parts 0 and 3 the rest, where they are
+  RenderScene scene       = sceneOf(4, {{0, glm::mat4(1)}, {1, glm::mat4(1)}, {2, glm::mat4(1)}, {3, glm::mat4(1)}});
+  scene.parts[1].vertices = scene.parts[2].vertices = 1;
+  scene.settling                                    = {{.vertices = 1}};
+  const auto layout                                 = layOutBlases(scene);
+  ASSERT_EQ(layout.blases.size(), 2u);
+  EXPECT_EQ(layout.blases[0].parts, (std::vector<uint32_t>{0, 3}));
+  EXPECT_FALSE(layout.blases[0].settles);
+  EXPECT_EQ(layout.blases[1].parts, (std::vector<uint32_t>{1, 2}));
+  EXPECT_TRUE(layout.blases[1].settles);
+  EXPECT_EQ(drawn(layout), placed(scene));
+  expectEntriesFollowTheBlases(layout);
+}
+
 TEST(BlasLayout, AnEmptySceneHasNothingToBuild) {
   const auto layout = layOutBlases(RenderScene{});
   EXPECT_TRUE(layout.blases.empty());

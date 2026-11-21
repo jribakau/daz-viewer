@@ -172,7 +172,8 @@ TEST(SceneFile, WhatItAsksForThatIsntDrawnYetIsNotedAndTheRestStillRead) {
   EXPECT_FLOAT_EQ(applied(file.look).exposure, 2.0f);
   // a tone map that isn't drawn yet is stood in for by Neutral, whatever the look had
   EXPECT_EQ(applied(file.look, Look{.toneMap = Look::ToneMap::Aces}).toneMap, Look::ToneMap::Neutral);
-  for(const char* words : {"version 4", "camera \"c:2\"", "upright", "agx tone map", "Neutral stands in", "physical"})
+  for(const char* words : {"version 4", "\"c:2\", which isn't a camera", "free view stands in", "upright",
+                           "agx tone map", "Neutral stands in", "physical"})
     EXPECT_TRUE(hasNote(file, words)) << words;
 }
 
@@ -194,6 +195,13 @@ TEST(SceneFile, TheToneMapIsReadAndOneTheFileDoesntGiveStaysAsItWas) {
   const Look look = applied(exposure.look, Look{.toneMap = Look::ToneMap::Aces});
   EXPECT_EQ(look.toneMap, Look::ToneMap::Aces);
   EXPECT_FLOAT_EQ(look.exposure, 2.0f);
+}
+
+TEST(SceneFile, ItsSubdivisionIsOneTheAppOffersElseNone) {
+  EXPECT_EQ(readSceneFile(writeFile("subd2.fvscene", R"({"version": 3, "subdivision": 2})")).subdivision, 2);
+  EXPECT_EQ(readSceneFile(writeFile("subd5.fvscene", R"({"version": 3, "subdivision": 5})")).subdivision, 0);
+  EXPECT_EQ(readSceneFile(writeFile("subdhalf.fvscene", R"({"version": 3, "subdivision": 1.5})")).subdivision, 0);
+  EXPECT_EQ(readSceneFile(writeFile("subdnone.fvscene", R"({"version": 3})")).subdivision, 0);
 }
 
 TEST(SceneFile, AFileWithoutAViewALookOrLightingChangesNothing) {
@@ -321,7 +329,7 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
                 "materialPresets": ["data/Makeup.duf"], "skin": "data/Skin.duf", "eyes": "data/Hazel.duf", "makeup": null,
                 "materials": {"Eyebrows_Primary": {"edits": {"alphaMode": "blend", "color": "#FF0000", "irisColor": "#00ff00", "roughness": 7}},
                               "Lips": {"edits": {"color": null}}},
-                "morphs": {"Addy Florence Sultry": 1, "Smile": 0.5, "Broken": "x"},
+                "morphs": {"Addy Florence Sultry": 1, "Smile": 0.5, "Broken": "x"}, "dforce": true, "dforceMode": "settle",
                 "pose": [{"bone": "Genesis9", "kind": "scale", "axis": "general", "value": 0.975},
                          {"bone": "hip", "kind": "rotation", "axis": "y", "value": 72.5},
                          {"bone": "hip", "kind": "translation", "axis": "y", "value": 5.25},
@@ -366,9 +374,71 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
   EXPECT_TRUE(hasNote(file, "1 of Luxe Jet !Complete's pose values")) << notesOf(file);
   // its dials, what isn't a number left out
   EXPECT_EQ(figure.morphs, (std::vector<std::pair<std::string, float>>{{"Addy Florence Sultry", 1.0f}, {"Smile", 0.5f}}));
+  EXPECT_TRUE(figure.dforce);  // its dForce hair settles
+  EXPECT_FALSE(file.props[0].dforce);
   EXPECT_TRUE(figure.shown);
   EXPECT_EQ(file.props[3].kind, Kind::Light);
-  EXPECT_TRUE(hasNote(file, "1 light")) << notesOf(file);
+  EXPECT_FALSE(file.props[3].light);  // it says nothing of its light
+  EXPECT_TRUE(hasNote(file, "Spot light says nothing")) << notesOf(file);
+}
+
+TEST(SceneFile, ALightPropsLightAndACameraPropsLensAreReadAndTheViewLooksThroughTheActiveOne) {
+  const auto file = readSceneFile(writeFile("lit.fvscene", R"({"version": 3,
+  "view": {"active": "p:3", "free": {"position": [0, 1, 4], "target": [0, 1, 0]}},
+  "props": [
+    {"id": "p:1", "kind": "light", "name": "Key", "parent": null, "visible": true,
+     "transform": {"t": [1, 2, 3], "r": [0, 0, 0, 1], "s": [1, 1, 1]},
+     "light": {"type": "spot", "color": "#ff0000", "intensity": 20, "radius": 0.105, "inner": 0.2, "outer": 0.9,
+               "litMode": "only", "litProps": ["p:9"], "shadowMode": "all", "shadowProps": []}},
+    {"id": "p:2", "kind": "light", "name": "Sun", "parent": null, "visible": true,
+     "light": {"type": "directional", "intensity": 3, "radius": 696000, "inner": 2, "outer": 3}},
+    {"id": "p:3", "kind": "camera", "name": "Camera", "parent": "p:4", "visible": true,
+     "transform": {"t": [0, 1, 5], "r": [0, 0, 0, 1], "s": [1, 1, 1]},
+     "camera": {"focalLength": 85, "dof": true, "fStop": 2, "focusMode": "manual", "focusDistance": 4, "targetDistance": 7.5, "flash": 0}},
+    {"id": "p:4", "kind": "group", "name": "Rig", "parent": null, "visible": true,
+     "transform": {"t": [2, 0, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]}}]})"));
+  ASSERT_TRUE(file.ok()) << file.error;
+  using Type       = fv::scene::Light::Type;
+  const auto& spot = file.props[0].light;
+  ASSERT_TRUE(spot);
+  EXPECT_EQ(spot->type, Type::Spot);
+  EXPECT_EQ(spot->color, glm::vec3(1, 0, 0));
+  EXPECT_FLOAT_EQ(spot->intensity, 20.0f);
+  EXPECT_FLOAT_EQ(spot->size, 0.105f);
+  EXPECT_FLOAT_EQ(spot->innerCone, 0.2f);
+  EXPECT_FLOAT_EQ(spot->outerCone, 0.9f);
+  EXPECT_TRUE(hasNote(file, "Key's linking")) << notesOf(file);
+  // a directional light's radius is a sun's; its cones are a quarter turn at most, the inner within the outer
+  const auto& sun = file.props[1].light;
+  ASSERT_TRUE(sun);
+  EXPECT_EQ(sun->type, Type::Directional);
+  EXPECT_NEAR(sun->size, 0.004652f, 1e-5f);
+  EXPECT_FLOAT_EQ(sun->outerCone, 1.57079633f);
+  EXPECT_FLOAT_EQ(sun->innerCone, sun->outerCone);
+  EXPECT_FALSE(hasNote(file, "Sun's linking")) << notesOf(file);
+  // the camera, under its group, looks down its -Z at its target, through its lens
+  const auto& camera = file.props[2].camera;
+  ASSERT_TRUE(camera);
+  EXPECT_FLOAT_EQ(camera->lens.focalLengthMm, 85.0f);
+  EXPECT_TRUE(camera->lens.depthOfField);
+  EXPECT_EQ(camera->lens.focus, fv::scene::Lens::Focus::Distance);
+  EXPECT_FLOAT_EQ(camera->targetDistance, 7.5f);
+  ASSERT_TRUE(file.view);
+  EXPECT_EQ(file.view->eye, glm::vec3(2, 1, 5));
+  EXPECT_EQ(file.view->target, glm::vec3(2, 1, -2.5f));
+  EXPECT_EQ(file.view->lens, camera->lens);
+  EXPECT_FALSE(hasNote(file, "leans")) << notesOf(file);
+}
+
+TEST(SceneFile, ACameraThatLeansIsKeptUprightWithANote) {
+  // a quarter turn about its view's axis
+  const auto file = readSceneFile(writeFile("lean.fvscene", R"({"version": 3, "view": {"active": "p:1"}, "props": [
+    {"id": "p:1", "kind": "camera", "name": "Dutch", "parent": null, "visible": true,
+     "transform": {"t": [0, 1, 5], "r": [0, 0, 0.7071068, 0.7071068], "s": [1, 1, 1]}, "camera": {}}]})"));
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_TRUE(file.view);
+  EXPECT_NEAR(glm::distance(file.view->target, glm::vec3(0, 1, 2)), 0.0f, 1e-5f);  // the default 3 m ahead
+  EXPECT_TRUE(hasNote(file, "Dutch it looks through leans")) << notesOf(file);
 }
 
 TEST(SceneFile, AMovedFileIsFoundByTheLongestEndOfItsPathBelowTheSceneOrAFolderAbove) {

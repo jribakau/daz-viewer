@@ -1,6 +1,7 @@
 #include "engine/daz/morph.hpp"
 
 #include "engine/core/parallel.hpp"
+#include "engine/daz/disk_cache.hpp"
 #include "engine/daz/rig.hpp"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <format>
 #include <set>
+#include <unordered_map>
 
 namespace fv::daz {
 
@@ -18,6 +20,16 @@ constexpr std::string_view kMorphExtension = ".dsf";
 constexpr std::string_view kIndexKey = "morphs:";
 // a delta's row: its vertex, then its move along x, y and z
 constexpr size_t kDeltaRow = 4;
+// a morph's deltas, which the index doesn't read: nearly all of a strand hair's 40 MB morph file, whose
+// Morphs folder of 56 such is 1.6 GB of JSON
+constexpr std::string_view kDeltas = "deltas";
+// A folder's index kept on disk (AssetStore::cacheFolder): the kind its file is named by, and the
+// version of what skim() takes from a file. Bump it whenever skim, or the formulas it reads
+// (readFormula, drivesEndPoint), would take something else from the same file.
+constexpr std::string_view kIndexCache        = "morphs";
+constexpr uint32_t         kIndexCacheVersion = 1;
+// The most a cached file's skim holds, past which the cache is taken as damaged
+constexpr uint64_t kMostCachedFiles = 1 << 20, kMostCachedDials = 1 << 16, kMostCachedSteps = 1 << 16;
 
 std::string lowered(std::string_view text) {
   std::string out(text);
@@ -44,8 +56,11 @@ Skimmed skim(const DsonFile& file) {
       bool clamped = false;
       if(const auto held = member(*channel, "clamped"); held && held->get_bool().get(clamped) == simdjson::SUCCESS && clamped)
         dial.limits = std::pair(float(numberOf(*channel, "min")), float(numberOf(*channel, "max", 1.0)));
-      if(const auto morph = member(modifier, "morph"))
+      if(const auto morph = member(modifier, "morph")) {
         dial.vertexCount = uint32_t(std::max(numberOf(*morph, "vertex_count"), 0.0));
+        if(const auto hd = parseRef(textOf(*morph, "hd_url"), file.name()))
+          dial.hdFile = hd->file;
+      }
       if(!dial.id.empty())
         out.dials.push_back(std::move(dial));
     }
@@ -63,10 +78,87 @@ Skimmed skim(const DsonFile& file) {
   return out;
 }
 
+// A file's skim as kept on disk, and the file's stamp it was made from
+struct CachedSkim {
+  FileStamp stamp;
+  Skimmed   skimmed;
+};
+
+void putSkim(CacheWriter& out, const Skimmed& skimmed) {
+  out.put(uint64_t(skimmed.dials.size()));
+  for(const MorphDial& dial : skimmed.dials) {
+    out.put(dial.id);
+    out.put(dial.name);
+    out.put(dial.value);
+    out.put(uint8_t(dial.limits ? 1 : 0));
+    out.put(dial.limits.value_or(std::pair(0.0f, 0.0f)));
+    out.put(dial.vertexCount);
+    out.put(dial.hdFile);
+  }
+  out.put(uint64_t(skimmed.formulas.size()));
+  for(const Formula& formula : skimmed.formulas) {
+    out.put(formula.output);
+    out.put(uint8_t(formula.multiplies ? 1 : 0));
+    out.putAll(std::span<const Formula::Step>(formula.steps));
+  }
+  out.put(uint64_t(skimmed.unread));
+}
+
+bool getSkim(CacheReader& in, const std::string& file, Skimmed& skimmed) {
+  uint64_t dials = 0, formulas = 0, unread = 0;
+  if(!in.get(dials) || dials > kMostCachedDials)
+    return false;
+  skimmed.dials.resize(dials);
+  for(MorphDial& dial : skimmed.dials) {
+    uint8_t                 limited = 0;
+    std::pair<float, float> limits;
+    if(!in.get(dial.id) || !in.get(dial.name) || !in.get(dial.value) || !in.get(limited) || !in.get(limits)
+       || !in.get(dial.vertexCount) || !in.get(dial.hdFile))
+      return false;
+    dial.file = file;
+    if(limited)
+      dial.limits = limits;
+  }
+  if(!in.get(formulas) || formulas > kMostCachedDials)
+    return false;
+  skimmed.formulas.resize(formulas);
+  for(Formula& formula : skimmed.formulas) {
+    uint8_t multiplies = 0;
+    if(!in.get(formula.output) || !in.get(multiplies) || !in.getAll(formula.steps, kMostCachedSteps))
+      return false;
+    formula.multiplies = multiplies != 0;
+  }
+  if(!in.get(unread))
+    return false;
+  skimmed.unread = size_t(unread);
+  return true;
+}
+
+// A folder's cached skims, by file; none for a cache that is missing, another version's or damaged
+std::unordered_map<std::string, CachedSkim> readIndexCache(const std::filesystem::path& cache, std::string_view key) {
+  std::unordered_map<std::string, CachedSkim> out;
+  const auto                                  bytes = readCache(cache);
+  if(!bytes)
+    return out;
+  CacheReader in(*bytes, kIndexCacheVersion, key);
+  uint64_t    files = 0;
+  if(!in.get(files) || files > kMostCachedFiles)
+    return {};
+  for(uint64_t f = 0; f < files; ++f) {
+    std::string file;
+    CachedSkim  cached;
+    if(!in.get(file) || !in.get(cached.stamp) || !getSkim(in, file, cached.skimmed))
+      return {};
+    out.emplace(std::move(file), std::move(cached));
+  }
+  return in.done() ? std::move(out) : std::unordered_map<std::string, CachedSkim>();
+}
+
 std::shared_ptr<const MorphIndex> buildIndex(AssetStore& store, const std::string& folder) {
-  // every .dsf below the folder, the first library folder's where two have it, in path order
-  std::set<std::string>    seen;
-  std::vector<std::string> files;
+  // every .dsf below the folder, the first library folder's where two have it, in path order, and
+  // each one's stamp as its folder's listing has it
+  std::set<std::string>                                         seen;
+  std::vector<std::pair<std::string, std::optional<FileStamp>>> listed;
   for(const std::filesystem::path& root : store.library().roots()) {
     const std::filesystem::path base = root / std::filesystem::path(std::u8string(folder.begin(), folder.end()));
     std::error_code             unreadable;  // a folder that can't be read is passed over
@@ -77,19 +169,57 @@ std::shared_ptr<const MorphIndex> buildIndex(AssetStore& store, const std::strin
       const std::u8string relative = entry->path().lexically_relative(root).generic_u8string();
       std::string         path(relative.begin(), relative.end());
       if(seen.insert(lowered(path)).second)
-        files.push_back(std::move(path));
+        listed.emplace_back(std::move(path), stampOf(*entry));
     }
   }
-  std::ranges::sort(files);
+  std::ranges::sort(listed, {}, [](const auto& file) -> const std::string& { return file.first; });
+  std::vector<std::string> files;
+  for(const auto& [file, stamp] : listed)
+    files.push_back(file);
 
+  // each file's skim: the cache's, where it has one for the file as it is, else the file read anew
+  std::string key = std::string(kIndexKey) + lowered(folder);
+  for(const std::filesystem::path& root : store.library().roots())
+    key += "|" + root.generic_string();
+  const std::filesystem::path cache =
+      store.cacheFolder().empty() ? std::filesystem::path() : cacheFile(store.cacheFolder(), kIndexCache, key);
+  auto cached = cache.empty() ? std::unordered_map<std::string, CachedSkim>() : readIndexCache(cache, key);
   std::vector<Skimmed> skimmed(files.size());
-  std::vector<uint8_t> failed(files.size());  // not vector<bool>: its bits share bytes the threads would race on
+  std::vector<uint8_t> failed(files.size()), fresh(files.size());  // not vector<bool>: its bits share bytes the threads would race on
   core::parallelFor(files.size(), core::backgroundThreads(), [&](size_t i) {
-    const auto parsed = store.read(files[i]);
+    if(const auto found = cached.find(files[i]);
+       found != cached.end() && listed[i].second && found->second.stamp == *listed[i].second) {
+      skimmed[i] = std::move(found->second.skimmed);
+      return;
+    }
+    const auto parsed = store.read(files[i], kDeltas);
     if(parsed)
       skimmed[i] = skim(**parsed);
     failed[i] = parsed ? 0 : 1;
+    fresh[i]  = 1;
   });
+  // the cache written again when a file it keeps (read, with a stamp) was read anew, or one it held is
+  // gone. One that fails isn't kept, so it is tried again each run (it may have failed only then), but
+  // doesn't write the cache again.
+  const auto keeps = [&](size_t i) { return !failed[i] && listed[i].second; };
+  size_t     kept  = 0;
+  bool       anew  = false;
+  for(size_t i = 0; i < files.size(); ++i)
+    if(keeps(i)) {
+      ++kept;
+      anew = anew || fresh[i];
+    }
+  if(!cache.empty() && (anew || cached.size() != kept)) {
+    CacheWriter out(kIndexCacheVersion, key);
+    out.put(uint64_t(kept));
+    for(size_t i = 0; i < files.size(); ++i)
+      if(keeps(i)) {
+        out.put(files[i]);
+        out.put(*listed[i].second);
+        putSkim(out, skimmed[i]);
+      }
+    writeCache(cache, out.bytes());
+  }
 
   auto out   = std::make_shared<MorphIndex>();
   out->files = files.size();

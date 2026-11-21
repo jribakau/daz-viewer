@@ -24,6 +24,75 @@ constexpr size_t kGrowth = 2;
 // what a library array's key ends with
 constexpr std::string_view kLibrarySuffix = "_library";
 
+bool isSpace(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+// Past the end of the JSON string whose opening quote is at `open` in `text`: past its closing quote,
+// one no odd run of backslashes escapes; `text`'s end for one cut short
+size_t stringEnd(std::string_view text, size_t open) {
+  for(size_t at = text.find('"', open + 1); at != std::string_view::npos; at = text.find('"', at + 1)) {
+    size_t backslashes = 0;
+    while(text[at - 1 - backslashes] == '\\')
+      ++backslashes;
+    if(backslashes % 2 == 0)
+      return at + 1;
+  }
+  return text.size();
+}
+
+// Past the end of the object or array that opens at `open` in `text`: where its brackets close (the
+// strings in it followed, so a bracket in one doesn't count); `text`'s end for one cut short
+size_t bracketsEnd(std::string_view text, size_t open) {
+  size_t depth = 0;
+  for(size_t at = open; at < text.size(); ++at) {
+    const char c = text[at];
+    if(c == '"')
+      at = stringEnd(text, at) - 1;
+    else if(c == '{' || c == '[')
+      ++depth;
+    else if((c == '}' || c == ']') && --depth == 0)
+      return at + 1;
+  }
+  return text.size();
+}
+
+// `text`'s members named `key` whose value is an object or an array, that value made empty ("{}",
+// "[]"), in place: its strings followed from quote to quote, the rest copied down over what's cut
+// @return the text's new length
+size_t emptied(std::span<char> text, std::string_view key) {
+  const std::string_view all(text.data(), text.size());
+  size_t                 read = 0, written = 0;
+  const auto             keep = [&](size_t end) {
+    if(written != read)
+      std::memmove(text.data() + written, text.data() + read, end - read);
+    written += end - read;
+    read = end;
+  };
+  for(size_t open = all.find('"'); open != std::string_view::npos; open = all.find('"', read)) {
+    const size_t end   = stringEnd(all, open);
+    const bool   named = end - open == key.size() + 2 && all.substr(open + 1, key.size()) == key;
+    size_t       value = end;
+    while(value < all.size() && isSpace(all[value]))
+      ++value;
+    if(named && value < all.size() && all[value] == ':') {
+      for(++value; value < all.size() && isSpace(all[value]);)
+        ++value;
+      if(value < all.size() && (all[value] == '{' || all[value] == '[')) {
+        const char   closing = all[value] == '{' ? '}' : ']';
+        const size_t past    = bracketsEnd(all, value);
+        keep(value + 1);  // its opening bracket kept, and a closing one, nothing between
+        text[written++] = closing;
+        read            = past;
+        continue;
+      }
+    }
+    keep(end);
+  }
+  keep(all.size());
+  return written;
+}
+
 bool isGzip(std::span<const std::byte> bytes) {
   return bytes.size() >= kGzipMagic.size() && std::equal(kGzipMagic.begin(), kGzipMagic.end(), bytes.begin());
 }
@@ -69,10 +138,17 @@ std::expected<std::vector<std::byte>, std::string> inflated(std::span<const std:
   return out;
 }
 
-std::expected<std::shared_ptr<const DsonFile>, std::string> DsonFile::parse(std::span<const std::byte> bytes, std::string name) {
+std::expected<std::shared_ptr<const DsonFile>, std::string> DsonFile::parse(std::span<const std::byte> bytes,
+                                                                            std::string                name,
+                                                                            std::string_view           skipped) {
   auto text = inflated(bytes, simdjson::SIMDJSON_PADDING);
   if(!text)
     return std::unexpected(std::format("{}: {}", name, text.error()));
+  if(!skipped.empty()) {
+    const size_t length = emptied({reinterpret_cast<char*>(text->data()), text->size() - simdjson::SIMDJSON_PADDING}, skipped);
+    text->resize(length + simdjson::SIMDJSON_PADDING);
+    std::fill(text->begin() + std::ptrdiff_t(length), text->end(), std::byte{0});
+  }
   std::shared_ptr<DsonFile> file(new DsonFile);
   file->m_name = std::move(name);
   simdjson::dom::parser parser;
@@ -128,11 +204,11 @@ double numberOf(Element e, std::string_view key, double fallback) {
   return fallback;
 }
 
-bool eachRow(Element table, const std::function<void(std::span<const double>)>& row) {
+bool eachRow(Element table, const std::function<void(std::span<const double>)>& row, size_t mostCells) {
   simdjson::dom::array rows;
   if(table.get_array().get(rows) != simdjson::SUCCESS)
     return false;
-  std::array<double, kMostRowCells> cells{};
+  std::vector<double> cells(mostCells);
   for(const Element line : rows) {
     simdjson::dom::array numbers;
     if(line.get_array().get(numbers) != simdjson::SUCCESS)

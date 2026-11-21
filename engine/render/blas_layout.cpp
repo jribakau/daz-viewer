@@ -2,13 +2,18 @@
 
 #include <cstring>
 #include <map>
+#include <utility>
 
 namespace fv::render {
 
 namespace {
-// Orders transforms by their bits, so equal matrices meet in a std::map
-struct MatrixLess {
-  bool operator()(const glm::mat4& a, const glm::mat4& b) const { return std::memcmp(&a, &b, sizeof(glm::mat4)) < 0; }
+// Orders transforms by their bits, then by the settling set they draw, so equal ones meet in a std::map
+using SharedKey = std::pair<glm::mat4, int64_t>;
+struct SharedLess {
+  bool operator()(const SharedKey& a, const SharedKey& b) const {
+    const int order = std::memcmp(&a.first, &b.first, sizeof(glm::mat4));
+    return order != 0 ? order < 0 : a.second < b.second;
+  }
 };
 }  // namespace
 
@@ -19,22 +24,31 @@ BlasLayout layOutBlases(const scene::RenderScene& scene) {
     if(placement.part < scene.parts.size())
       ++placedCount[placement.part];
 
-  std::map<glm::mat4, uint32_t, MatrixLess> sharedByTransform;  // the BLAS of the parts placed once there
+  // each part's settling set, -1 for none
+  std::vector<int64_t> settlingOf(scene.parts.size(), -1);
+  for(size_t s = 0; s < scene.settling.size(); ++s)
+    for(size_t p = 0; p < scene.parts.size(); ++p)
+      if(scene.parts[p].vertices == scene.settling[s].vertices)
+        settlingOf[p] = int64_t(s);
+
+  std::map<SharedKey, uint32_t, SharedLess> sharedByTransform;  // the BLAS of the parts placed once there
   std::vector<int64_t>                      ownBlas(scene.parts.size(), -1);
   for(const scene::Placement& placement : scene.placements) {
     if(placement.part >= scene.parts.size())
       continue;
+    const bool settles = settlingOf[placement.part] >= 0;
     if(placedCount[placement.part] == 1) {
-      auto [it, added] = sharedByTransform.try_emplace(placement.toWorld, uint32_t(layout.blases.size()));
+      auto [it, added] =
+          sharedByTransform.try_emplace({placement.toWorld, settlingOf[placement.part]}, uint32_t(layout.blases.size()));
       if(added) {
-        layout.blases.emplace_back();
+        layout.blases.push_back({.settles = settles});
         layout.instances.push_back({.blas = it->second, .toWorld = placement.toWorld});
       }
       layout.blases[it->second].parts.push_back(placement.part);
     } else {
       if(ownBlas[placement.part] < 0) {
         ownBlas[placement.part] = int64_t(layout.blases.size());
-        layout.blases.push_back({.parts = {placement.part}});
+        layout.blases.push_back({.parts = {placement.part}, .settles = settles});
       }
       layout.instances.push_back({.blas = uint32_t(ownBlas[placement.part]), .toWorld = placement.toWorld});
     }

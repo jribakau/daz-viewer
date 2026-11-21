@@ -26,11 +26,13 @@ fv_module(scene
     scene/model.cpp scene/model.hpp
     scene/scene.cpp scene/scene.hpp
     scene/stage.hpp
+    scene/strands.cpp scene/strands.hpp
+    scene/subdivision.cpp scene/subdivision.hpp
     scene/tangents.cpp scene/tangents.hpp
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
-  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/model_test.cpp scene/tests/tangents_test.cpp
+  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
   DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
@@ -40,15 +42,18 @@ fv_module(io
     io/gltf_import.cpp io/gltf_import.hpp
     io/image_decode.cpp io/image_decode.hpp
     io/scene_file.cpp io/scene_file.hpp
+    io/tiff.cpp io/tiff.hpp
   DEPS fv_scene
-  PRIVATE_DEPS fv_core fastgltf fastgltf::simdjson nlohmann_json nvpro2::nvimageformats stb)
-fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp io/tests/scene_file_test.cpp DEPS fv_io nvpro2::nvimageformats stb)
+  PRIVATE_DEPS fv_core fastgltf fastgltf::simdjson nlohmann_json nvpro2::nvimageformats stb zlibstatic)
+fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp io/tests/scene_file_test.cpp io/tests/tiff_test.cpp
+  DEPS fv_io nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/develop.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang
-  render/shaders/path_trace_still.slang render/shaders/still_keep.slang)
+  render/shaders/path_trace_still.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang
+  render/shaders/strand_settle.slang)
 set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h render/shaders/display.h.slang render/shaders/shader_io.h
-  render/shaders/still_keep.h render/shaders/woven_opacity.h)
+  render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS
@@ -73,10 +78,13 @@ fv_module(render
     render/render_settings.hpp
     render/renderer.cpp render/renderer.hpp
     render/scene_builder.cpp render/scene_builder.hpp
+    render/scene_lights.cpp render/scene_lights.hpp
     render/scene_textures.cpp render/scene_textures.hpp
     render/still_denoiser.cpp render/still_denoiser.hpp
     render/still_pace.hpp
     render/still_schedule.hpp
+    render/strand_settle.cpp render/strand_settle.hpp
+    render/strand_settle_pass.cpp render/strand_settle_pass.hpp
     render/studio.cpp render/studio.hpp
     render/test_pattern.cpp render/test_pattern.hpp
     render/viewport.cpp render/viewport.hpp
@@ -87,29 +95,34 @@ fv_module(render
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp render/tests/render_settings_test.cpp
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
-  render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp DEPS fv_render)
+  render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp
+  render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones
 # inflated by nvpro_core2's zlib-ng), and what they hold as the scene's models
 fv_module(daz
   SOURCES
+    daz/dhdm.cpp daz/dhdm.hpp
+    daz/disk_cache.cpp daz/disk_cache.hpp
     daz/dson.cpp daz/dson.hpp
     daz/follow.cpp daz/follow.hpp
     daz/figure.cpp daz/figure.hpp
     daz/formula.cpp daz/formula.hpp
     daz/layered.cpp daz/layered.hpp
     daz/library.cpp daz/library.hpp
+    daz/light.cpp daz/light.hpp
     daz/material.cpp daz/material.hpp
     daz/mesh.cpp daz/mesh.hpp
     daz/morph.cpp daz/morph.hpp
     daz/preset.cpp daz/preset.hpp
     daz/rig.cpp daz/rig.hpp
+    daz/subdivide.cpp daz/subdivide.hpp
   DEPS fastgltf::simdjson fv_scene
   PRIVATE_DEPS fv_core fv_io zlibstatic)
 fv_test(daz
-  SOURCES daz/tests/dson_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
+  SOURCES daz/tests/dson_test.cpp daz/tests/disk_cache_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
-    daz/tests/follow_test.cpp
+    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp
   DEPS fv_daz fv_io zlibstatic)
 
 # The document being worked on, as it is saved: plain data, no GPU, no files

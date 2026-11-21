@@ -56,6 +56,10 @@ struct Skeleton {
   std::optional<uint32_t> find(std::string_view idOrName) const;
 };
 
+/// A node_library entry as a bone (a figure's, a bone's, a prop's, a group's): its id, name, joint
+/// centre, axes, rotation order, whether it inherits scale, and its channels
+Bone readBone(Element node);
+
 /// The skeleton `file`'s node_library defines: its bone and figure nodes, parents first, with their
 /// formulas (but those that move end points, which nothing reads); none when it has no bones
 std::optional<Skeleton> readSkeleton(const DsonFile& file);

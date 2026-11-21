@@ -78,6 +78,26 @@ TEST(DazPreset, ASelectionPresetSetsTheSelectedItemsSurfacesOfItsNames) {
   EXPECT_EQ(result.missing, std::vector<std::string>{"Lips"});
 }
 
+TEST(DazPreset, AShaderPresetThatNamesNoSurfaceSetsTheSelectionsOfItsShader) {
+  AssetStore           store(Library({library()}));
+  std::vector<Surface> surfaces = {surface(1, "Hair", "Front"), surface(1, "Hair", "Back"), surface(1, "Scalp", "Cap"),
+                                   surface(0, "Figure", "Skin")};
+  for(size_t i : {0, 1, 3})
+    surfaces[i].shader = "OmniHair Root-Tip Blend";
+  // a hair colour, as a product's MATs folder has one: a shader of its own and the selection's surfaces
+  const auto preset = parsed(std::format(
+      R"({{"asset_info": {{"type": "preset_shader"}}, "scene": {{
+        "materials": [{{"url": "/data/Daz%203D/Built-in%20Content/OmniSurface/OmniHair%20Root-Tip%20Blend.dsf#OmniHair%20Root-Tip%20Blend",
+          "extra": [{{"type": "studio/material/daz_brick"}}]}}],
+        "animations": [{}]}}}})",
+      animation("name://@selection#materials:?extra/studio_material_channels/channels/Melanin/value", "0.9")));
+  EXPECT_EQ(applyPreset(store, *preset, surfaces, 1).changed, 2u);
+  EXPECT_NEAR(surfaces[0].channels.number("Melanin").value_or(0.0), 0.9, 1e-6);
+  EXPECT_NEAR(surfaces[1].channels.number("Melanin").value_or(0.0), 0.9, 1e-6);
+  EXPECT_FALSE(surfaces[2].channels.number("Melanin"));  // its scalp, of another shader
+  EXPECT_FALSE(surfaces[3].channels.number("Melanin"));  // another item's
+}
+
 TEST(DazPreset, APresetForAnotherItemSetsItsValuesThereButKeepsTheMaps) {
   AssetStore           store(Library({library()}));
   std::vector<Surface> surfaces = {surface(1, "CardBrows", "Brows")};

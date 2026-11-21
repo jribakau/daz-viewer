@@ -4,7 +4,9 @@
 #include "engine/scene/surroundings.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <span>
 #include <string>
 
@@ -17,11 +19,21 @@ struct DecodedImage {
   bool         ok() const { return error.empty(); }
 };
 
+/// No cap on decodeImage's size: an image's every level
+constexpr uint32_t kFullSize = std::numeric_limits<uint32_t>::max();
+
 /// Decodes an image file's bytes for the GPU: KTX2 (nv_ktx: its levels as they are, Basis Universal
-/// transcoded to BC7 and Zstandard inflated), PNG or JPEG (stb_image: RGBA8, each level made from the
-/// one above by a box filter, in linear light for colour). `srgb` for an image read as colour (a base
-/// colour); data (roughness, normals) is linear. Volumes, cube maps and arrays are refused.
-[[nodiscard]] DecodedImage decodeImage(std::span<const std::byte> bytes, bool srgb);
+/// transcoded to BC7 and Zstandard inflated), PNG or JPEG (stb_image), or TIFF (io::decodeTiff): RGBA8,
+/// each level made from the one above by a box filter, in linear light for colour. `srgb` for an image read as colour (a base
+/// colour); data (roughness, normals) is linear. Volumes, cube maps and arrays are refused. Its levels
+/// start at the largest no wider or taller than `maxSize` (or its smallest): a larger one's are made
+/// from the decoded pixels and dropped, those pixels never copied.
+[[nodiscard]] DecodedImage decodeImage(std::span<const std::byte> bytes, bool srgb, uint32_t maxSize = kFullSize);
+
+/// Gives back the memory this thread keeps for decoding its next image: decodeImage keeps its
+/// decoder's large blocks on the thread that used them (up to a 4K JPEG's), which a thread that ends
+/// gives back by itself, and one that lives on after a batch of images (an importer's) calls this
+void releaseDecodeScratch();
 
 /// The format (a VkFormat) of an RGBA8 image decodeImage makes: sRGB-encoded colour when `srgb`
 uint32_t rgba8Format(bool srgb);

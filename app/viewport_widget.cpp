@@ -44,6 +44,9 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
           .instances    = built.stats.instances,
           .textures     = built.stats.textures,
           .textureBytes = built.stats.textureBytes,
+          .lights       = built.stats.lights,
+          .emitters     = built.stats.emitters,
+          .settling     = built.stats.settlingStrands,
           .buildMs      = built.stats.buildMs});
   });
 }

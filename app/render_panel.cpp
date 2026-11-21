@@ -118,6 +118,14 @@ RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QW
                     {Clamp::Off, "off", tr("Off")}},
                    &RenderSettings::bounceClamp);
 
+  QFormLayout* scene = group(tr("Scene"), "scene");
+  addSwitch(scene, "settleHair", tr("Settle dForce hair"),
+            tr("Strand hair a scene file has dForce on for falls into place under gravity as the scene opens, "
+               "keeping its waves and resting on the body and clothes, as DAZ Studio's dForce settle drapes it; "
+               "then the still refines it. Off, it is drawn as it was styled. A change settles it again, or puts "
+               "it back."),
+            &RenderSettings::settleHair);
+
   QFormLayout* display = group(tr("Display"), "display");
   addSwitch(display, "vsync", tr("Vsync"),
             tr("Present at the display's refresh, the still tracing as many samples a frame as fit it. Off, frames "

@@ -1,5 +1,6 @@
 #include "engine/session/session.hpp"
 
+#include "engine/core/parallel.hpp"
 #include "engine/daz/figure.hpp"
 #include "engine/io/gltf_import.hpp"
 #include "engine/io/image_decode.hpp"
@@ -10,6 +11,7 @@
 #include <cctype>
 #include <chrono>
 #include <format>
+#include <expected>
 #include <map>
 
 namespace fv::session {
@@ -37,12 +39,44 @@ bool isSceneFile(const std::filesystem::path& path) {
 double msSince(std::chrono::steady_clock::time_point start) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
+
+// Whether a scene file's prop is a DAZ asset the session loads: shown (a figure, a character, a set,
+// a vehicle)
+bool isDazAsset(const io::SceneProp& prop) {
+  return prop.kind == io::SceneProp::Kind::Daz && prop.shown;
+}
+
+// A light prop's model: one node, its light at it
+std::shared_ptr<const scene::Model> lightModel(const std::string& name, const scene::Light& light) {
+  auto model    = std::make_shared<scene::Model>();
+  model->name   = name;
+  model->nodes  = {{.name = name}};
+  model->lights = {{.light = light, .node = 0}};
+  return model;
+}
+
+// What the DAZ loader is asked for a scene file's DAZ asset: it, what it wears, its presets, its pose and its dials
+daz::AssetRequest requestOf(const io::SceneProp& prop) {
+  daz::AssetRequest request{.asset = prop.asset, .presets = prop.presets, .morphs = prop.morphs};
+  for(const io::SceneProp::Worn& worn : prop.worn)
+    request.worn.push_back({.asset = worn.asset, .color = worn.color});
+  // the file's kinds of motion are the DAZ channels', in the same order
+  using Kind = io::SceneProp::PoseValue::Kind;
+  static_assert(int(Kind::Rotation) == int(daz::Motion::Rotation) && int(Kind::Translation) == int(daz::Motion::Translation)
+                && int(Kind::Scale) == int(daz::Motion::Scale) && io::SceneProp::kGeneralScaleAxis == daz::kGeneralAxis);
+  for(const io::SceneProp::PoseValue& value : prop.pose)
+    request.pose.push_back({.bone = value.bone, .motion = daz::Motion(value.kind), .axis = value.axis, .value = value.value});
+  return request;
+}
 }  // namespace
 
 Session::Session(Display& display, ToUi toUi)
     : m_display(display)
     , m_toUi(std::move(toUi))
     , m_drawn(emptyStage()) {
+  // what the loader reads yields to the frames and the UI, as its imports' helpers do: it takes a
+  // share of their work (parallelFor's calling thread)
+  m_loader.post([] { core::lowerThisThreadsPriority(); });
   frameScene();
 }
 
@@ -103,7 +137,7 @@ void Session::drawScene() {
     const auto started   = std::chrono::steady_clock::now();
     auto       flattened = std::make_shared<scene::RenderScene>();
     for(const doc::Prop& prop : version->props)
-      scene::flatten(*prop.model, prop.pose, prop.toWorld, *flattened);
+      scene::flatten(*prop.model, prop.pose, prop.toWorld, *flattened, {.settleStrands = prop.settleHair});
     const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
     const double        flattenMs = msSince(started);
     m_toUi([this, version, flattened, bounds, flattenMs] {
@@ -135,11 +169,10 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
     return;
   }
   LOGI(
-      "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances, %u textures (%.0f MB); imported in %.0f ms, "
-      "posed in %.0f ms, "
-      "built in %.0f ms\n",
-      name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances,
-      built.textures, double(built.textureBytes) / 1e6, m_info.importMs, flattenMs, built.buildMs);
+      "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances, %u textures (%.0f MB), %u lights, %u emitting "
+      "triangles, %u settling strands; imported in %.0f ms, posed in %.0f ms, built in %.0f ms\n",
+      name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances, built.textures,
+      double(built.textureBytes) / 1e6, built.lights, built.emitters, built.settling, m_info.importMs, flattenMs, built.buildMs);
   m_info.name      = name;
   m_info.triangles = built.triangles;
   m_info.parts     = built.parts;
@@ -175,35 +208,43 @@ void Session::openSceneFile(const std::filesystem::path& path) {
     for(const std::string& note : file.notes)
       LOGI("Session: %s: %s\n", name.c_str(), note.c_str());
 
-    // its models, each file read once however many props show it; a hidden prop isn't read
-    const auto                                                           started = std::chrono::steady_clock::now();
+    // what its props show, read side by side, as many at once as an import has threads (each with
+    // helpers of its own): its DAZ assets (the files two of them read are read once, by the store), and
+    // its model files, each once however many props show it; a hidden prop isn't read
+    const auto                         started = std::chrono::steady_clock::now();
+    std::vector<size_t>                assets;  // the DAZ props, by index
+    std::vector<std::filesystem::path> files;   // the model files
+    for(size_t i = 0; i < file.props.size(); ++i) {
+      const io::SceneProp& prop = file.props[i];
+      if(isDazAsset(prop)) {
+        if(daz)
+          assets.push_back(i);
+      } else if(prop.kind == io::SceneProp::Kind::Model && prop.shown && !prop.file.empty()
+                && !std::ranges::contains(files, prop.file))
+        files.push_back(prop.file);
+    }
+    std::vector<std::expected<daz::LoadedAsset, std::string>> loadedAssets(assets.size());
+    std::vector<io::ImportResult>                             importedFiles(files.size());
+    core::parallelFor(assets.size() + files.size(), core::backgroundThreads(), [&](size_t k) {
+      if(k < assets.size())
+        loadedAssets[k] = daz::loadAsset(*daz, requestOf(file.props[assets[k]]), {.subdivision = file.subdivision});
+      else
+        importedFiles[k - assets.size()] = io::importGltf(files[k - assets.size()]);
+    });
+
     std::map<std::filesystem::path, std::shared_ptr<const scene::Model>> models;
     std::vector<doc::Prop>                                               props;
     std::vector<std::string>                                             problems;
-    size_t sets = 0;  // DAZ props whose nodes stand apart, which aren't placed yet
-    for(const io::SceneProp& prop : file.props) {
-      if(prop.kind == io::SceneProp::Kind::Daz && prop.shown) {
-        if(prop.kindName != "figure" && prop.kindName != "character") {
-          ++sets;
-          continue;
-        }
+    size_t                                                               nextAsset = 0;
+    for(size_t i = 0; i < file.props.size(); ++i) {
+      const io::SceneProp& prop = file.props[i];
+      if(isDazAsset(prop)) {
         if(!daz) {
-          problems.push_back(std::format("{}: {} is a DAZ figure, and there is no DAZ content library to read it from",
+          problems.push_back(std::format("{}: {} is a DAZ asset, and there is no DAZ content library to read it from",
                                          name, prop.name));
           continue;
         }
-        daz::AssetRequest request{.asset = prop.asset, .presets = prop.presets};
-        for(const io::SceneProp::Worn& worn : prop.worn)
-          request.worn.push_back({.asset = worn.asset, .color = worn.color});
-        // the file's kinds of motion are the DAZ channels', in the same order
-        using Kind = io::SceneProp::PoseValue::Kind;
-        static_assert(int(Kind::Rotation) == int(daz::Motion::Rotation) && int(Kind::Translation) == int(daz::Motion::Translation)
-                      && int(Kind::Scale) == int(daz::Motion::Scale) && io::SceneProp::kGeneralScaleAxis == daz::kGeneralAxis);
-        request.morphs = prop.morphs;
-        for(const io::SceneProp::PoseValue& value : prop.pose)
-          request.pose.push_back(
-              {.bone = value.bone, .motion = daz::Motion(value.kind), .axis = value.axis, .value = value.value});
-        auto loaded = daz::loadAsset(*daz, request);
+        std::expected<daz::LoadedAsset, std::string>& loaded = loadedAssets[nextAsset++];
         if(!loaded) {
           problems.push_back(std::format("{}: {}", name, loaded.error()));
           continue;
@@ -212,10 +253,20 @@ void Session::openSceneFile(const std::filesystem::path& path) {
           loaded->notes.push_back(std::move(note));
         for(const std::string& note : loaded->notes)
           LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
-        props.push_back({.name    = prop.name,
-                         .model   = std::make_shared<const scene::Model>(std::move(loaded->model)),
-                         .toWorld = prop.toWorld,
-                         .pose    = std::move(loaded->pose)});
+        const daz::LoadedAsset::Steps& steps = loaded->steps;
+        LOGI(
+            "Session: %s: read in %.0f ms, subdivided and its hair drawn in %.0f ms, shaped and fitted in %.0f ms; its images "
+            "decoded beside them in %.0f ms, %.0f ms longer\n",
+            prop.name.c_str(), steps.read, steps.drawn, steps.shaped, steps.images, steps.waited);
+        props.push_back({.name       = prop.name,
+                         .model      = std::make_shared<const scene::Model>(std::move(loaded->model)),
+                         .toWorld    = prop.toWorld,
+                         .pose       = std::move(loaded->pose),
+                         .settleHair = prop.dforce});
+        continue;
+      }
+      if(prop.kind == io::SceneProp::Kind::Light && prop.shown && prop.light) {
+        props.push_back({.name = prop.name, .model = lightModel(prop.name, *prop.light), .toWorld = prop.toWorld});
         continue;
       }
       if(prop.kind != io::SceneProp::Kind::Model || !prop.shown)
@@ -226,7 +277,7 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       }
       std::shared_ptr<const scene::Model>& model = models[prop.file];
       if(!model) {
-        io::ImportResult imported = io::importGltf(prop.file);
+        io::ImportResult& imported = importedFiles[size_t(std::ranges::find(files, prop.file) - files.begin())];
         if(!imported.ok()) {
           problems.push_back(std::format("{}: {}", name, imported.error));
           continue;
@@ -245,8 +296,6 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       }
       props.push_back({.name = prop.name, .source = prop.file, .model = std::move(shown), .toWorld = prop.toWorld});
     }
-    if(sets > 0)
-      LOGI("Session: %s: its %zu DAZ set(s) and vehicle(s) aren't loaded yet\n", name.c_str(), sets);
     const double importMs = msSince(started);
     m_toUi([this, file = std::move(file), props = std::move(props), problems = std::move(problems), importMs]() mutable {
       --m_importsUnderWay;
@@ -324,8 +373,8 @@ void Session::setFraming(const scene::Framing& framing) {
   m_display.setFraming(framing);
 }
 
-void Session::setContentLibrary(std::vector<std::filesystem::path> folders) {
-  m_daz = folders.empty() ? nullptr : std::make_shared<daz::AssetStore>(daz::Library(std::move(folders)));
+void Session::setContentLibrary(std::vector<std::filesystem::path> folders, std::filesystem::path cacheFolder) {
+  m_daz = folders.empty() ? nullptr : std::make_shared<daz::AssetStore>(daz::Library(std::move(folders)), std::move(cacheFolder));
 }
 
 void Session::setLook(const scene::Look& look) {

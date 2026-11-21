@@ -7,7 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <numbers>
 
 using fv::daz::AssetRequest;
 using fv::daz::AssetStore;
@@ -281,6 +283,109 @@ TEST(DazFigure, ACharactersMorphsShapeItsMeshAndMoveItsJoints) {
 // The rigged figure as a character whose shape lengthens its arm by a metre; it wears a shirt over its
 // body, a centimetre off it, with a bone of the shirt's own at the arm's end, and eyes that have their
 // own copy of the shape, which lifts one of their vertices
+// A set: a box placed twice, once in a group moved a metre along x, raised half a metre and turned a
+// quarter about y (about its own joint), and once at the root, twice its size; and the rigged figure
+// twice, the second a metre and a half behind the first with its arm turned a quarter about z. Its
+// nodes come in any order: a node is placed after its parent.
+TEST(DazFigure, ASetsPropsAndFiguresStandWhereItsNodesPutThem) {
+  writeRigged();
+  write("data/box.dsf", R"({"geometry_library": [{"id": "box", "type": "polygon_mesh",
+      "vertices": {"count": 3, "values": [[10, 0, 0], [20, 0, 0], [10, 10, 0]]},
+      "polygon_material_groups": {"count": 1, "values": ["Wood"]}, "polylist": {"count": 1, "values": [[0, 0, 0, 1, 2]]}}],
+    "node_library": [{"id": "Box", "type": "node", "center_point": [{"id": "x", "value": 10}, {"id": "y", "value": 0}, {"id": "z", "value": 0}]}]})");
+  write("data/set.duf", R"({"node_library": [{"id": "Group", "type": "node"}],
+    "scene": {"nodes": [
+      {"id": "Box-1", "url": "/data/box.dsf#Box", "parent": "#Group-1", "translation": [{"id": "y", "current_value": 50}],
+       "rotation": [{"id": "y", "current_value": 90}], "geometries": [{"id": "box-1", "url": "/data/box.dsf#box"}]},
+      {"id": "Group-1", "url": "#Group", "translation": [{"id": "x", "current_value": 100}]},
+      {"id": "Box-2", "url": "/data/box.dsf#Box", "general_scale": {"current_value": 2}, "geometries": [{"id": "box-2", "url": "/data/box.dsf#box"}]},
+      {"id": "FigA", "url": "/data/rigged.dsf#Figure", "geometries": [{"id": "FigA-1", "url": "/data/rigged.dsf#body"}]},
+      {"id": "armB", "url": "/data/rigged.dsf#arm", "parent": "#FigB", "rotation": [{"id": "z", "current_value": 90}]},
+      {"id": "FigB", "url": "/data/rigged.dsf#Figure", "translation": [{"id": "z", "current_value": -150}],
+       "geometries": [{"id": "FigB-1", "url": "/data/rigged.dsf#body"}]}]}})");
+  AssetStore store(Library({library()}));
+  const auto loaded = loadAsset(store, {.asset = "data/set.duf"});
+  ASSERT_TRUE(loaded) << loaded.error();
+  EXPECT_TRUE(loaded->notes.empty()) << loaded->notes[0];
+  ASSERT_EQ(loaded->model.vertices.size(), 4u);
+  fv::scene::RenderScene drawn;
+  fv::scene::flatten(loaded->model, loaded->pose, glm::mat4(1.0f), drawn);
+  // a vertex set's vertices where the scene places them
+  const auto placed = [&](size_t set) {
+    std::vector<glm::vec3> out;
+    for(const auto& placement : drawn.placements)
+      if(drawn.parts[placement.part].vertices == set)
+        for(const glm::vec3& p : drawn.vertices[set].positions)
+          out.push_back(glm::vec3(placement.toWorld * glm::vec4(p, 1.0f)));
+    return out;
+  };
+  const auto has = [](const std::vector<glm::vec3>& points, const glm::vec3& p) {
+    return std::ranges::any_of(points, [&](const glm::vec3& v) { return glm::distance(v, p) < 1e-5f; });
+  };
+  const auto inGroup = placed(0), atRoot = placed(1), first = placed(2), second = placed(3);
+  EXPECT_TRUE(has(inGroup, {1.1f, 0.5f, 0}));
+  EXPECT_TRUE(has(inGroup, {1.1f, 0.5f, -0.1f}));  // its far corner, turned from +x to -z
+  EXPECT_TRUE(has(inGroup, {1.1f, 0.6f, 0}));
+  EXPECT_TRUE(has(atRoot, {0.3f, 0, 0}));  // twice as far from its joint
+  EXPECT_TRUE(has(atRoot, {0.1f, 0.2f, 0}));
+  EXPECT_TRUE(has(first, {2, 0, 0}));       // the first figure's arm as it is
+  EXPECT_TRUE(has(second, {1, 1, -1.5f}));  // the second's turned up about its own joint
+  EXPECT_FALSE(has(second, {2, 0, -1.5f}));
+}
+
+// A SubD figure, a square, subdivided once; its character dials half of an HD morph that pulls a
+// corner out, in the square's plane, and whose detail lifts the middle of an edge 4 cm off it
+TEST(DazFigure, ASubdFigureIsDrawnRefinedWithItsHdDetail) {
+  write("data/subd.dsf", R"({"geometry_library": [{"id": "body", "type": "subdivision_surface", "edge_interpolation_mode": "edges_only",
+      "vertices": {"count": 4, "values": [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]]},
+      "polygon_material_groups": {"count": 1, "values": ["Skin"]}, "polylist": {"count": 1, "values": [[0, 0, 0, 1, 2, 3]]}}],
+    "node_library": [{"id": "Figure", "type": "figure"}]})");
+  write("data/Morphs/Test/detail.dsf", R"({"modifier_library": [
+    {"id": "Detail", "name": "Detail", "parent": "#Figure", "channel": {"id": "value", "value": 0},
+     "morph": {"vertex_count": 4, "deltas": {"values": [[0, -10, -10, 0]]}, "hd_url": "/data/Morphs/Test/detail.dhdm"}}]})");
+  // one level, one face, one edit: the face's child at corner 2, its corner 1 (the middle of the edge
+  // from corner 1 to 2), 4 along the normal
+  std::string dhdm, level;
+  const auto  put = [](std::string& into, auto value) {
+    into.append(reinterpret_cast<const char*>(&value), sizeof(value));
+  };
+  for(const uint32_t v : {0u, 1u})
+    put(level, v);
+  put(level, 0.0f);
+  put(level, uint8_t((2 << 6) | (1 << 4)));
+  put(level, uint8_t(0x20));
+  put(level, 4.0f);
+  put(level, 0.0f);
+  for(const uint32_t v : {0xd0d0d0d0u, 1u, 0x3f800000u, 1u, 1u, 1u, 1u, uint32_t(level.size())})
+    put(dhdm, v);
+  write("data/Morphs/Test/detail.dhdm", dhdm + level);
+  write("data/subd.duf", R"({"scene": {"nodes": [
+    {"id": "Figure", "url": "/data/subd.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/subd.dsf#body"}]}],
+    "modifiers": [{"id": "Detail", "url": "/data/Morphs/Test/detail.dsf#Detail", "channel": {"id": "value", "current_value": 0.5}}]}})");
+  AssetStore store(Library({library()}));
+  const auto cage = loadAsset(store, {.asset = "data/subd.duf"});
+  const auto once = loadAsset(store, {.asset = "data/subd.duf"}, {.subdivision = 1});
+  ASSERT_TRUE(cage) << cage.error();
+  ASSERT_TRUE(once) << once.error();
+  EXPECT_TRUE(once->notes.empty()) << once->notes[0];
+  EXPECT_FALSE(cage->model.vertices[0].subdivision);
+  EXPECT_EQ(cage->detailedBy, 0u);
+  EXPECT_EQ(once->detailedBy, 1u);
+  const fv::scene::ModelVertices& set = once->model.vertices[0];
+  ASSERT_TRUE(set.subdivision);
+  EXPECT_EQ(set.drawnCount(), 9u);
+  EXPECT_EQ(once->model.parts[0].triangleCount(), 8u);
+  // drawn: the corner's edge refined from the corner the morph pulled out, then the detail's half of 4 cm
+  fv::scene::RenderScene drawn;
+  fv::scene::flatten(once->model, once->pose, glm::mat4(1.0f), drawn);
+  const auto has = [&](const glm::vec3& p) {
+    return std::ranges::any_of(drawn.vertices[0].positions,
+                               [&](const glm::vec3& v) { return glm::distance(v, p) < 1e-5f; });
+  };
+  EXPECT_TRUE(has({0.475f, -0.025f, 0}));  // a boundary edge's middle: sharp, halfway
+  EXPECT_TRUE(has({1, 0.5f, 0.02f}));
+}
+
 TEST(DazFigure, WhatACharacterWearsIsFittedToHerShape) {
   writeRigged();
   write("data/Morphs/Test/long.dsf", R"({"modifier_library": [
@@ -342,6 +447,31 @@ TEST(DazFigure, WhatACharacterWearsIsFittedToHerShape) {
   for(size_t set = 0; set < model.vertices.size(); ++set)
     for(size_t v = 0; v < model.vertices[set].vertices.positions.size(); ++v)
       EXPECT_TRUE(near(rest.vertices[set].positions[v], model.vertices[set].vertices.positions[v])) << set << " " << v;
+
+  // with a cache folder: bound and kept there the first run, and fitted alike from it the next; a
+  // damaged cache file is bound again
+  const std::filesystem::path cache = library() / "fit_cache";
+  std::filesystem::remove_all(cache);
+  const auto fittedWith = [&] {
+    AssetStore cached(Library({library()}), cache);
+    const auto again = loadAsset(cached, request);
+    EXPECT_TRUE(again) << again.error();
+    return again ? again->model.vertices : std::vector<fv::scene::ModelVertices>();
+  };
+  const auto sameAsFirst = [&](const std::vector<fv::scene::ModelVertices>& sets) {
+    ASSERT_EQ(sets.size(), model.vertices.size());
+    for(size_t set = 0; set < sets.size(); ++set)
+      EXPECT_EQ(sets[set].vertices.positions, model.vertices[set].vertices.positions) << set;
+  };
+  sameAsFirst(fittedWith());
+  std::vector<std::filesystem::path> fits;
+  for(const auto& entry : std::filesystem::directory_iterator(cache))
+    if(entry.path().filename().string().starts_with("fit-"))
+      fits.push_back(entry.path());
+  ASSERT_EQ(fits.size(), 2u);  // the shirt's and the eyes'
+  sameAsFirst(fittedWith());
+  std::filesystem::resize_file(fits[0], std::filesystem::file_size(fits[0]) - 1);
+  sameAsFirst(fittedWith());
 }
 
 // With FV_DAZ_LIBRARY naming a content folder: a Genesis 9 character and what she wears, as a scene
@@ -487,6 +617,246 @@ TEST(DazFigure, HerClothesSitOnHerAsTheySitOnGenesis9) {
       "%.2f mm (95%%), %.2f mm (99%%), the most %.1f mm\n",
       ms, change.size(), share(0.5), share(0.95), share(0.99), change.back() * 1000.0f);
   EXPECT_LT(share(0.95), 2.0f);
+}
+
+// A strand hair: two strands of three points a metre and a half up, which DAZ grows two more hairs
+// about each before it renders, within a centimetre of them; simulated, so they settle by their
+// surface's dForce settings
+TEST(DazFigure, AStrandHairIsDrawnAsRibbonsWithTheHairsDazGrowsAboutItsGuides) {
+  write("data/hair.dsf", R"({"geometry_library": [{"id": "hair", "type": "polygon_mesh",
+      "vertices": {"count": 6, "values": [[0, 170, 0], [0, 160, 0], [0, 150, 0], [10, 170, 0], [10, 160, 0], [10, 150, 0]]},
+      "polygon_material_groups": {"count": 1, "values": ["Strands"]},
+      "polygon_groups": {"count": 1, "values": ["head"]},
+      "polyline_list": {"count": 3, "values": [[0, 0, 0, 1, 2], [0, 0, 3, 4, 5], [0, 0, 9]]}}],
+    "node_library": [{"id": "Hair", "type": "node"}]})");
+  write("data/hair.duf", R"({"modifier_library": [
+      {"id": "SPS", "extra": [{"type": "studio/simulation_settings/dynamic_simulation"}, {"type": "studio_modifier_channels", "channels": [
+        {"channel": {"id": "PreRender Hairs Per Guide", "value": 2}}, {"channel": {"id": "PreRender Hair Distribution Radius", "value": 1}},
+        {"channel": {"id": "PreRender Hair Seed", "value": 7}}, {"channel": {"id": "Local Shape Constraint Stiffness", "value": 0.8}},
+        {"channel": {"id": "Collision Offset", "value": 0.3}}, {"channel": {"id": "Damping", "value": 0.1}}]}]},
+      {"id": "Simulation", "extra": [{"type": "studio/modifier/dynamic_simulation"}]},
+      {"id": "Generator", "extra": [{"type": "studio/modifier/dynamic_generate_hair", "generates_for_render": true},
+        {"type": "studio_modifier_channels", "channels": [{"channel": {"id": "Generate PreRender Hairs", "value": true}}]}]}],
+    "scene": {
+      "nodes": [{"id": "Hair", "url": "/data/hair.dsf#Hair", "geometries": [{"id": "geometry", "url": "/data/hair.dsf#hair"}]}],
+      "modifiers": [{"id": "SPS-1", "url": "#SPS", "parent": "#geometry", "groups": ["Strands"],
+                     "extra": [{"type": "studio/simulation_settings/dynamic_simulation"}]},
+                    {"id": "Generator-1", "url": "#Generator", "parent": "#Hair", "extra": [{"type": "studio/modifier/dynamic_generate_hair"}]},
+                    {"id": "Simulation-1", "url": "#Simulation", "parent": "#Hair", "extra": [{"type": "studio/modifier/dynamic_simulation"}]}],
+      "materials": [{"id": "Strands", "geometry": "#geometry", "groups": ["Strands"], "extra": [{"type": "studio_material_channels", "channels": [
+        {"channel": {"id": "Line Start Width", "value": 0.2}}, {"channel": {"id": "Line End Width", "value": 0.1}},
+        {"channel": {"id": "Hair Root Color", "value": [0.5, 0.25, 0]}}, {"channel": {"id": "Hair Tip Color", "value": [0.5, 0.25, 0]}}]}]}]}})");
+  AssetStore store(Library({library()}));
+  const auto loaded = loadAsset(store, {.asset = "data/hair.duf"});
+  ASSERT_TRUE(loaded) << loaded.error();
+  const fv::scene::Model& model = loaded->model;
+  ASSERT_EQ(model.vertices.size(), 1u);
+  ASSERT_TRUE(model.vertices[0].strands);
+  const fv::scene::Strands& strands = *model.vertices[0].strands;
+  // the two guides (the strand of one point left out), then two hairs about each
+  ASSERT_EQ(strands.strandCount(), 6u);
+  ASSERT_EQ(strands.shift.size(), strands.points.size());
+  for(size_t c = 0; c < strands.points.size(); ++c) {
+    if(c < 6)
+      EXPECT_EQ(strands.shift[c], glm::vec2(0.0f));
+    else {
+      EXPECT_LE(glm::length(strands.shift[c]), 0.01f + 1e-6f);
+      EXPECT_GE(strands.shift[c].y, 0.0f);  // out from the head, not into it
+    }
+  }
+  EXPECT_EQ(strands.points[6], strands.points[0]);  // the first guide's first hair runs through its points
+  // every strand settles by its group's settings: what they set, DAZ's defaults for the rest
+  ASSERT_EQ(strands.dynamics.size(), 1u);
+  EXPECT_EQ(strands.dynamicsOf, std::vector<uint32_t>(6, 0u));
+  EXPECT_FLOAT_EQ(strands.dynamics[0].shapeRoot, 0.8f);
+  EXPECT_FLOAT_EQ(strands.dynamics[0].offset, 0.003f);
+  EXPECT_FLOAT_EQ(strands.dynamics[0].damping, 0.1f);
+  EXPECT_FLOAT_EQ(strands.dynamics[0].shapeTip, fv::scene::Strands::Dynamics{}.shapeTip);
+  EXPECT_TRUE(strands.dynamics[0].collides);
+  // 0.2 mm at the root (a round strand's as a flat ribbon), half that at the tip
+  const float root = 0.0002f * std::numbers::pi_v<float> / 2.0f;
+  EXPECT_NEAR(strands.halfWidth[2] * 2.0f, root / 2.0f, 1e-7f);
+  // its ribbons, coloured root to tip: two segments a strand, each in two pieces of two triangles
+  ASSERT_EQ(model.parts.size(), 1u);
+  EXPECT_EQ(model.parts[0].triangleCount(), 6u * 2u * 2u * 2u);
+  EXPECT_TRUE(model.materials[model.parts[0].material].baseColorTexture.image);
+  fv::scene::RenderScene drawn;
+  fv::scene::flatten(model, loaded->pose, glm::mat4(1.0f), drawn);
+  EXPECT_EQ(drawn.vertices[0].positions.size(), strands.drawnCount());
+  EXPECT_TRUE(drawn.firstProblem().empty()) << drawn.firstProblem();
+}
+
+// With FV_DAZ_LIBRARY naming a content folder: a strand hair she wears is drawn as ribbons hanging
+// from her head, a fraction of a millimetre wide, coloured root to tip
+TEST(DazFigure, HerStrandHairIsDrawnAsRibbonsFromHerHead) {
+  const auto root = realLibrary();
+  if(!root)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  AssetStore         store(Library({*root}));
+  const AssetRequest request{
+      .asset = "People/Genesis 9/Characters/Leyla 9.duf",
+      .worn = {{.asset = "People/Genesis 9/Hair/Daz Originals/Lena Festival Long Curls Hair/Lena Festival Curls and Braid.duf"}}};
+  const auto   started = std::chrono::steady_clock::now();
+  const auto   loaded  = loadAsset(store, request);
+  const double loadMs  = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  ASSERT_TRUE(loaded) << loaded.error();
+  for(const std::string& note : loaded->notes)
+    std::printf("  note: %s\n", note.c_str());
+  const fv::scene::Model& model   = loaded->model;
+  size_t                  strands = 0, points = 0;
+  std::vector<float>      widths;
+  for(const auto& set : model.vertices)
+    if(set.strands) {
+      strands += set.strands->strandCount();
+      points += set.strands->points.size();
+      for(size_t c = 0; c < set.strands->points.size(); c += 97)  // a sample of them
+        if(set.strands->along[c] > 0.5f)
+          widths.push_back(set.strands->halfWidth[c] * 2.0f);
+    }
+  ASSERT_GT(strands, 10000u);
+  std::ranges::sort(widths);
+  const float width = widths.empty() ? 0.0f : widths[widths.size() / 2];
+
+  const auto             posing = std::chrono::steady_clock::now();
+  fv::scene::RenderScene drawn;
+  fv::scene::flatten(model, loaded->pose, glm::mat4(1.0f), drawn);
+  const double poseMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - posing).count();
+  // the hair's ribbons and their bounds, and the figure's
+  fv::scene::Bounds hair, figure;
+  size_t            ribbonTriangles = 0, coloured = 0;
+  bool              finite = true;
+  for(size_t s = 0; s < model.vertices.size(); ++s)
+    for(const glm::vec3& p : drawn.vertices[s].positions) {
+      (model.vertices[s].strands ? hair : figure).add(p);
+      finite = finite && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+    }
+  // its hair's colours run root to tip (its elastic band's, a plain diffuse, doesn't)
+  for(const auto& part : model.parts)
+    if(model.vertices[part.vertices].strands) {
+      ribbonTriangles += part.triangleCount();
+      coloured += model.materials[part.material].baseColorTexture.image ? 1 : 0;
+    }
+  EXPECT_GE(coloured, 5u);
+  std::printf(
+      "Leyla 9's hair: %zu strands of %zu points, %zu ribbon triangles, %.2f mm wide past halfway; loaded in %.0f ms, "
+      "posed in %.0f ms; hair from %.2f to %.2f m high, her %.2f to %.2f\n",
+      strands, points, ribbonTriangles, width * 1000.0f, loadMs, poseMs, hair.min.y, hair.max.y, figure.min.y,
+      figure.max.y);
+  EXPECT_TRUE(finite);
+  // from the top of her head (within a few centimetres of it) down past her shoulders
+  EXPECT_NEAR(hair.max.y, figure.max.y, 0.05f);
+  EXPECT_LT(hair.min.y, figure.max.y - 0.3f);
+  EXPECT_GT(width, 0.00002f);
+  EXPECT_LT(width, 0.002f);
+}
+
+// With FV_DAZ_LIBRARY naming a content folder: a character subdivided twice, as the app's scenes ask,
+// with her HD morphs' detail, and how long that takes to load and to pose. The detail lands where its
+// faces and corners name: neighbouring vertices move alike (a misplaced edit moves a vertex alone).
+TEST(DazFigure, ACharacterIsDrawnSubdividedWithHerHdDetail) {
+  const auto root = realLibrary();
+  if(!root)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  AssetStore store(Library({*root}));
+  const AssetRequest esme{.asset = "People/Genesis 9/Characters/IST Esme for G9.duf",
+                          .worn = {{.asset = "data/Daz 3D/Genesis 9/Genesis 9 Eyes/Tools/Script Loads/Genesis 9 Eyes.duf"},
+                                   {.asset = "data/Daz 3D/Genesis 9/Genesis 9 Mouth/Tools/Script Loads/Genesis 9 Mouth.duf"}}};
+  const auto   started = std::chrono::steady_clock::now();
+  const auto   loaded  = loadAsset(store, esme, {.subdivision = 2});
+  const double loadMs  = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  ASSERT_TRUE(loaded) << loaded.error();
+  for(const std::string& note : loaded->notes)
+    std::printf("  note: %s\n", note.c_str());
+  const fv::scene::Model& model = loaded->model;
+  fv::scene::RenderScene  drawn;
+  const auto              posing = std::chrono::steady_clock::now();
+  fv::scene::flatten(model, loaded->pose, glm::mat4(1.0f), drawn);
+  const double poseMs    = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - posing).count();
+  size_t       triangles = 0;
+  for(const auto& part : drawn.parts)
+    triangles += part.triangleCount();
+  std::printf("IST Esme subdivided twice: %zu triangles, %zu HD morphs, loaded in %.0f ms, posed in %.0f ms\n",
+              triangles, loaded->detailedBy, loadMs, poseMs);
+  EXPECT_GT(triangles, 800000u);
+  EXPECT_GE(loaded->detailedBy, 2u);  // her navel's and her mouth's
+
+  // her body's detail: each finest vertex's move, and how alike the moves at either end of each edge are
+  const fv::scene::ModelVertices& body = model.vertices[0];
+  ASSERT_TRUE(body.subdivision);
+  fv::scene::Subdivision plain = *body.subdivision;
+  plain.detail.clear();
+  const auto             with    = fv::scene::refine(*body.subdivision, body.vertices.positions),
+                         without = fv::scene::refine(plain, body.vertices.positions);
+  std::vector<glm::vec3> move(body.subdivision->finestCount(), glm::vec3(0.0f));
+  for(size_t i = 0; i < body.subdivision->vertexOf.size(); ++i)
+    move[body.subdivision->vertexOf[i]] = with.positions[i] - without.positions[i];
+  double alike = 0.0, most = 0.0;
+  size_t edges = 0;
+  for(const glm::uvec4& quad : body.subdivision->quads)
+    for(glm::length_t c = 0; c < 4; ++c) {
+      const glm::vec3 a = move[quad[c]], b = move[quad[(c + 1) % 4]];
+      most = std::max(most, double(glm::length(a)));
+      if(glm::length(a) > 1e-5f && glm::length(b) > 1e-5f) {
+        alike += glm::dot(glm::normalize(a), glm::normalize(b));
+        ++edges;
+      }
+    }
+  ASSERT_GT(edges, 0u);
+  std::printf("  her body's detail: %zu edges moved, alike by %.2f on average, the most %.2f mm\n", edges,
+              alike / double(edges), most * 1000.0);
+  EXPECT_GT(alike / double(edges), 0.5);
+}
+
+// With FV_DAZ_LIBRARY naming a content folder: a set, a night club (a building rigged as a figure,
+// its walls bones, and 150 props on them: candles, lamps, chairs), loads with each prop inside the
+// building, where its nodes put it
+TEST(DazFigure, ASetsPropsStandInsideItsBuilding) {
+  const auto root = realLibrary();
+  if(!root)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  AssetStore   store(Library({*root}));
+  const auto   started = std::chrono::steady_clock::now();
+  const auto   loaded  = loadAsset(store, {.asset = "Environments/STZ_Night_club_2/STZ_Night_club_2(Full_Scene).duf"});
+  const double ms      = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  ASSERT_TRUE(loaded) << loaded.error();
+  for(const std::string& note : loaded->notes)
+    std::printf("  note: %s\n", note.c_str());
+  fv::scene::RenderScene drawn;
+  fv::scene::flatten(loaded->model, loaded->pose, glm::mat4(1.0f), drawn);
+  // the building's box (its set is the first), and each other placement's middle
+  fv::scene::Bounds building;
+  for(const glm::vec3& p : drawn.vertices[0].positions)
+    building.add(p);
+  size_t inside = 0, placed = 0;
+  for(const auto& placement : drawn.placements) {
+    const uint32_t set = drawn.parts[placement.part].vertices;
+    if(set == 0)
+      continue;
+    fv::scene::Bounds box;
+    for(const glm::vec3& p : drawn.vertices[set].positions)
+      box.add(glm::vec3(placement.toWorld * glm::vec4(p, 1.0f)));
+    const glm::vec3 middle = (box.min + box.max) * 0.5f;
+    ++placed;
+    if(glm::all(glm::greaterThanEqual(middle, building.min)) && glm::all(glm::lessThanEqual(middle, building.max)))
+      ++inside;
+  }
+  std::printf("the night club: %zu nodes, %zu of %zu placed parts inside its building, in %.0f ms\n",
+              loaded->model.nodes.size(), inside, placed, ms);
+  EXPECT_GT(placed, 100u);
+  EXPECT_EQ(inside, placed);
+  // its nine spotlights, inside it too, and its candles' and lamps' glow
+  const size_t emitting = std::ranges::count_if(loaded->model.materials, [](const auto& m) { return m.emits(); });
+  std::printf("  %zu lights, %zu of %zu materials giving off light\n", drawn.lights.size(), emitting,
+              loaded->model.materials.size());
+  for(const auto& light : drawn.lights)
+    std::printf("  light: type %d, intensity %.4g, at (%.2f, %.2f, %.2f) down (%.2f, %.2f, %.2f)\n",
+                int(light.light.type), light.light.intensity, light.position.x, light.position.y, light.position.z,
+                light.direction.x, light.direction.y, light.direction.z);
+  EXPECT_EQ(drawn.lights.size(), 9u);
+  for(const auto& light : drawn.lights)
+    EXPECT_TRUE(glm::all(glm::greaterThanEqual(light.position, building.min))
+                && glm::all(glm::lessThanEqual(light.position, building.max)));
+  EXPECT_GT(emitting, 10u);
 }
 
 // With FV_DAZ_LIBRARY naming a content folder: a character whose file was saved against today's

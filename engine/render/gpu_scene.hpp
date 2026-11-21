@@ -1,7 +1,9 @@
 #pragma once
 
+#include "engine/render/shaders/strand_settle.h"
 #include "engine/scene/scene.hpp"
 
+#include <nvvk/acceleration_structures.hpp>
 #include <nvvk/resource_allocator.hpp>
 #include <nvvk/resources.hpp>
 
@@ -9,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fv::render {
@@ -48,6 +51,9 @@ public:
     uint64_t accelerationBytes = 0;  ///< the BLASes' and the TLAS's memory
     uint32_t textures          = 0;  ///< uploaded: one in a format the GPU can't sample is left out
     uint64_t textureBytes      = 0;  ///< their levels', as uploaded
+    uint32_t lights            = 0;
+    uint32_t emitters          = 0;  ///< emitting triangles, as placed
+    uint32_t settlingStrands   = 0;  ///< strands that settle (guides; the hairs grown about them follow)
     double   buildMs           = 0;  ///< from the build's start to the GPU finishing it
   };
 
@@ -91,16 +97,41 @@ public:
   VkAccelerationStructureKHR tlas() const { return m_tlas.accel; }
   VkDeviceAddress            partTable() const { return m_parts.address; }
   VkDeviceAddress            materials() const { return m_materials.address; }
+  /// Its lights and emitting triangles (scene_lights.hpp): 0 and none where it has none
+  VkDeviceAddress lights() const { return m_lights.address; }
+  uint32_t        lightCount() const { return m_lightCount; }
+  VkDeviceAddress emitters() const { return m_emitters.address; }
+  uint32_t        emitterCount() const { return m_emitterCount; }
+  VkDeviceAddress instanceEmitters() const { return m_instanceEmitters.address; }
   /// Its textures' set (scene_textures.hpp)
   VkDescriptorSet textureSet() const { return m_textureSet; }
   const Stats&    stats() const { return m_stats; }
 
+  /// Whether it has strand hair that settles (RenderScene::settling): its points, the cage its ribbons
+  /// are drawn over, and BLASes of their own built again once it has settled (StrandSettlePass)
+  bool settles() const { return m_settleChains > 0; }
+  /// What the settle's step reads, but for the step's own (steps, step, ground)
+  shaderio::SettlePush settlePush() const;
+  /// What the ribbons' pass reads
+  shaderio::RibbonPush ribbonPush() const;
+  /// Records the settling strands put back as drawn: their points, still, and their cage. The ribbons
+  /// are then drawn again and the BLASes built (recordSettleBuild) by the caller.
+  void recordSettleReset(VkCommandBuffer cmd);
+  /// Records the settling strands' BLASes built anew over the ribbons as they stand, and the TLAS over
+  /// them, after the ribbons' writes; the path tracer may read them after it
+  void recordSettleBuild(VkCommandBuffer cmd);
+
 private:
   struct Pending;  // what create() leaves for the copies and the builds, until built()
+
+  /// The settle's buffers, for a pass over them all
+  std::vector<nvvk::Buffer*> settleBuffers();
 
   nvvk::ResourceAllocator* m_alloc  = nullptr;
   VkDevice                 m_device = VK_NULL_HANDLE;
   nvvk::Buffer m_positions, m_normals, m_texCoords, m_tangents, m_indices, m_parts, m_materials, m_instances;
+  nvvk::Buffer m_lights, m_emitters, m_instanceEmitters;
+  uint32_t     m_lightCount = 0, m_emitterCount = 0;
   std::vector<nvvk::Image>                 m_images;
   VkSampler                                m_sampler       = VK_NULL_HANDLE;
   VkDescriptorSetLayout                    m_textureLayout = VK_NULL_HANDLE;
@@ -108,9 +139,17 @@ private:
   VkDescriptorSet                          m_textureSet    = VK_NULL_HANDLE;
   std::vector<nvvk::AccelerationStructure> m_blases;
   nvvk::AccelerationStructure              m_tlas;
-  nvvk::Buffer                             m_scratch;  // the builds', until built()
-  std::unique_ptr<Pending>                 m_pending;
-  Stats                                    m_stats;
+  nvvk::Buffer                             m_scratch;  // the builds', until built(); kept for a settle's
+  // the strand settle's tables (strand_settle.hpp), what puts them back as drawn, and what builds
+  // its BLASes again: each settling BLAS's build and the TLAS's, kept past built()
+  nvvk::Buffer m_settleChainBuffer, m_settleDynamics, m_settlePosition, m_settlePrevious, m_settleInitial, m_settleRest,
+      m_settleCageOf, m_settleCage, m_settleRestCage, m_ribbonStrands, m_ribbonSets, m_ribbonPointCage,
+      m_ribbonHalfWidth, m_ribbonShift;
+  uint32_t                                                               m_settleChains = 0, m_ribbonStrandCount = 0;
+  std::vector<std::pair<uint32_t, nvvk::AccelerationStructureBuildData>> m_settleBlasBuilds;  // (BLAS, its build)
+  nvvk::AccelerationStructureBuildData m_tlasBuild{.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
+  std::unique_ptr<Pending>             m_pending;
+  Stats                                m_stats;
 };
 
 }  // namespace fv::render

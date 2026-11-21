@@ -14,7 +14,9 @@ constexpr std::string_view kNamed     = "name://";
 constexpr char             kLinkEnd   = ':';
 // where a url's surface starts, and where its property does
 constexpr std::string_view kMaterials = "materials/";
-constexpr std::string_view kProperty  = ":?";
+// a setting of the surfaces selected, which names none: "materials:?…"
+constexpr std::string_view kSelectedMaterials = "materials:";
+constexpr std::string_view kProperty          = ":?";
 // a channel of an extra block, as a property names it, and the parts of a channel a preset sets
 constexpr std::string_view kExtraChannel = "extra/studio_material_channels/channels/";
 constexpr std::string_view kValue        = "value";
@@ -116,10 +118,14 @@ std::vector<Target> targetsOf(Element scene) {
     const size_t           hash = url.find('#');
     if(hash == std::string_view::npos)
       continue;
+    // "materials/<surface>:?…", or "materials:?…" for the surfaces selected (a shader preset's: no surface)
     std::string_view rest = url.substr(hash + 1);
-    if(!rest.starts_with(kMaterials))
+    if(rest.starts_with(kMaterials))
+      rest.remove_prefix(kMaterials.size());
+    else if(rest.starts_with(kSelectedMaterials))
+      rest.remove_prefix(kSelectedMaterials.size() - 1);  // its colon is the property's
+    else
       continue;
-    rest.remove_prefix(kMaterials.size());
     const size_t property = rest.find(kProperty);
     if(property == std::string_view::npos)
       continue;
@@ -213,14 +219,24 @@ PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Su
           if(group.get_string().get(name) == simdjson::SUCCESS)
             materials.try_emplace(std::string(name), material);
         }
+      else
+        materials.try_emplace(std::string(), material);  // a shader preset's, for the surfaces selected
     }
 
   for(const Target& target : targetsOf(*scene)) {
     std::vector<Surface*> on;
-    if(!target.node.empty())
+    if(target.surface.empty()) {
+      // the surfaces selected: the selection's of the preset's shader, so a hair's colour isn't its
+      // scalp's; all the selection's where the preset names no shader
+      const auto        own    = materials.find(std::string());
+      const std::string shader = own == materials.end() ? std::string() : shaderOf(own->second);
+      for(Surface& surface : surfaces)
+        if(surface.item == selection && (shader.empty() || surface.shader == shader))
+          on.push_back(&surface);
+    } else if(!target.node.empty())
       on = named(surfaces, target.surface, [&](const Surface& s) { return s.node == target.node; });
     const bool stray = on.empty() && !target.node.empty();
-    if(on.empty())
+    if(on.empty() && !target.surface.empty())
       on = named(surfaces, target.surface, [&](const Surface& s) { return s.item == selection; });
     if(on.empty()) {
       out.missing.push_back(target.surface);

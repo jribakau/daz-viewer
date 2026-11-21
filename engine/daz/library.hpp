@@ -52,10 +52,15 @@ private:
 /// references point at. Any thread may use it.
 class AssetStore {
 public:
-  explicit AssetStore(Library library)
-      : m_library(std::move(library)) {}
+  /// The store of `library`'s files; with a `cacheFolder`, what is slow to make of them (a Morphs
+  /// folder's index, what an item's vertices are fitted by) is kept there between runs too
+  explicit AssetStore(Library library, std::filesystem::path cacheFolder = {})
+      : m_library(std::move(library))
+      , m_cacheFolder(std::move(cacheFolder)) {}
 
   const Library& library() const { return m_library; }
+  /// Where what is made of the files is kept between runs; empty for nowhere
+  const std::filesystem::path& cacheFolder() const { return m_cacheFolder; }
   /// The file at library path `file`, parsed
   /// @return the file, or why not: it isn't in the library, or can't be read
   std::expected<std::shared_ptr<const DsonFile>, std::string> file(const std::string& file);
@@ -71,8 +76,9 @@ public:
 
   using Parsed = std::expected<std::shared_ptr<const DsonFile>, std::string>;
   /// Reads and parses the file at library path `file`, not keeping it: for a pass over many files
-  /// (a Morphs folder's) that keeps only what it takes from them
-  Parsed read(const std::string& file) const;
+  /// (a Morphs folder's) that keeps only what it takes from them, and skips what it doesn't read
+  /// (DsonFile::parse's `skipped`)
+  Parsed read(const std::string& file, std::string_view skipped = {}) const;
 
   /// What `make` builds for `key`, built once on the thread that asks first (others asking meanwhile
   /// wait for it) and kept for as long as the store: a folder's morph index
@@ -96,8 +102,9 @@ public:
   }
 
 private:
-  Library    m_library;
-  std::mutex m_mutex;
+  Library               m_library;
+  std::filesystem::path m_cacheFolder;
+  std::mutex            m_mutex;
   std::map<std::string, std::shared_future<Parsed>> m_files;  // by library path, lowercased (Windows' folders don't tell case apart)
   std::map<std::string, std::shared_future<std::shared_ptr<const void>>> m_kept;  // what remember() built, by key
 };

@@ -96,3 +96,30 @@ TEST(Dson, WhatIsntJsonIsRefusedWithItsName) {
   ASSERT_FALSE(file);
   EXPECT_NE(file.error().find("data/broken.duf"), std::string::npos) << file.error();
 }
+
+TEST(Dson, ASkippedMembersObjectOrArrayIsReadEmptyAndTheRestAsItIs) {
+  // a morph's deltas skipped: a string that names them, holds brackets or escapes its quotes is passed
+  // over as a string, and a value of that name that is neither object nor array is kept
+  const std::string text = R"({"modifier_library": [{"id": "m \"deltas\": [", "name": "deltas",
+    "morph": {"vertex_count": 2, "deltas" : {"count": 2, "values": [[0, 1, 2, 3], [1, "]}", 5, 6]]}, "hd_url": "/x.dhdm"}},
+    {"id": "n", "deltas": [[1], [2]], "after": 7, "count": {"deltas": 4}}]})";
+  for(const bool zipped : {false, true}) {
+    const auto bytes = zipped ? gzipped(text) : std::vector<std::byte>(bytesOf(text).begin(), bytesOf(text).end());
+    const auto file  = DsonFile::parse(bytes, "data/morph.dsf", "deltas");
+    ASSERT_TRUE(file) << file.error();
+    const Element first = *(*file)->entry("m \"deltas\": [", "modifier_library");
+    EXPECT_EQ(fv::daz::textOf(first, "name"), "deltas");
+    const Element morph = *fv::daz::member(first, "morph");
+    EXPECT_EQ(fv::daz::numberOf(morph, "vertex_count"), 2.0);
+    EXPECT_EQ(fv::daz::textOf(morph, "hd_url"), "/x.dhdm");
+    simdjson::dom::object deltas;
+    ASSERT_EQ(fv::daz::member(morph, "deltas")->get_object().get(deltas), simdjson::SUCCESS);
+    EXPECT_EQ(deltas.size(), 0u);
+    const Element        second = *(*file)->entry("n", "modifier_library");
+    simdjson::dom::array rows;
+    ASSERT_EQ(fv::daz::member(second, "deltas")->get_array().get(rows), simdjson::SUCCESS);
+    EXPECT_EQ(rows.size(), 0u);
+    EXPECT_EQ(fv::daz::numberOf(second, "after"), 7.0);
+    EXPECT_EQ(fv::daz::numberOf(*fv::daz::member(second, "count"), "deltas"), 4.0);
+  }
+}

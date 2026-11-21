@@ -29,7 +29,9 @@ struct GpuPart {
   FV_ADDRESS(float4) tangents;
   FV_ADDRESS(uint32_t) indices;
   uint32_t material;
-  uint32_t pad;
+  /// An emitting part's first triangle among its instance's emitters (PathFrame::instanceEmitters): the
+  /// emitting triangles of its BLAS's parts before it
+  uint32_t emitterOffset;
 };
 
 /// GpuTexture::image's value for a material without that texture
@@ -76,6 +78,41 @@ struct GpuMaterial {
   float      pad1;
   GpuTexture specular2Texture;           ///< red: times specular2
   GpuTexture specular2RoughnessTexture;  ///< green: times specular2Roughness
+  float4 emissive;  ///< rgb: the radiance it gives off; w: 1 when off its front alone (scene::Material::emitsFrontOnly)
+  GpuTexture emissiveTexture;  ///< rgb: times emissive.rgb
+};
+
+/// GpuLight::type's values (scene::Light::Type's)
+static const uint32_t kLightPoint       = 0;
+static const uint32_t kLightSpot        = 1;
+static const uint32_t kLightDirectional = 2;
+
+/// A light of the scene (scene::PlacedLight): a point or a spot, a sphere seen from afar as a point; or
+/// a directional light, a disk in the sky
+struct GpuLight {
+  float4 position;   ///< xyz; w: a point's or a spot's sphere's radius, 0 for a point
+  float4 direction;  ///< xyz: the way a spot or a directional light shines, unit length; w: a directional light's disk's 1 - cos of its angular radius, 0 for a point
+  float4   intensity;  ///< rgb: its colour times its intensity (scene::Light::intensity); w unused
+  float    cosOuter;   ///< a spot's cone's, where its light is gone
+  float    cosInner;   ///< and where it starts to fall off
+  uint32_t type;
+  uint32_t pad;
+};
+
+/// PathFrame::instanceEmitters' value for an instance that gives off no light
+static const uint32_t kNoEmitter = 0xFFFFFFFFu;
+
+/// An emitting triangle as the world has it (scene_lights.hpp): a light sample draws one by its power,
+/// in one step by Vose's alias method, and a point on it
+struct GpuEmitter {
+  float4 p0;  ///< xyz: its first corner; w: the chance of keeping this entry once drawn, else its alias
+  float4 p1;  ///< xyz: its second; w: its share of the table's power per unit of its area (a sample's pdf is this times d^2 / cos)
+  float4   p2;   ///< xyz: its third
+  float2   uv0;  ///< its corners' texture coordinates, for an emissive texture
+  float2   uv1;
+  float2   uv2;
+  uint32_t alias;     ///< the entry taken in its place when it isn't kept
+  uint32_t material;  ///< what it gives off (GpuMaterial::emissive, emissiveTexture)
 };
 
 /// What the path tracer (path_trace.slang) reads each frame, from a buffer the renderer updates
@@ -120,8 +157,15 @@ struct PathFrame {
   float    focusDistance;
   uint32_t blades;
   float    bladeRotation;
-  float    pad1;
-  float    pad2;
+  uint32_t lightCount;    ///< the scene's lights (`lights`)
+  uint32_t emitterCount;  ///< its emitting triangles (`emitters`); 0: none
+  FV_ADDRESS(GpuLight) lights;
+  FV_ADDRESS(GpuEmitter) emitters;
+  /// Each TLAS instance's first emitting triangle among `emitters` (kNoEmitter for none): a hit's is
+  /// that plus its part's GpuPart::emitterOffset plus its triangle's index
+  FV_ADDRESS(uint32_t) instanceEmitters;
+  float pad1;
+  float pad2;
 };
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the

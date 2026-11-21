@@ -2,7 +2,9 @@
 
 #include "engine/render/blas_layout.hpp"
 #include "engine/render/device.hpp"
+#include "engine/render/scene_lights.hpp"
 #include "engine/render/scene_textures.hpp"
+#include "engine/render/strand_settle.hpp"
 #include "engine/render/shaders/shader_io.h"
 
 #include <nvutils/logger.hpp>
@@ -236,6 +238,9 @@ struct GpuScene::Pending {
   std::vector<VkAccelerationStructureInstanceKHR> instances;
   std::vector<shaderio::GpuPart>                  parts;
   std::vector<shaderio::GpuMaterial>              materials;
+  SceneLights                                     lights;
+  SettleTables                                    settle;
+  std::vector<uint32_t>                           settlingBlases;  // the layout's BLASes of settling strands
 };
 
 GpuScene::GpuScene() = default;
@@ -251,9 +256,17 @@ void GpuScene::destroy() {
     m_alloc->destroyAcceleration(blas);
   m_blases.clear();
   m_alloc->destroyAcceleration(m_tlas);
-  for(nvvk::Buffer* buffer :
-      {&m_positions, &m_normals, &m_texCoords, &m_tangents, &m_indices, &m_parts, &m_materials, &m_instances, &m_scratch})
+  for(nvvk::Buffer* buffer : {&m_positions, &m_normals, &m_texCoords, &m_tangents, &m_indices, &m_parts, &m_materials,
+                              &m_instances, &m_lights, &m_emitters, &m_instanceEmitters, &m_scratch})
     m_alloc->destroyBuffer(*buffer);
+  for(nvvk::Buffer* buffer : settleBuffers())
+    m_alloc->destroyBuffer(*buffer);
+  m_lightCount        = 0;
+  m_emitterCount      = 0;
+  m_settleChains      = 0;
+  m_ribbonStrandCount = 0;
+  m_settleBlasBuilds.clear();
+  m_tlasBuild = {.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
   for(nvvk::Image& image : m_images)
     m_alloc->destroyImage(image);
   m_images.clear();
@@ -354,12 +367,40 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   };
   auto indicesOf = [&](size_t part) { return m_indices.address + VkDeviceAddress(indexOffset[part] * sizeof(uint32_t)); };
 
+  // The settling strands' tables (strand_settle.hpp), where their ribbons are among the vertices
+  SettleTables& settle = pending.settle;
+  settle               = settleTables(scene, vertexOffset, normalOffset);
+  if(!settle.chains.empty()) {
+    const auto make = [&](nvvk::Buffer& buffer, size_t bytes) {
+      if(r == VK_SUCCESS)
+        r = alloc.createBuffer(buffer, std::max<size_t>(bytes, 4), kTableUsage | VK_BUFFER_USAGE_2_TRANSFER_SRC_BIT);
+    };
+    make(m_settleChainBuffer, settle.chains.size() * sizeof(shaderio::GpuSettleChain));
+    make(m_settleDynamics, settle.dynamics.size() * sizeof(shaderio::GpuSettleDynamics));
+    for(nvvk::Buffer* points : {&m_settlePosition, &m_settlePrevious, &m_settleInitial, &m_settleRest})
+      make(*points, settle.position.size() * sizeof(glm::vec4));
+    make(m_settleCageOf, settle.cageOf.size() * sizeof(uint32_t));
+    make(m_settleCage, settle.cage.size() * sizeof(glm::vec4));
+    make(m_settleRestCage, settle.cage.size() * sizeof(glm::vec4));
+    make(m_ribbonStrands, settle.strands.size() * sizeof(shaderio::GpuRibbonStrand));
+    make(m_ribbonSets, settle.sets.size() * sizeof(shaderio::GpuRibbonSet));
+    make(m_ribbonPointCage, settle.pointCage.size() * sizeof(uint32_t));
+    make(m_ribbonHalfWidth, settle.halfWidth.size() * sizeof(float));
+    make(m_ribbonShift, settle.shift.size() * sizeof(glm::vec2));
+    if(r != VK_SUCCESS)
+      return fail("the settling strands' tables don't fit in GPU memory", r);
+    m_settleChains      = uint32_t(settle.chains.size());
+    m_ribbonStrandCount = uint32_t(settle.strands.size());
+  }
+
   // One BLAS a layout entry, each part one of its geometries
   const BlasLayout layout = layOutBlases(scene);
   pending.blasBuilds.resize(layout.blases.size());
   VkDeviceSize scratchSize = 0;
   m_blases.resize(layout.blases.size());
   for(size_t b = 0; b < layout.blases.size(); ++b) {
+    if(layout.blases[b].settles && settles())
+      pending.settlingBlases.push_back(uint32_t(b));
     nvvk::AccelerationStructureBuildData& build = pending.blasBuilds[b];
     build.asType                                = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
     for(const uint32_t p : layout.blases[b].parts) {
@@ -396,9 +437,11 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   instances.reserve(layout.instances.size());
   for(const BlasLayout::Instance& placed : layout.instances) {
     VkAccelerationStructureInstanceKHR instance{};
-    instance.transform                              = nvvk::toTransformMatrixKHR(placed.toWorld);
-    instance.instanceCustomIndex                    = layout.blases[placed.blas].firstEntry;
-    instance.mask                                   = 0xFF;
+    instance.transform           = nvvk::toTransformMatrixKHR(placed.toWorld);
+    instance.instanceCustomIndex = layout.blases[placed.blas].firstEntry;
+    // what settles isn't seen by the strands' collisions (shaders/strand_settle.h); every ray of the
+    // path tracer sees both
+    instance.mask = layout.blases[placed.blas].settles && settles() ? shaderio::kSettlingMask : shaderio::kSettleCollisionMask;
     instance.instanceShaderBindingTableRecordOffset = 0;
     instance.flags                                  = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
     instance.accelerationStructureReference         = m_blases[placed.blas].address;
@@ -417,17 +460,40 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
     return fail("the TLAS doesn't fit in GPU memory", r);
   m_stats.accelerationBytes += tlasSizes.accelerationStructureSize;
 
+  // The lights, and the emitting triangles as placed, each emissive texture's mean measured once
+  std::vector<glm::vec3> means(scene.images.size(), glm::vec3(1.0f));
+  std::vector<bool>      measured(scene.images.size(), false);
+  for(const scene::Material& m : scene.materials)
+    if(const std::optional<uint32_t> image = m.emissiveTexture.image; m.emits() && image && !measured[*image]) {
+      measured[*image] = true;
+      means[*image]    = slots[*image] == shaderio::kNoTexture ? glm::vec3(1.0f) : imageMean(*scene.images[*image]);
+    }
+  pending.lights      = gatherLights(scene, layout, means);
+  SceneLights& lights = pending.lights;
+  if(!lights.lights.empty())
+    r = alloc.createBuffer(m_lights, lights.lights.size() * sizeof(shaderio::GpuLight), kTableUsage);
+  if(r == VK_SUCCESS && !lights.emitters.empty())
+    r = alloc.createBuffer(m_emitters, lights.emitters.size() * sizeof(shaderio::GpuEmitter), kTableUsage);
+  if(r == VK_SUCCESS && !lights.emitters.empty())
+    r = alloc.createBuffer(m_instanceEmitters, lights.instanceEmitters.size() * sizeof(uint32_t), kTableUsage);
+  if(r != VK_SUCCESS)
+    return fail("the scene's lights don't fit in GPU memory", r);
+  m_lightCount   = uint32_t(lights.lights.size());
+  m_emitterCount = uint32_t(lights.emitters.size());
+
   // The part table, in the layout's entry order, and the materials
   std::vector<shaderio::GpuPart>& parts = pending.parts;
   parts.reserve(layout.entries.size());
-  for(const uint32_t p : layout.entries)
-    parts.push_back({.positions = positionsOf(scene.parts[p].vertices),
-                     .normals   = normalsOf(scene.parts[p].vertices),
-                     .texCoords = texCoordsOf(scene.parts[p].vertices),
-                     .tangents  = tangentsOf(scene.parts[p].vertices),
-                     .indices   = indicesOf(p),
-                     .material  = scene.parts[p].material,
-                     .pad       = 0});
+  for(size_t e = 0; e < layout.entries.size(); ++e) {
+    const uint32_t p = layout.entries[e];
+    parts.push_back({.positions     = positionsOf(scene.parts[p].vertices),
+                     .normals       = normalsOf(scene.parts[p].vertices),
+                     .texCoords     = texCoordsOf(scene.parts[p].vertices),
+                     .tangents      = tangentsOf(scene.parts[p].vertices),
+                     .indices       = indicesOf(p),
+                     .material      = scene.parts[p].material,
+                     .emitterOffset = lights.entryEmitters[e]});
+  }
   std::vector<shaderio::GpuMaterial>& materials = pending.materials;
   // each normal map's relief measured once, however many materials read it: -1 not known, 0 for a
   // material without one (its normal is its smooth one)
@@ -461,7 +527,9 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
                          .normalSlopeVariance       = reliefOf(m),
                          .pad1                      = 0.0f,
                          .specular2Texture          = gpuTexture(m.specular2Texture, scene, slots),
-                         .specular2RoughnessTexture = gpuTexture(m.specular2RoughnessTexture, scene, slots)});
+                         .specular2RoughnessTexture = gpuTexture(m.specular2RoughnessTexture, scene, slots),
+                         .emissive                  = glm::vec4(m.emissive, m.emitsFrontOnly ? 1.0f : 0.0f),
+                         .emissiveTexture           = gpuTexture(m.emissiveTexture, scene, slots)});
   r = alloc.createBuffer(m_parts, parts.size() * sizeof(shaderio::GpuPart), kTableUsage);
   if(r == VK_SUCCESS)
     r = alloc.createBuffer(m_materials, materials.size() * sizeof(shaderio::GpuMaterial), kTableUsage);
@@ -550,7 +618,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   // What the caller copies in: each vertex set and part's triangles where they were placed above, the
   // tables, and each image's levels
   uploads.clear();
-  uploads.reserve(scene.vertices.size() * 4 + scene.parts.size() + 3);
+  uploads.reserve(scene.vertices.size() * 4 + scene.parts.size() + 6);
   for(size_t v = 0; v < scene.vertices.size(); ++v) {
     const scene::Vertices& set = scene.vertices[v];
     uploads.push_back({m_positions.buffer, VkDeviceSize(vertexOffset[v] * sizeof(glm::vec3)), bytesOf(set.positions)});
@@ -563,9 +631,30 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   }
   for(size_t p = 0; p < scene.parts.size(); ++p)
     uploads.push_back({m_indices.buffer, VkDeviceSize(indexOffset[p] * sizeof(uint32_t)), bytesOf(scene.parts[p].indices)});
+  if(settles()) {
+    uploads.push_back({m_settleChainBuffer.buffer, 0, bytesOf(settle.chains)});
+    uploads.push_back({m_settleDynamics.buffer, 0, bytesOf(settle.dynamics)});
+    for(nvvk::Buffer* points : {&m_settlePosition, &m_settlePrevious, &m_settleInitial})
+      uploads.push_back({points->buffer, 0, bytesOf(settle.position)});
+    uploads.push_back({m_settleRest.buffer, 0, bytesOf(settle.rest)});
+    uploads.push_back({m_settleCageOf.buffer, 0, bytesOf(settle.cageOf)});
+    uploads.push_back({m_settleCage.buffer, 0, bytesOf(settle.cage)});
+    uploads.push_back({m_settleRestCage.buffer, 0, bytesOf(settle.cage)});
+    uploads.push_back({m_ribbonStrands.buffer, 0, bytesOf(settle.strands)});
+    uploads.push_back({m_ribbonSets.buffer, 0, bytesOf(settle.sets)});
+    uploads.push_back({m_ribbonPointCage.buffer, 0, bytesOf(settle.pointCage)});
+    uploads.push_back({m_ribbonHalfWidth.buffer, 0, bytesOf(settle.halfWidth)});
+    uploads.push_back({m_ribbonShift.buffer, 0, bytesOf(settle.shift)});
+  }
   uploads.push_back({m_instances.buffer, 0, bytesOf(instances)});
   uploads.push_back({m_parts.buffer, 0, bytesOf(parts)});
   uploads.push_back({m_materials.buffer, 0, bytesOf(materials)});
+  if(!lights.lights.empty())
+    uploads.push_back({m_lights.buffer, 0, bytesOf(lights.lights)});
+  if(!lights.emitters.empty()) {
+    uploads.push_back({m_emitters.buffer, 0, bytesOf(lights.emitters)});
+    uploads.push_back({m_instanceEmitters.buffer, 0, bytesOf(lights.instanceEmitters)});
+  }
   for(size_t slot = 0; slot < kept.size(); ++slot) {
     const scene::Image& image  = *scene.images[kept[slot]];
     const VkExtent3D    block  = vkuFormatTexelBlockExtent(VkFormat(image.format));
@@ -582,11 +671,14 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
                          .blockBytes = vkuFormatTexelBlockSize(VkFormat(image.format))});
   }
 
-  m_stats.triangles = scene.placedTriangleCount();
-  m_stats.parts     = uint32_t(scene.parts.size());
-  m_stats.blases    = uint32_t(m_blases.size());
-  m_stats.instances = uint32_t(instances.size());
-  m_stats.textures  = uint32_t(kept.size());
+  m_stats.triangles       = scene.placedTriangleCount();
+  m_stats.parts           = uint32_t(scene.parts.size());
+  m_stats.blases          = uint32_t(m_blases.size());
+  m_stats.instances       = uint32_t(instances.size());
+  m_stats.textures        = uint32_t(kept.size());
+  m_stats.lights          = m_lightCount;
+  m_stats.emitters        = m_emitterCount;
+  m_stats.settlingStrands = m_settleChains;
   for(const size_t i : kept)
     for(const std::vector<std::byte>& level : scene.images[i]->levels)
       m_stats.textureBytes += level.size();
@@ -628,9 +720,77 @@ void GpuScene::recordBuilds(VkCommandBuffer cmd) {
 }
 
 void GpuScene::built(double buildMs) {
-  m_alloc->destroyBuffer(m_scratch);
+  if(settles()) {
+    // what builds the settling strands' BLASes again, and the TLAS over them, kept
+    for(const uint32_t b : m_pending->settlingBlases)
+      m_settleBlasBuilds.emplace_back(b, std::move(m_pending->blasBuilds[b]));
+    m_tlasBuild = std::move(m_pending->tlasBuild);
+  } else
+    m_alloc->destroyBuffer(m_scratch);
   m_pending.reset();
   m_stats.buildMs = buildMs;
+}
+
+std::vector<nvvk::Buffer*> GpuScene::settleBuffers() {
+  return {&m_settleChainBuffer, &m_settleDynamics,  &m_settlePosition,  &m_settlePrevious, &m_settleInitial,
+          &m_settleRest,        &m_settleCageOf,    &m_settleCage,      &m_settleRestCage, &m_ribbonStrands,
+          &m_ribbonSets,        &m_ribbonPointCage, &m_ribbonHalfWidth, &m_ribbonShift};
+}
+
+shaderio::SettlePush GpuScene::settlePush() const {
+  return {.chains     = m_settleChainBuffer.address,
+          .dynamics   = m_settleDynamics.address,
+          .position   = m_settlePosition.address,
+          .previous   = m_settlePrevious.address,
+          .rest       = m_settleRest.address,
+          .cageOf     = m_settleCageOf.address,
+          .cage       = m_settleCage.address,
+          .parts      = m_parts.address,
+          .chainCount = m_settleChains};
+}
+
+shaderio::RibbonPush GpuScene::ribbonPush() const {
+  return {.strands     = m_ribbonStrands.address,
+          .sets        = m_ribbonSets.address,
+          .cage        = m_settleCage.address,
+          .pointCage   = m_ribbonPointCage.address,
+          .halfWidth   = m_ribbonHalfWidth.address,
+          .shift       = m_ribbonShift.address,
+          .positions   = m_positions.address,
+          .normals     = m_normals.address,
+          .strandCount = m_ribbonStrandCount};
+}
+
+void GpuScene::recordSettleReset(VkCommandBuffer cmd) {
+  // after the frames before it have read them
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  const auto copy = [&](const nvvk::Buffer& from, const nvvk::Buffer& to) {
+    const VkBufferCopy region{.size = from.bufferSize};
+    vkCmdCopyBuffer(cmd, from.buffer, to.buffer, 1, &region);
+  };
+  copy(m_settleInitial, m_settlePosition);
+  copy(m_settleInitial, m_settlePrevious);
+  copy(m_settleRestCage, m_settleCage);
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+}
+
+void GpuScene::recordSettleBuild(VkCommandBuffer cmd) {
+  // the ribbons as written, for the builds to read; the last frame's reads of the structures done
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
+                VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR
+                    | VK_ACCESS_2_SHADER_READ_BIT);
+  for(auto& [blas, build] : m_settleBlasBuilds) {
+    build.cmdBuildAccelerationStructure(cmd, m_blases[blas].accel, m_scratch.address);
+    buildToBuildBarrier(cmd);
+  }
+  m_tlasBuild.cmdBuildAccelerationStructure(cmd, m_tlas.accel, m_scratch.address);
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT);
 }
 
 }  // namespace fv::render

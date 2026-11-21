@@ -107,6 +107,16 @@ float handoffShare(uint32_t samples, uint32_t end) {
 
 // A scene smaller than this (in scene units) has its ground's fade disk made for this size
 constexpr float kMinSceneRadius = 1e-3f;
+// Strand hair settling (its small step, shaderio::kSettleStep): how long it settles for, seconds of
+// its own time, by which its damping has brought a 60 cm strand held out level to rest
+// (strand_settle_test); and the steps a frame takes of it, out of sight until the last: about a
+// millisecond of the GPU each for 7TEST's 17,000 guides, so 15 frames of under 10 ms of it. Drawn as it
+// fell, its BLASes refitted each frame, 7TEST's frames took ten times the settle's own GPU time.
+constexpr double   kSettleSeconds     = 4.0;
+constexpr uint32_t kSettleStepsAFrame = 64;
+// A settle's time, added up a frame's steps at a time, has run its kSettleSeconds within this many
+// seconds: its rounding, far below a step's
+constexpr double kSettleEndSlack = 1e-9;
 constexpr VkBuildAccelerationStructureFlagsKHR kTlasBuildFlags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
 
 // A TLAS with nothing in it, for the frames before a scene: the pass then draws only the
@@ -188,6 +198,8 @@ std::string Renderer::init(Device& device) {
        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pipelineStarted).count());
   if(std::string error = m_develop.init(dev); !error.empty())
     return error;
+  if(std::string error = m_strandSettle.init(device); !error.empty())
+    return error;
   if(std::string error = m_timer.init(device); !error.empty())
     return error;
   if(std::string error = m_dlssTimer.init(device); !error.empty())
@@ -242,6 +254,7 @@ void Renderer::deinit() {
   m_pathTraceDlss.deinit();
   m_pathTraceStill.deinit();
   m_develop.deinit();
+  m_strandSettle.deinit();
   m_timer.deinit();
   m_dlssTimer.deinit();
   m_alloc  = nullptr;
@@ -255,6 +268,11 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
   m_scene       = std::move(scene);
   m_sceneWait   = ready;
   m_sceneBounds = bounds;
+  // its strand hair is drawn as styled: it settles from there, if it settles at all
+  m_settledSeconds = 0.0;
+  m_settleOn       = m_settings.settleHair;
+  m_settleDone     = !m_settleOn || !m_scene || !m_scene->settles();
+  m_settleStarted  = std::chrono::steady_clock::now();
   lightChanged(true);
 }
 
@@ -381,6 +399,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   m_dlssTimer.poll();
   if(m_stillStarted)
     m_still.poll();
+  recordSettle(cmd);
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
   const bool moving     = std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
@@ -420,6 +439,53 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                                     .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                                     .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT});
   return m_output.image;
+}
+
+void Renderer::recordSettle(VkCommandBuffer cmd) {
+  if(!hasScene() || !m_scene->settles())
+    return;
+  m_strandSettle.poll();
+  // the last settle's times, once the GPU's are read back
+  if(m_settleLog && m_strandSettle.drawnTimed()) {
+    m_settleLog = false;
+    LOGI("Renderer: %u strands settled in %.1f s, %u frames; on the GPU, %s\n", m_scene->stats().settlingStrands,
+         m_settleSeconds, m_settleFrames, m_strandSettle.times().c_str());
+  }
+  // turned on, it settles anew from as drawn; off, it goes back there
+  const bool on = m_settings.settleHair;
+  if(on != m_settleOn) {
+    m_settleOn       = on;
+    m_settledSeconds = 0.0;
+    m_settleDone     = false;
+    m_settleStarted  = std::chrono::steady_clock::now();
+  } else if(m_settleDone)
+    return;
+  const bool fresh = m_settledSeconds == 0.0;
+  if(fresh) {
+    m_strandSettle.resetTimes();
+    m_settleFrames = 0;
+  }
+  ++m_settleFrames;
+  const float ground = m_stage.surroundings.ground.mode != scene::Ground::Mode::Off ? m_sceneBounds.min.y : shaderio::kNoGround;
+  if(!on) {
+    m_strandSettle.record(cmd, *m_scene, 0, 0.0f, ground, true, true);
+    m_settleDone = true;
+    lightChanged(false);
+    return;
+  }
+  // this frame's steps, its ground the stage's, from as drawn on the first (a scene just built is);
+  // drawn on the last, its BLASes built anew
+  const double left = kSettleSeconds - m_settledSeconds;
+  const auto steps = uint32_t(std::clamp(std::ceil(left / double(shaderio::kSettleStep)), 1.0, double(kSettleStepsAFrame)));
+  m_settledSeconds += double(steps) * double(shaderio::kSettleStep);
+  m_settleDone = m_settledSeconds >= kSettleSeconds - kSettleEndSlack;
+  m_strandSettle.record(cmd, *m_scene, steps, shaderio::kSettleStep, ground, fresh, m_settleDone);
+  // the view as drawn is about to change: the moving view's frames, not samples of a still it drops
+  lightChanged(false);
+  if(m_settleDone) {
+    m_settleSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_settleStarted).count();
+    m_settleLog     = true;
+  }
 }
 
 void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
@@ -780,8 +846,13 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .focusDistance =
           std::max(lens.focus == scene::Lens::Focus::Target ? glm::distance(m_stage.view.target, m_stage.view.eye) : lens.focusDistanceM,
                    scene::Lens::kNearestFocusM),
-      .blades        = uint32_t(std::clamp(lens.blades, 0, scene::Lens::kMostBlades)),
-      .bladeRotation = lens.bladeRotationDeg * scene::kDegree,
+      .blades           = uint32_t(std::clamp(lens.blades, 0, scene::Lens::kMostBlades)),
+      .bladeRotation    = lens.bladeRotationDeg * scene::kDegree,
+      .lightCount       = hasScene ? m_scene->lightCount() : 0,
+      .emitterCount     = hasScene ? m_scene->emitterCount() : 0,
+      .lights           = hasScene ? m_scene->lights() : 0,
+      .emitters         = hasScene ? m_scene->emitters() : 0,
+      .instanceEmitters = hasScene ? m_scene->instanceEmitters() : 0,
   };
 }
 

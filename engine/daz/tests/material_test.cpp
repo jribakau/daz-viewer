@@ -78,3 +78,36 @@ TEST(DazMaterial, AnImageIsItsFileOrWhereALayeredImageIsToCompositeIt) {
   EXPECT_FALSE(fv::daz::libraryImage("#Off", *file));
   EXPECT_FALSE(fv::daz::libraryImage("#Missing", *file));
 }
+
+TEST(DazMaterial, OmniHairsColourIsWhatALockOfItsMelaninAndDyeShows) {
+  const auto file    = parsed(R"({"material_library": [
+    {"id": "Undyed", "extra": [{"type": "studio_material_channels", "channels": [
+      {"channel": {"id": "Melanin", "value": 0.5}}, {"channel": {"id": "Melanin Redness", "value": 0.5}},
+      {"channel": {"id": "Diffuse Strength", "value": 1}},
+      {"channel": {"id": "Hair Root Color", "value": [1, 1, 1]}}, {"channel": {"id": "Hair Tip Color", "value": [1, 1, 1]}}]}]},
+    {"id": "Blond", "extra": [{"type": "studio_material_channels", "channels": [
+      {"channel": {"id": "Melanin", "value": 0.5}}, {"channel": {"id": "Diffuse Strength", "value": 0}},
+      {"channel": {"id": "Hair Root Color", "value": [0, 0, 0]}}, {"channel": {"id": "Hair Tip Color", "value": [1, 1, 1]}}]}]},
+    {"id": "Brick", "extra": [{"type": "studio_material_channels", "channels": [
+      {"channel": {"id": "Hair Root Color", "value": [0.2, 0.1, 0]}}, {"channel": {"id": "Hair Tip Color", "value": [0.4, 0.3, 0.2]}}]}]}]})");
+  const auto lowered = [&](std::string_view id) {
+    Channels channels;
+    channels.take(*file->entry(id, "material_library"), *file);
+    return lower(channels, std::string(id));
+  };
+  // undyed (white at full weight): half melanin, half red, a dark brown (Chiang's fit at its default roughness)
+  const auto undyed = lowered("Undyed");
+  ASSERT_TRUE(undyed.hair);
+  EXPECT_NEAR(undyed.material.baseColor.x, 0.050f, 0.001f);
+  EXPECT_NEAR(undyed.material.baseColor.y, 0.017f, 0.001f);
+  EXPECT_NEAR(undyed.material.baseColor.z, 0.002f, 0.001f);
+  // a dye of no weight leaves the melanin, root to tip, whatever its colours
+  const auto blond = lowered("Blond");
+  EXPECT_NEAR(glm::distance(blond.hair->at(0.0f), blond.hair->at(1.0f)), 0.0f, 1e-3f);
+  // a hair brick's colours are its colours, root to tip
+  const auto brick = lowered("Brick");
+  ASSERT_TRUE(brick.hair);
+  EXPECT_NEAR(glm::distance(brick.hair->at(0.0f), glm::vec3(0.2f, 0.1f, 0.0f)), 0.0f, 1e-6f);
+  EXPECT_NEAR(glm::distance(brick.hair->at(1.0f), glm::vec3(0.4f, 0.3f, 0.2f)), 0.0f, 1e-6f);
+  EXPECT_GE(brick.material.roughness, 0.35f);  // no sharper than a flat ribbon bears
+}

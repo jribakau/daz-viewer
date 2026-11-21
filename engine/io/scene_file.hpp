@@ -103,14 +103,31 @@ struct SceneProp {
   std::vector<PoseValue> pose;  ///< its bones' channels where they differ from how the figure loads
   /// Its dials the file sets (an expression, a body shape), by name, in the order of their names
   std::vector<std::pair<std::string, float>> morphs;
+  /// A DAZ figure's dForce is on (the file's `dforce`): its dForce hair settles under gravity, in
+  /// whatever mode the file names (settle, gpu)
+  bool dforce = false;
+
+  /// A light's (the file's `light`): shining down its -Z, a directional light's size from its radius
+  /// as the old renderer read it (scene::Light::directionalSize); none for a prop that isn't a light
+  std::optional<scene::Light> light;
+  /// A camera's (the file's `camera`): its lens, and how far ahead of it, down its -Z, the point it
+  /// orbits is
+  struct Camera {
+    scene::Lens lens;
+    float       targetDistance                  = 0.0f;  ///< metres
+    bool        operator==(const Camera&) const = default;
+  };
+  std::optional<Camera> camera;  ///< none for a prop that isn't a camera
 };
 
 /// What the native app takes from a Figure Viewer scene file (.fvscene) so far: its free view, what it
 /// changes of the look and the lighting, and its props. What else the file asks for that isn't drawn
 /// yet is listed in `notes`.
 struct SceneFile {
-  std::vector<SceneProp>           props;         ///< in the file's order
-  std::optional<scene::CameraView> view;          ///< the free view; none when the file has none
+  std::vector<SceneProp> props;  ///< in the file's order
+  int subdivision = 0;  ///< how many times its SubD figures are subdivided (the app's Subdivision); 0 when it doesn't say
+  /// The view: through the camera prop it looks through, else its free view; none when the file has neither
+  std::optional<scene::CameraView> view;
   Changes<scene::Look>             look;          ///< the exposure, the tone map and the grade
   Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
   std::vector<std::string>         notes;         ///< what isn't drawn yet, a line each, for the log
@@ -119,13 +136,15 @@ struct SceneFile {
   bool ok() const { return error.empty(); }
 };
 
-/// Reads a .fvscene (the app's src/lib/scene/sceneFile.ts): the view's free camera (`view.free`: its
-/// position, target and lens: its focal length and depth of field), the look (`raster`: the exposure, the tone map, the white
+/// Reads a .fvscene (the app's src/lib/scene/sceneFile.ts): the view, through the camera prop it looks
+/// through (`view.active`) or its free camera (`view.free`: its position, target and lens: its focal
+/// length and depth of field), kept upright, the look (`raster`: the exposure, the tone map, the white
 /// balance and the grade, the app's warmth taken into the white balance) and the lighting
 /// (`lighting`: the environment and the sun; `raster.ground`). An HDR environment's file (`lighting.hdri`)
 /// is found where it says, or by its name beside the scene file or in an `hdri` folder there; the
 /// studio stands in for one that isn't. Its props (`props`) are listed with their transforms through
-/// their parents and their files; a file that has moved with the scene is found (findMoved).
+/// their parents and their files (a file that has moved with the scene is found: findMoved), a light's
+/// light and a camera's lens.
 [[nodiscard]] SceneFile readSceneFile(const std::filesystem::path& path);
 
 /// A file a scene file in `folder` names (`named`, UTF-8), as it was saved: where it says (beside the

@@ -67,16 +67,64 @@ struct MaterialImages {
   std::optional<std::string> baseColor;  ///< sRGB
   std::optional<std::string> opacity;    ///< grey: into the base colour's alpha
   std::optional<std::string> normal;     ///< linear, tangent space
+  std::optional<std::string> emissive;   ///< sRGB
+};
+
+/// An Iray emitter's light given as a flux (Luminance Units lm, or W at its Luminous Efficacy), which
+/// its surface's area spreads: the loader makes it the material's emissive, a luminance of the flux
+/// over pi times the area of each side it gives off from, once it knows that area (emissiveOf)
+struct EmittedFlux {
+  glm::vec3 color  = glm::vec3(1.0f);  ///< its Emission Color times its temperature's blackbody
+  double    lumens = 0.0;
+};
+
+/// The emissive of a material that gives off `flux` from a surface of `areaM2` square metres, off one
+/// side or both: in the scene's light (kScenePerNit)
+glm::vec3 emissiveOf(const EmittedFlux& flux, double areaM2, bool frontOnly);
+
+/// Perlin's bias then gain of `t` (0 to 1), as DAZ's hair settings blend root to tip; 0.5 leaves it
+float biasGain(float t, float bias, float gain);
+
+/// A hair's colour from root to tip: the hair bricks' Hair Root and Tip Color, blended by their Root
+/// To Tip Bias and Gain (Perlin's bias and gain, as the old renderer blends them). OmniHair's are a dye
+/// mixed with its melanin, as Iray's OmniHairBase.mdl mixes their absorptions; its colour is then the
+/// one a dense lock of the fibres shows (Chiang et al. 2016's fit; the old renderer's swatch).
+struct HairBlend {
+  /// OmniHair's fibre: its melanin's absorption, how much melanin there is (0 to 1), its dye's weight
+  /// (Diffuse Strength), and the azimuthal roughness the colour fit is read at
+  struct Melanin {
+    glm::vec3 absorption = glm::vec3(0.0f);
+    float     amount     = 0.0f;
+    float     dyeWeight  = 0.0f;
+    float     roughness  = 0.0f;
+  };
+
+  glm::vec3              root = glm::vec3(1.0f);
+  glm::vec3              tip  = glm::vec3(1.0f);
+  float                  bias = 0.5f;
+  float                  gain = 0.5f;
+  std::optional<Melanin> melanin;  ///< OmniHair's; none for a brick whose colours are its colours
+
+  /// Its colour `along` its strand, 0 at the root and 1 at the tip, linear
+  glm::vec3 at(float along) const;
+  /// The colour a dye of `dye` shows on this hair: the dye itself without melanin
+  glm::vec3 dyed(const glm::vec3& dye) const;
 };
 
 /// A material as the renderer has one, from DAZ's channels (Iray Uber's and PBRSkin's, which share
 /// their names), and the images it reads, the textures left for the loader to point at them. So far
 /// its base colour and cut-out opacity, metallic weight, the roughness of its main reflection, its
-/// normal map; a surface that refracts (a cornea, the eye's moisture, a tear) is drawn clear, as the
-/// renderer has no refraction yet.
+/// normal map, a hair's colours root to tip, and the light it gives off (Iray's emission: its luminance
+/// in the scene's light, its colour times its temperature's blackbody; one without a luminance a plain
+/// glow of its colour, one of 0 off); a surface that refracts (a cornea, the eye's moisture, a tear) is
+/// drawn clear, as the renderer has no refraction yet.
 struct Lowered {
-  scene::Material material;
-  MaterialImages  images;
+  scene::Material            material;
+  MaterialImages             images;
+  std::optional<EmittedFlux> flux;  ///< an emitter's light given as a flux: its emissive is left for the loader
+  /// A hair's colours, which a strand hair's ribbons draw root to tip; the material's base colour is
+  /// their mean for anything else
+  std::optional<HairBlend> hair;
 };
 Lowered lower(const Channels& channels, std::string name);
 

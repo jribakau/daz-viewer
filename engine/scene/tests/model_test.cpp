@@ -121,6 +121,30 @@ TEST(Model, WhatItCantPoseOrDrawIsNamed) {
   Model badPlacement              = skinnedAndRigid();
   badPlacement.placements[0].node = 9;
   EXPECT_NE(badPlacement.firstProblem().find("node 9"), std::string::npos) << badPlacement.firstProblem();
+
+  Model badLight  = skinnedAndRigid();
+  badLight.lights = {{.node = 7}};
+  EXPECT_NE(badLight.firstProblem().find("node 7"), std::string::npos) << badLight.firstProblem();
+}
+
+TEST(Model, ALightStandsWhereItsNodeIsPosedAndShinesDownItsMinusZ) {
+  Model model  = skinnedAndRigid();
+  model.lights = {{.light = {.type = fv::scene::Light::Type::Spot, .intensity = 20.0f}, .node = 1}};
+  // the joint turned a quarter turn about +Y: its -Z toward -X
+  const fv::scene::NodePose pose = {model.nodes[0].local, glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 1, 0))};
+  RenderScene scene;
+  flatten(model, pose, moved({0, 0, 5}), scene);
+  ASSERT_EQ(scene.lights.size(), 1u);
+  EXPECT_EQ(scene.lights[0].light, model.lights[0].light);
+  expectNear(scene.lights[0].position, {0, 1, 5});
+  expectNear(scene.lights[0].direction, {-1, 0, 0});
+  // scaled, it still points one unit long; scaled to nothing, it points nowhere and is left out
+  RenderScene scaled;
+  flatten(model, {}, glm::scale(glm::mat4(1.0f), glm::vec3(3.0f)), scaled);
+  expectNear(scaled.lights[0].direction, {0, 0, -1});
+  RenderScene none;
+  flatten(model, {}, glm::scale(glm::mat4(1.0f), glm::vec3(0.0f)), none);
+  EXPECT_TRUE(none.lights.empty());
 }
 
 TEST(Model, ItsImagesAreSharedOnceAndItsMaterialsReadThemWhereTheyLand) {

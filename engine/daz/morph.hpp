@@ -26,6 +26,7 @@ struct MorphDial {
   float                                  value = 0.0f;     ///< its own, until something sets it
   std::optional<std::pair<float, float>> limits;           ///< what its value is clamped to; none when it isn't
   uint32_t                               vertexCount = 0;  ///< the mesh its deltas are for; 0 for a controller
+  std::string                            hdFile;  ///< the library path of its HD detail (a .dhdm), when it has one
 };
 
 /// What a figure's Morphs folders hold, read once: each dial, and the formulas their files bring

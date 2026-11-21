@@ -19,10 +19,15 @@ namespace fv::render {
 ///
 /// The part table is laid out BLAS by BLAS: a hit's entry in it is its instance's custom index plus
 /// the hit's geometry index.
+///
+/// A settling strand set's parts (RenderScene::settling) have a BLAS of their own, which is built
+/// again once they have settled, and which the strands' collisions don't see (shaders/strand_settle.h's
+/// masks).
 struct BlasLayout {
   struct Blas {
-    std::vector<uint32_t> parts;           ///< scene parts, one geometry each, in this order
-    uint32_t              firstEntry = 0;  ///< where its parts start in `entries`
+    std::vector<uint32_t> parts;               ///< scene parts, one geometry each, in this order
+    uint32_t              firstEntry = 0;      ///< where its parts start in `entries`
+    bool                  settles    = false;  ///< its parts are a settling strand set's
   };
   struct Instance {
     uint32_t  blas    = 0;
