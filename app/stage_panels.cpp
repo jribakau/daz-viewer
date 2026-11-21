@@ -57,6 +57,10 @@ const Range      kSaturation{.min = 0.0, .max = 2.0, .step = 0.01};
 const Range      kVibrance{.min = -1.0, .max = 1.0, .step = 0.01};
 // past half, the corners go black
 const Range kVignette{.min = 0.0, .max = 0.5, .step = 0.01};
+// local exposure's lift and hold, and the star's share of the glow: 0 off to 1, the old app's steps
+const Range kAmount{.min = 0.0, .max = 1.0, .step = 0.05};
+// bloom's share of the light, to the most the renderer takes
+const Range kBloom{.min = 0.0, .max = Look::kMostBloom, .step = 0.005, .decimals = 3};
 // the light presets' buttons to a row, as wide as the panel's sliders keep it
 constexpr int kPresetColumns = 3;
 // where the last HDR image was chosen from, for the next (QSettings)
@@ -305,18 +309,20 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
   QStringList bladeChoices{tr("Round")};
   for(const int blades : kBladeCounts)
     bladeChoices << tr("%1 blades").arg(blades);
+  // the blades shape the bokeh, and bloom's star without depth of field too
+  const auto shaped = [dof, look] { return dof() || (look().bloom > 0.0f && look().bloomStar > 0.0f); };
   m_controls.choice(
-      depth, tr("Blades"), tr("The aperture's shape, which out-of-focus highlights take"), bladeChoices,
+      depth, tr("Blades"), tr("The aperture's shape, which out-of-focus highlights take, and bloom's star its spikes"), bladeChoices,
       [lensNow] {
         const auto found = std::ranges::find(kBladeCounts, lensNow().blades);
         return found == std::end(kBladeCounts) ? 0 : 1 + int(found - std::begin(kBladeCounts));
       },
-      setLens([](Lens& l, int i) { l.blades = i == 0 ? 0 : kBladeCounts[size_t(i - 1)]; }), dof);
+      setLens([](Lens& l, int i) { l.blades = i == 0 ? 0 : kBladeCounts[size_t(i - 1)]; }), shaped);
   m_controls.slider(
       depth, tr("Blade rotation"), tr("The aperture's turn: where its corners point"), kBladeRotation,
       [lensNow] { return double(lensNow().bladeRotationDeg); },
       setLens([](Lens& l, double deg) { l.bladeRotationDeg = float(deg); }),
-      [lensNow, dof] { return dof() && lensNow().blades > 0; });
+      [lensNow, shaped] { return shaped() && lensNow().blades > 0; });
 
   QFormLayout* exposure = addSection(column, tr("Exposure"), QStringLiteral("camera.exposure"));
   m_controls.slider(
@@ -347,6 +353,19 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
       image, tr("Contrast"), tr("About mid grey, after the tone map: 1 as it is"), kContrast,
       [look] { return double(look().contrast); }, setLook([](Look& l, double v) { l.contrast = float(v); }));
   m_controls.slider(
+      image, tr("Lift shadows"),
+      tr("Local exposure: dark regions of the frame brought up toward mid grey, each as a whole, as a photographer "
+         "dodges a print, so a figure in a dark room reads without the lamp beside her blowing out. A region ends "
+         "where the light jumps, so no halo forms round an edge, and its texture keeps its contrast; mid-tones stay. "
+         "Lifted shadows show their noise more. 0 is off."),
+      kAmount, [look] { return double(look().liftShadows); }, setLook([](Look& l, double v) { l.liftShadows = float(v); }));
+  m_controls.slider(
+      image, tr("Hold highlights"),
+      tr("Local exposure: bright regions of the frame brought down toward mid grey, each as a whole, as a photographer "
+         "burns in a print: a lit wall, a window, a lamp's shade. Mid-tones stay. 0 is off."),
+      kAmount, [look] { return double(look().holdHighlights); },
+      setLook([](Look& l, double v) { l.holdHighlights = float(v); }));
+  m_controls.slider(
       image, tr("Saturation"), tr("0 is black and white, 1 as it is. Each colour keeps its brightness."), kSaturation,
       [look] { return double(look().saturation); }, setLook([](Look& l, double v) { l.saturation = float(v); }));
   m_controls.slider(
@@ -356,6 +375,17 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
   m_controls.slider(
       image, tr("Vignette"), tr("How much the corners darken, as an old lens's do: of the frame, when there is one"),
       kVignette, [look] { return double(look().vignette); }, setLook([](Look& l, double v) { l.vignette = float(v); }));
+  m_controls.slider(
+      image, tr("Bloom"),
+      tr("A glow round bright light, as a lens's glass scatters it: the share of the frame's light it moves into the "
+         "glow, so a lamp seen head-on glows strongly and the rest of the frame barely changes. 0 is off."),
+      kBloom, [look] { return double(look().bloom); }, setLook([](Look& l, double v) { l.bloom = float(v); }));
+  m_controls.slider(
+      image, tr("Star"),
+      tr("Of the glow, the share drawn as spikes across the aperture's blades (Depth of field › Blades): as many "
+         "spikes as blades when even, twice as many when odd. None with a round aperture."),
+      kAmount, [look] { return double(look().bloomStar); }, setLook([](Look& l, double v) { l.bloomStar = float(v); }),
+      [look] { return look().bloom > 0.0f; });
 
   addReset(column, this, tr("The lens, the exposure and the image as they start"), [this] {
     m_session.setLook({});

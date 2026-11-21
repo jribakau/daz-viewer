@@ -39,6 +39,15 @@ inline VkWriteDescriptorSet storageImage(uint32_t binding, const VkDescriptorIma
           .pImageInfo      = info};
 }
 
+/// A pass's write of an image it samples (its info's sampler), at `binding`
+inline VkWriteDescriptorSet sampledImage(uint32_t binding, const VkDescriptorImageInfo* info) {
+  return {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+          .dstBinding      = binding,
+          .descriptorCount = 1,
+          .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+          .pImageInfo      = info};
+}
+
 /// An image as Ray Reconstruction takes it
 inline RayReconstruction::Image rrImage(const nvvk::Image& image) {
   return {.image = image.image, .view = image.descriptor.imageView, .format = image.format};

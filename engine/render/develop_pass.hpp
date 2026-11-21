@@ -1,6 +1,9 @@
 #pragma once
 
+#include "engine/render/bloom_pass.hpp"
 #include "engine/render/compute_pipeline.hpp"
+#include "engine/render/gpu_timer.hpp"
+#include "engine/render/local_exposure_pass.hpp"
 #include "engine/scene/look.hpp"
 
 #include <glm/glm.hpp>
@@ -10,39 +13,64 @@
 
 namespace fv::render {
 
+class Device;
+
 /// The rows of the matrix the develop pass takes the light through before the tone map: the look's
 /// exposure, as its tone map takes it, and its white balance and tint, as the old renderer's
 /// (nvpro_core2's getColorCorrectionMatrix, CMCCAT2000): a light of the white balance's colour comes out
 /// grey, and at 6500 K with no tint the matrix is the exposure alone.
 std::array<glm::vec3, 3> developInputRows(const scene::Look& look);
 
-/// The develop pass (shaders/develop.slang): the frame's light into its picture, through the look's
-/// exposure, white balance and tone map, sRGB's encoding, the grade after it (contrast, saturation,
-/// vibrance, a vignette over the frame), and the frame guide over that. The light is the
-/// accumulation's, Ray Reconstruction's, or a blend of the two.
+/// The develop pass (shaders/develop.slang): the frame's light into its picture, in the old renderer's
+/// order: a share of the light moved into a lens's glow and star (the look's bloom, BloomPass), each
+/// region's level evened (its local exposure, LocalExposurePass), the look's exposure, white balance
+/// and tone map, sRGB's encoding, the grade after it (contrast, saturation, vibrance, a vignette over
+/// the frame), and the frame guide over that. The light is the accumulation's, Ray Reconstruction's,
+/// or a blend of the two: the moving view and the still are developed alike, and the look acts on the
+/// light as it is, so a change of it never traces anything again.
 class DevelopPass {
 public:
-  /// What one dispatch reads and writes
+  /// What one frame's develop reads and writes
   struct Inputs {
-    VkImageView light   = VK_NULL_HANDLE;  ///< scene light, linear RGBA32F, in VK_IMAGE_LAYOUT_GENERAL
+    VkImageView light = VK_NULL_HANDLE;  ///< scene light, linear RGBA32F, sampled and storage, in VK_IMAGE_LAYOUT_GENERAL
     VkImageView picture = VK_NULL_HANDLE;  ///< what the frame shows, in VK_IMAGE_LAYOUT_GENERAL
-    VkImageView denoised = VK_NULL_HANDLE;  ///< Ray Reconstruction's light, the picture's size, in VK_IMAGE_LAYOUT_GENERAL
-    float       lightShare = 1.0f;          ///< how much of the light is `light`'s (1), the rest `denoised`'s
-    VkExtent2D  extent     = {};            ///< both images' size
+    /// Ray Reconstruction's light, the picture's size, sampled and storage, in VK_IMAGE_LAYOUT_GENERAL
+    VkImageView denoised   = VK_NULL_HANDLE;
+    float       lightShare = 1.0f;  ///< how much of the light is `light`'s (1), the rest `denoised`'s
+    VkExtent2D  extent     = {};    ///< both images' size
     scene::Look look;
-    glm::vec4   frameRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);  ///< the frame guide's (scene::Framing::rect)
+    glm::vec4   frameRect     = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);  ///< the frame guide's (scene::Framing::rect)
+    int         blades        = 0;     ///< the aperture's (scene::Lens::blades): bloom's star crosses its edges
+    float       bladeRotation = 0.0f;  ///< its first corner, radians from the picture's right toward its top
   };
 
-  /// @return what went wrong, for the user; empty on success
-  [[nodiscard]] std::string init(VkDevice device);
-  void                      deinit() { m_pipeline.deinit(); }
+  DevelopPass()                              = default;
+  DevelopPass(const DevelopPass&)            = delete;
+  DevelopPass& operator=(const DevelopPass&) = delete;
+  ~DevelopPass() { deinit(); }
 
-  /// Records the dispatch. The caller makes the light's writes visible to compute shaders and the
-  /// picture writable before it, and waits for the picture's writes after it.
-  void record(VkCommandBuffer cmd, const Inputs& in) const;
+  /// @return what went wrong, for the user; empty on success
+  [[nodiscard]] std::string init(Device& device);
+  void                      deinit();
+
+  /// Records the frame's develop: bloom and local exposure where the look has them, then the picture.
+  /// The caller makes the light's writes visible to compute shaders and the picture writable before
+  /// it, and waits for the picture's writes after it.
+  void record(VkCommandBuffer cmd, const Inputs& in);
+
+  /// Starts the GPU's times over, for a still starting
+  void resetTimes();
+  /// The GPU's mean times a frame since resetTimes(), for the log: the picture's, and bloom's and local
+  /// exposure's where they drew
+  std::string times() const;
 
 private:
-  ComputePipeline m_pipeline;
+  Device*           m_device  = nullptr;
+  VkSampler         m_sampler = VK_NULL_HANDLE;  ///< the light and the glow read linearly, clamped to the edge
+  ComputePipeline   m_pipeline;
+  BloomPass         m_bloom;
+  LocalExposurePass m_localExposure;
+  GpuTimer          m_timer, m_bloomTimer, m_localExposureTimer;
 };
 
 }  // namespace fv::render

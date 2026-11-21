@@ -16,3 +16,13 @@ TEST(Look, OnlyAcesTakesTheExposureOverThreesDivisor) {
   EXPECT_FLOAT_EQ(Look({.toneMap = Look::ToneMap::Neutral, .exposure = 0.65f}).toneMapExposure(), 0.65f);
   EXPECT_FLOAT_EQ(Look({.toneMap = Look::ToneMap::Aces, .exposure = 0.65f}).toneMapExposure(), 0.65f / 0.6f);
 }
+
+// Bloom and local exposure are off until asked for: the picture as it is
+TEST(Look, NeitherBloomsNorEvensItsRegionsByDefault) {
+  const Look look;
+  EXPECT_EQ(look.bloom, 0.0f);
+  EXPECT_EQ(look.bloomStar, 0.0f);
+  EXPECT_EQ(look.liftShadows, 0.0f);
+  EXPECT_EQ(look.holdHighlights, 0.0f);
+  EXPECT_NE(look, Look{.bloom = 0.1f});  // a look's bloom is part of it
+}

@@ -15,7 +15,8 @@ std::string ComputePipeline::init(VkDevice                                      
                                   std::span<const VkDescriptorSetLayoutBinding> bindings,
                                   uint32_t                                      pushSize,
                                   std::span<const uint32_t>                     spirv,
-                                  std::span<const VkDescriptorSetLayout>        moreSets) {
+                                  std::span<const VkDescriptorSetLayout>        moreSets,
+                                  const char*                                   entry) {
   m_device   = device;
   m_pushSize = pushSize;
 
@@ -54,7 +55,7 @@ std::string ComputePipeline::init(VkDevice                                      
       .stage  = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                  .pNext = &moduleInfo,
                  .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                 .pName = "main"},
+                 .pName = entry},
       .layout = m_pipelineLayout,
   };
   if(const VkResult r = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_pipeline); r != VK_SUCCESS)

@@ -50,10 +50,11 @@ fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp 
   DEPS fv_io nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
-set(FV_SHADERS render/shaders/develop.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang
-  render/shaders/path_trace_still.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang
-  render/shaders/strand_settle.slang)
-set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h render/shaders/display.h.slang render/shaders/shader_io.h
+set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/shaders/local_exposure.slang
+  render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang
+  render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
+set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h
+  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/local_exposure.h render/shaders/shader_io.h
   render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
@@ -67,6 +68,7 @@ source_group("Shaders/SPIR-V" FILES ${FV_SPIRV_HEADERS})
 fv_module(render
   SOURCES
     render/blas_layout.cpp render/blas_layout.hpp
+    render/bloom_pass.cpp render/bloom_pass.hpp
     render/compute_pipeline.cpp render/compute_pipeline.hpp
     render/develop_pass.cpp render/develop_pass.hpp
     render/device.cpp render/device.hpp
@@ -74,6 +76,7 @@ fv_module(render
     render/gpu_scene.cpp render/gpu_scene.hpp
     render/gpu_timer.cpp render/gpu_timer.hpp
     render/jitter.hpp
+    render/local_exposure_pass.cpp render/local_exposure_pass.hpp
     render/path_trace_pass.cpp render/path_trace_pass.hpp
     render/ray_reconstruction.cpp render/ray_reconstruction.hpp
     render/readback.cpp render/readback.hpp
@@ -99,7 +102,8 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
   render/tests/readback_test.cpp
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp
-  render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp DEPS fv_render)
+  render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp render/tests/bloom_test.cpp render/tests/local_exposure_test.cpp
+  DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones
 # inflated by nvpro_core2's zlib-ng), and what they hold as the scene's models

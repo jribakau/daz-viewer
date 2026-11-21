@@ -209,6 +209,11 @@ void readLook(const Json& file, SceneFile& out) {
   readGrade(*raster, "contrast", &Look::contrast, 0.0f, kMostGrade);
   readGrade(*raster, "saturation", &Look::saturation, 0.0f, kMostGrade);
   readGrade(*raster, "vignette", &Look::vignette, -1.0f, 1.0f);
+  // bloom and local exposure (lift shadows, hold highlights), as the app's Image section had them
+  readGrade(*raster, "bloom", &Look::bloom, 0.0f, Look::kMostBloom);
+  readGrade(*raster, "star", &Look::bloomStar, 0.0f, 1.0f);
+  readGrade(*raster, "localShadows", &Look::liftShadows, 0.0f, 1.0f);
+  readGrade(*raster, "localHighlights", &Look::holdHighlights, 0.0f, 1.0f);
   if(const Json* grade = member(*raster, "grade")) {
     readGrade(*grade, "vibrance", &Look::vibrance, -1.0f, 1.0f);
     // warmth, the app's shift of the white balance on top of it in mireds, is in the white balance here
