@@ -70,7 +70,9 @@ struct GpuMaterial {
   GpuTexture specularColorTexture;  ///< rgb: times specularColor.rgb
   float      specular2;             ///< the second specular lobe's weight (scene::Material::specular2)
   float      specular2Roughness;    ///< and its roughness, perceptual
-  float      pad0;
+  /// The normal map's slopes' variance times its scale squared: its relief's own shadow (nvshaders'
+  /// bumpShadowing); -1 not known
+  float      normalSlopeVariance;
   float      pad1;
   GpuTexture specular2Texture;           ///< red: times specular2
   GpuTexture specular2RoughnessTexture;  ///< green: times specular2Roughness

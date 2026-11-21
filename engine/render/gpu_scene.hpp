@@ -23,6 +23,13 @@ class Device;
 ///              for one left out
 [[nodiscard]] bool stopsEveryRay(const scene::Material& material, const scene::RenderScene& scene, std::span<const int32_t> slots);
 
+/// The variance of a normal map's slopes along each axis, as the path tracer reads its texels (its
+/// swizzle, z made from x and y for two channels): how steep its relief is, which shadows itself
+/// toward grazing light (nvshaders' bumpShadowing; the old renderer's imageSlopeVariance). Measured
+/// on a grid of texels, or BC blocks, over its finest level.
+/// @return -1 for a format it can't read (the BSDF then guesses from the tilt alone)
+[[nodiscard]] float normalSlopeVariance(const scene::Image& image);
+
 /// A scene on the GPU: its vertices and triangles, the part table and materials the shaders read
 /// through buffer addresses, its acceleration structures laid out by layOutBlases, and its materials'
 /// textures in a set of their own (scene_textures.hpp).

@@ -33,6 +33,7 @@
 #include "nvshaders/hdr_env_sampling.h.slang"   // environmentSampleCoords
 #include "nvshaders/pbr_material_types.h.slang" // defaultPbrMaterial
 #include "nvshaders/random.h.slang"             // xxhash32, rand
+#include "nvshaders/ray_utils.h.slang"          // pointOffset
 #include "nvshaders/sample_blur.h.slang"        // smoothHDRBlur
 #include "nvshaders/tonemap_functions.h.slang"  // toLinear
 
@@ -155,6 +156,9 @@ struct Hit
   float3 pos;
   float3 N;   // shading
   float3 Ng;  // geometric
+  float3 Ns;  // smooth: the vertices' normal before a map bends it, on Ng's side
+  float3 shadowPos;          // where a shadow ray leaves from: the terminator's lifted point (traceNearest)
+  float  bumpSlopeVariance;  // the normal map's slopes' variance (bumpShadowing); 0 without one
   float3 baseColor;
   float  metallic;
   float  roughness;  // perceptual
@@ -179,6 +183,10 @@ PbrMaterial materialOf(Hit hit)
   mat.ior2               = hit.ior;
   mat.specular2          = hit.specular2;
   mat.specular2Roughness = hit.specular2Roughness;
+  // the relief's own shadow, against the smooth surface's normal (Ns): its measured slopes where known,
+  // the shadow-terminator term from the tilt where not
+  mat.Ns                = hit.Ns;
+  mat.bumpSlopeVariance = hit.bumpSlopeVariance;
   return mat;
 }
 
@@ -433,12 +441,24 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   {
     float3      at    = ray.Origin + ray.Direction * tGround;
     const float share = groundShare(frame, at);
-    if(share >= 1.0 || rand(seed) < share)
+#if FV_DLSS_FRAME
+    // kept as a film is (hit.cover), for the path to cross by its open share: the network sees the same
+    // layer every frame, where a draw made the fade's edge boil (old and new alike, until now)
+    const bool kept = share > 0.0;
+#else
+    const bool kept = share >= 1.0 || rand(seed) < share;
+#endif
+    if(kept)
     {
       at.y          = frame.ground.x;
       hit.pos       = at;
       hit.N         = float3(0.0, 1.0, 0.0);
       hit.Ng        = hit.N;
+      hit.Ns        = hit.N;
+      hit.shadowPos = at;
+#if FV_DLSS_FRAME
+      hit.cover = share;
+#endif
       hit.baseColor = frame.groundColor.rgb;
       hit.metallic  = 0.0;
       hit.roughness = frame.groundRoughness;
@@ -500,11 +520,23 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   // its frame with it
   if(dot(hit.Ng, ray.Direction) > 0.0)
     hit.Ng = -hit.Ng;
-  if(dot(hit.N, hit.Ng) < 0.0)
+  const float side = dot(hit.N, hit.Ng) < 0.0 ? -1.0 : 1.0;
+  hit.N *= side;
+  T *= side;
+  B *= side;
+  // the smooth normal, before a map bends it; and where a shadow ray leaves from (Hanika 2021,
+  // "Hacking the Shadow Terminator"; the old renderer's shadowPos): the point lifted to where the
+  // vertices' normals, turned to the side the ray came from, would have the surface, so a coarse mesh
+  // shaded smooth isn't lit in hard steps along its terminator
+  hit.Ns        = hit.N;
+  hit.shadowPos = hit.pos;
+  if(part.normals != nullptr)
   {
-    hit.N = -hit.N;
-    T     = -T;
-    B     = -B;
+    const float3 o0 = vertex3(part.positions, triangle.x), o1 = vertex3(part.positions, triangle.y);
+    const float3 o2     = vertex3(part.positions, triangle.z);
+    const float3 lifted = pointOffset(o0 * bary.x + o1 * bary.y + o2 * bary.z, o0, o1, o2, vertex3(part.normals, triangle.x) * side,
+                                      vertex3(part.normals, triangle.y) * side, vertex3(part.normals, triangle.z) * side, bary);
+    hit.shadowPos       = mul(toWorld, float4(lifted, 1.0));
   }
 
   // the cone's footprint here: its width, stretched along the surface by the ray's slant, in scene
@@ -553,6 +585,7 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
       max(material.specular2Roughness * readTexture(material.specular2RoughnessTexture, uv, width).g, kMinSpecular2Roughness);
   if(mapped)
   {
+    hit.bumpSlopeVariance = material.normalSlopeVariance;
     // x and y from -1 to 1, z made from them where the image has none; x and y scaled after
     float3 bend = readTexture(material.normalTexture, uv, width).xyz * 2.0 - 1.0;
     if(material.normalTexture.twoChannels != 0)
@@ -725,7 +758,12 @@ void addLight(PathFrame frame, inout float3 sample, float3 light, bool indirect)
 float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, float3 throughput, float3 toLight,
                     float3 radiance, float pdf, bool last, float rest, inout uint seed)
 {
-  if(pdf == 0.0 || maxChannel(radiance) <= 0.0)
+  // A surface that only reflects (every one, until transmission) takes no light from under its smooth
+  // normal, which is the relief's own shadow (bumpShadowing), and its shadow ray leaves on the side the
+  // ray came from, from the terminator's lifted point: a light past the face is the face's own shadow.
+  // From behind it, a ray went on through a lone sheet (cloth, lashes) to the light. The old
+  // renderer's.
+  if(pdf == 0.0 || maxChannel(radiance) <= 0.0 || dot(toLight, hit.Ns) <= 0.0)
     return float3(0.0);
   BsdfEvaluateData eval = {};
   eval.k1               = toEye;
@@ -749,7 +787,7 @@ float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, flo
     light /= chance;
   }
 
-  const float3 origin  = leaveSurface(hit.pos, dot(toLight, hit.Ng) >= 0.0 ? hit.Ng : -hit.Ng);
+  const float3 origin  = leaveSurface(hit.shadowPos, hit.Ng);
   const float  through = visibility(frame, origin, toLight, hit.coneWidth, seed);
   return through > 0.0 ? light * through : float3(0.0);
 }
@@ -787,6 +825,9 @@ Guide guideOf(Hit hit, PbrMaterial mat, float3 toEye)
   const float3 f0         = lerp(dielectric, hit.baseColor, hit.metallic);
   const float  NoV     = dot(hit.N, toEye);
   guide.specularAlbedo = specularAlbedoOf(f0, mat.roughness.x, NoV);
+  // a metal's lobe gives back what one scattering off its microfacets loses, as the BSDF's does
+  // (ggxMultiScatterFactor; the old renderer's dlssSpecularAlbedo): up to twice as bright when rough
+  guide.specularAlbedo *= lerp(float3(1.0), ggxMultiScatterFactor(hit.baseColor, mat.roughness.x, abs(NoV)), hit.metallic);
   // the second lobe's on top, as it adds to the first (the old renderer's dlssSpecularAlbedo)
   if(mat.specular2 > 0.0)
     guide.specularAlbedo = saturate(guide.specularAlbedo
@@ -864,6 +905,9 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   bool   indirect      = false;  // whether that surface's light is indirect, by the path before it
   bool   guided        = false;  // whether the guides are final: the first surface's that isn't an open film
   uint   crossings     = 0;      // films crossed (kMaxFilmCrossings)
+#if FV_DLSS_FRAME
+  float2 maxRoughness = float2(0.0);  // the roughest base lobe scattered at so far, its GGX alpha
+#endif
   for(uint depth = 0; depth < frame.maxBounces;)
   {
     Hit hit = {};
@@ -888,7 +932,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
       break;
     }
 
-    const PbrMaterial mat   = materialOf(hit);
+    PbrMaterial       mat   = materialOf(hit);
     const float3      toEye = -ray.Direction;
     const bool        last  = depth + 1 == frame.maxBounces;
     indirect                = pathRoughness > kDirectPathRoughness;
@@ -921,6 +965,12 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
       guide  = guideBehind(frame, hit, ray.Direction, guide, seed);
       guided = true;
     }
+    // Regularisation (the old renderer's, on its DLSS frames): every surface the path scatters at is
+    // made as rough as the roughest before it, so a glossy bounce after a rough one finds the light a
+    // light sample would, not a firefly one sample can't average away. After the guides, which are
+    // the surface's own. (The old one spared a surface that refracts without scattering: transmission's.)
+    maxRoughness  = max(mat.roughness, maxRoughness);
+    mat.roughness = maxRoughness;
 #endif
 
     // light samples: the environment's and the sun's
@@ -972,6 +1022,33 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   return sample;
 }
 
+// A guide's value with what isn't a number written as 0 (the old renderer's finiteGuide): a normal
+// that isn't one would stay in the network's history until it starts over, and spoil a still's mean
+float finiteGuide(float v)
+{
+  return isfinite(v) ? v : 0.0;
+}
+float2 finiteGuide(float2 v)
+{
+  return float2(finiteGuide(v.x), finiteGuide(v.y));
+}
+float3 finiteGuide(float3 v)
+{
+  return float3(finiteGuide(v.x), finiteGuide(v.y), finiteGuide(v.z));
+}
+float4 finiteGuide(float4 v)
+{
+  return float4(finiteGuide(v.xyz), finiteGuide(v.w));
+}
+
+// The depth guide of what the camera's ray met: the far plane's for the sky, and for a point that
+// isn't one (the still keeps the nearest over its samples, which 0 would pin to the camera)
+float guideDepth(PathFrame frame, Guide guide)
+{
+  const float depth = guide.hit ? depthOf(frame, guide.point) : 1.0;
+  return isfinite(depth) ? depth : 1.0;
+}
+
 // A sample as it is kept: what isn't a number dropped (it still counts, as the old renderer counts
 // it), its brightest channel brought under the cap
 float3 keptSample(float3 sample)
@@ -1013,13 +1090,6 @@ float depthOf(PathFrame frame, float3 p)
 }
 
 #if FV_STILL_GUIDES
-// A guide as it is averaged in: what isn't a number is 0, as the old renderer's finiteGuide, so one
-// sample can't spoil the rest of the still
-float4 finiteGuide(float4 v)
-{
-  return any(isnan(v)) || any(isinf(v)) ? float4(0.0) : v;
-}
-
 // Adds a sample's guides, and its light's luminance squared, to their means of `n` samples before it
 // (which may be fewer than the light's: the guides start when the denoiser comes up)
 void addStillGuides(PathFrame frame, uint2 pixel, uint n, Guide guide, float3 sample)
@@ -1027,7 +1097,7 @@ void addStillGuides(PathFrame frame, uint2 pixel, uint n, Guide guide, float3 sa
   const float4 diffuse   = finiteGuide(float4(guide.diffuseAlbedo, 1.0));
   const float4 specular  = finiteGuide(float4(guide.specularAlbedo, 1.0));
   const float4 normal    = finiteGuide(float4(guide.normal, guide.roughness));
-  const float  depth     = guide.hit ? depthOf(frame, guide.point) : 1.0;
+  const float  depth     = guideDepth(frame, guide);
   const float  l         = luminance(sample);
   if(n == 0)
   {
@@ -1062,11 +1132,11 @@ void main(uint3 id: SV_DispatchThreadID)
   Guide        guide  = {};
   const float3 sample = keptSample(tracePath(frame, id.xy, 0.0, seed, guide));
   g_color[id.xy]           = float4(sample, 1.0);
-  g_diffuseAlbedo[id.xy]   = float4(guide.diffuseAlbedo, 1.0);
-  g_specularAlbedo[id.xy]  = float4(guide.specularAlbedo, 1.0);
-  g_normalRoughness[id.xy] = float4(guide.normal, guide.roughness);
-  g_motion[id.xy]          = motionOf(frame, guide);
-  g_depth[id.xy]           = guide.hit ? depthOf(frame, guide.point) : 1.0;
+  g_diffuseAlbedo[id.xy]   = float4(finiteGuide(guide.diffuseAlbedo), 1.0);
+  g_specularAlbedo[id.xy]  = float4(finiteGuide(guide.specularAlbedo), 1.0);
+  g_normalRoughness[id.xy] = float4(finiteGuide(guide.normal), finiteGuide(guide.roughness));
+  g_motion[id.xy]          = finiteGuide(motionOf(frame, guide));
+  g_depth[id.xy]           = guideDepth(frame, guide);
 #else
   // the pixel's mean so far: what this sample adds to, and what its shadow rays' roulette goes by once
   // there are a few samples in it (the earlier samples', which this one has no part in: unbiased)

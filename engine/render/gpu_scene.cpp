@@ -13,7 +13,11 @@
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <format>
+#include <optional>
 
 namespace fv::render {
 
@@ -91,6 +95,124 @@ std::span<const std::byte> bytesOf(const std::vector<T>& values) {
 }
 
 }  // namespace
+
+namespace {
+// The texels, or BC blocks, normalSlopeVariance reads across each axis of a map at most: its finest
+// relief counts as a pixel's samples meet it, within about 2% of the variance (the old renderer's)
+constexpr uint32_t kSlopeGrid = 64;
+// The steepest slope a texel counts for (76 degrees): past it, or past the unit circle, a texel is an
+// encoding's error, not a cliff (the old renderer's)
+constexpr float kMaxNormalSlope = 4.0f;
+// BC5 is two BC4 blocks, red's then green's, each of 4 x 4 texels in 8 bytes: two 8-bit endpoints,
+// then a 3-bit index a texel into the eight values they span
+constexpr size_t   kBc4BlockBytes  = 8;
+constexpr uint32_t kBcBlockSide    = 4;
+constexpr uint32_t kBcBlockTexels  = kBcBlockSide * kBcBlockSide;
+constexpr size_t   kBc4Endpoints   = 2;
+constexpr uint32_t kBc4IndexBits   = 3;
+constexpr uint32_t kBc4IndexMask   = 7;
+constexpr float    kUnormMax       = 255.0f;
+constexpr uint32_t kChannelsOfRgba = 4;
+
+// A BC4 UNORM block's sixteen values: six values between its endpoints where the first is larger, else
+// four, then 0 and 1
+std::array<float, kBcBlockTexels> decodeBc4(const std::byte* block) {
+  std::array<float, kBc4IndexMask + 1> e{};
+  const auto first = std::to_integer<uint8_t>(block[0]), second = std::to_integer<uint8_t>(block[1]);
+  e[0]                 = float(first) / kUnormMax;
+  e[1]                 = float(second) / kUnormMax;
+  const uint32_t steps = first > second ? 7 : 5;  // the endpoints' span cut into
+  for(uint32_t i = 1; i < steps; ++i)
+    e[i + 1] = (float(steps - i) * e[0] + float(i) * e[1]) / float(steps);
+  if(steps == 5) {
+    e[6] = 0.0f;
+    e[7] = 1.0f;
+  }
+  uint64_t bits = 0;
+  for(size_t i = kBc4Endpoints; i < kBc4BlockBytes; ++i)
+    bits |= uint64_t(std::to_integer<uint8_t>(block[i])) << (8 * (i - kBc4Endpoints));
+  std::array<float, kBcBlockTexels> out{};
+  for(uint32_t t = 0; t < kBcBlockTexels; ++t)
+    out[t] = e[(bits >> (kBc4IndexBits * t)) & kBc4IndexMask];
+  return out;
+}
+}  // namespace
+
+float normalSlopeVariance(const scene::Image& image) {
+  const auto format = VkFormat(image.format);
+  if(image.levels.empty() || image.width == 0 || image.height == 0)
+    return -1.0f;
+  // a texel as the shader reads it: its channels 0..1 through the swizzle, x and y from -1 to 1, z
+  // made from them for two channels; its slopes x/z and y/z, its steepness bounded
+  const bool two    = vkuFormatComponentCount(format) == 2;
+  double     sum[2] = {}, square[2] = {};
+  uint64_t   count = 0;
+  const auto add   = [&](const std::array<float, kChannelsOfRgba>& texel) {
+    const auto channel = [&](size_t c) {
+      const uint8_t from = image.swizzle[c];
+      return from < kChannelsOfRgba ? texel[from] : from == scene::Image::kOne ? 1.0f : 0.0f;
+    };
+    const float x = channel(0) * 2.0f - 1.0f, y = channel(1) * 2.0f - 1.0f, z = channel(2) * 2.0f - 1.0f;
+    const float steepest2 = kMaxNormalSlope * kMaxNormalSlope;
+    const float z2 = two ? std::max(1.0f - x * x - y * y, 1.0f / (1.0f + steepest2)) : std::max(z * z, (x * x + y * y) / steepest2);
+    const float slope[2] = {x / std::sqrt(z2), y / std::sqrt(z2)};
+    for(int c = 0; c < 2; ++c) {
+      sum[c] += slope[c];
+      square[c] += double(slope[c]) * slope[c];
+    }
+    ++count;
+  };
+  const std::vector<std::byte>& level = image.levels[0];
+  switch(format) {
+    case VK_FORMAT_BC5_UNORM_BLOCK: {
+      const uint32_t bw = (image.width + kBcBlockSide - 1) / kBcBlockSide, bh = (image.height + kBcBlockSide - 1) / kBcBlockSide;
+      if(level.size() < size_t(bw) * bh * 2 * kBc4BlockBytes)
+        return -1.0f;
+      const uint32_t nx = std::min(bw, kSlopeGrid), ny = std::min(bh, kSlopeGrid);
+      for(uint32_t j = 0; j < ny; ++j)
+        for(uint32_t i = 0; i < nx; ++i) {
+          const size_t     bx = size_t(i) * bw / nx, by = size_t(j) * bh / ny;
+          const std::byte* block = level.data() + (by * bw + bx) * 2 * kBc4BlockBytes;
+          const auto       red = decodeBc4(block), green = decodeBc4(block + kBc4BlockBytes);
+          for(uint32_t t = 0; t < kBcBlockTexels; ++t)
+            add({red[t], green[t], 0.0f, 1.0f});
+        }
+      break;
+    }
+    case VK_FORMAT_R8G8_UNORM:
+    case VK_FORMAT_R8G8B8A8_UNORM:
+    case VK_FORMAT_B8G8R8A8_UNORM: {
+      const size_t channels = vkuFormatComponentCount(format);
+      if(level.size() < size_t(image.width) * image.height * channels)
+        return -1.0f;
+      const uint32_t nx = std::min(image.width, kSlopeGrid), ny = std::min(image.height, kSlopeGrid);
+      for(uint32_t j = 0; j < ny; ++j)
+        for(uint32_t i = 0; i < nx; ++i) {
+          // the centres of the grid's cells
+          const size_t x = (size_t(i) * 2 + 1) * image.width / (2 * nx), y = (size_t(j) * 2 + 1) * image.height / (2 * ny);
+          const std::byte* p    = level.data() + (y * image.width + x) * channels;
+          const auto       unit = [&](size_t c) { return float(std::to_integer<uint8_t>(p[c])) / kUnormMax; };
+          if(channels == 2)
+            add({unit(0), unit(1), 0.0f, 1.0f});
+          else if(format == VK_FORMAT_B8G8R8A8_UNORM)
+            add({unit(2), unit(1), unit(0), unit(3)});
+          else
+            add({unit(0), unit(1), unit(2), unit(3)});
+        }
+      break;
+    }
+    default:
+      return -1.0f;
+  }
+  if(count == 0)
+    return -1.0f;
+  double variance = 0.0;
+  for(int c = 0; c < 2; ++c) {
+    const double mean = sum[c] / double(count);
+    variance += std::max(square[c] / double(count) - mean * mean, 0.0);
+  }
+  return float(0.5 * variance);  // along each axis: the two axes' mean
+}
 
 bool stopsEveryRay(const scene::Material& material, const scene::RenderScene& scene, std::span<const int32_t> slots) {
   using Alpha = scene::Material::Alpha;
@@ -307,6 +429,17 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
                      .material  = scene.parts[p].material,
                      .pad       = 0});
   std::vector<shaderio::GpuMaterial>& materials = pending.materials;
+  // each normal map's relief measured once, however many materials read it: -1 not known, 0 for a
+  // material without one (its normal is its smooth one)
+  std::vector<std::optional<float>> slopes(scene.images.size());
+  const auto                        reliefOf = [&](const scene::Material& m) {
+    const std::optional<uint32_t> image = m.normalTexture.image;
+    if(!image || slots[*image] == shaderio::kNoTexture)
+      return 0.0f;
+    if(!slopes[*image])
+      slopes[*image] = normalSlopeVariance(*scene.images[*image]);
+    return *slopes[*image] < 0.0f ? -1.0f : *slopes[*image] * m.normalScale * m.normalScale;
+  };
   for(const scene::Material& m : scene.materials)
     materials.push_back({.baseColor                 = m.baseColor,
                          .metallic                  = m.metallic,
@@ -325,7 +458,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
                          .specularColorTexture      = gpuTexture(m.specularColorTexture, scene, slots),
                          .specular2                 = m.specular2,
                          .specular2Roughness        = m.specular2Roughness,
-                         .pad0                      = 0.0f,
+                         .normalSlopeVariance       = reliefOf(m),
                          .pad1                      = 0.0f,
                          .specular2Texture          = gpuTexture(m.specular2Texture, scene, slots),
                          .specular2RoughnessTexture = gpuTexture(m.specular2RoughnessTexture, scene, slots)});

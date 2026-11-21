@@ -193,7 +193,10 @@ private:
   VkExtent2D m_rrFailedAt{};           ///< the size it last failed at: not tried there again until it's turned on anew
   bool       m_rrReset       = true;   ///< the next DLSS frame drops the network's history
   bool       m_lastFrameDlss = false;  ///< the last frame was the network's
-  bool       m_handoff       = false;  ///< the picture still blends from the network's last frame
+  /// The network holds a frame its next one can follow: one it evaluated, from m_lastDlssRay, with
+  /// nothing since that motion can't describe (that sets m_rrReset). Stills between don't end it.
+  bool m_rrHistory = false;
+  bool m_handoff   = false;  ///< the picture still blends from the network's last frame
 };
 
 }  // namespace fv::render

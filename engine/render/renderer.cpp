@@ -38,6 +38,9 @@ constexpr uint32_t kMaxBounces = 32;
 // old renderer's still clamp at exposure 1 (fv_lighting.cpp, kFireflyClampStill), which it kept for
 // any exposure within a factor of 4. Fixed here, so the exposure only develops the light.
 constexpr float kFireflyClamp = 64.0f;
+// A DLSS frame's, four times tighter (the old renderer's kFireflyClamp): one sample can't average an
+// outlier away, and the network smears what it is given into a blotch that crawls
+constexpr float kFireflyClampMoving = 16.0f;
 // A light sample that would add less than this share of what a pixel holds has its shadow ray traced
 // only in proportion (contribution_roulette.h): the old renderer's (ptShadowShare), which bounds the
 // noise it adds to that share of the pixel
@@ -260,10 +263,10 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
 }
 
 void Renderer::setStage(const scene::Stage& stage) {
-  // the look only develops the light; a view moved is motion the network follows
-  if(stage.surroundings != m_stage.surroundings)
-    lightChanged(true);
-  else if(stage.view != m_stage.view)
+  // the look only develops the light; a view moved is motion the network follows, and light changed
+  // it follows as it would a light moving: a drag of the sun or the environment would otherwise start
+  // it over every frame (the old renderer's: lighting restarted the still, not the network)
+  if(stage.surroundings != m_stage.surroundings || stage.view != m_stage.view)
     lightChanged(false);
   m_stage = stage;
 }
@@ -531,6 +534,7 @@ void Renderer::destroyRayReconstructionImages() {
     m_alloc->destroyImage(*image);
   m_handoff       = false;
   m_lastFrameDlss = false;
+  m_rrHistory     = false;
 }
 
 bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
@@ -556,11 +560,13 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
                                     .srcAccessMask = VK_ACCESS_2_NONE,
                                     .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
 
-  // the camera now, and in the last DLSS frame, which the motion is from: none after a gap, when the
-  // network starts over anyway
+  // the camera now, and in the last frame the network saw, which the motion is from, stills between
+  // or not; none when it starts over anyway
   const scene::RayFrame  ray      = scene::rayFrame(m_stage.view, m_framing, in.width, in.height);
-  const scene::RayFrame& previous = m_lastFrameDlss ? m_lastDlssRay : ray;
+  const bool             follows  = m_rrHistory && !m_rrReset;
+  const scene::RayFrame& previous = follows ? m_lastDlssRay : ray;
   shaderio::PathFrame    frame    = pathFrame(in, jitter);
+  frame.fireflyClamp              = kFireflyClampMoving;
   // textures read at the output's detail, not the input's: the network upscales them (NVIDIA's DLSS
   // guide's mip bias of log2(input / output)), and they don't sharpen when the view stops
   const VkExtent2D out = m_rr.createdOutput(RayReconstruction::Network::Moving);
@@ -591,7 +597,10 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
-  // a drawn frame the network didn't see may have moved anything: it starts over (the old renderer's rule)
+  // It goes on from its last frame whatever was drawn since: the motion is from that frame's camera,
+  // and what motion can't describe (another scene, a size, its being turned on) sets m_rrReset. The
+  // old renderer started over after any drawn frame it didn't see, its motion only a frame's: every
+  // drag after a still began from noise.
   const RayReconstruction::Images images{
       .color           = rrImage(m_rrImages.color),
       .diffuseAlbedo   = rrImage(m_rrImages.diffuseAlbedo),
@@ -601,15 +610,16 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
       .depth           = rrImage(m_rrImages.depth),
       .output          = rrImage(m_rrImages.output),
   };
-  if(std::string error = m_rr.evaluate(
-         RayReconstruction::Network::Moving, cmd, images,
-         {.jitter = jitter, .worldToView = worldToViewOf(ray), .viewToClip = viewToClipOf(ray), .reset = m_rrReset || !m_lastFrameDlss});
+  if(std::string error =
+         m_rr.evaluate(RayReconstruction::Network::Moving, cmd, images,
+                       {.jitter = jitter, .worldToView = worldToViewOf(ray), .viewToClip = viewToClipOf(ray), .reset = !follows});
      !error.empty()) {
     // the output holds nothing this frame: neither it nor the handoff from it is shown
     m_rrFailedAt = m_rr.createdOutput(RayReconstruction::Network::Moving);
     LOGE("Renderer: DLSS Ray Reconstruction: %s; the view is path traced without it at %u x %u\n", error.c_str(),
          m_rrFailedAt.width, m_rrFailedAt.height);
     m_lastFrameDlss = false;
+    m_rrHistory     = false;
     m_handoff       = false;
     return false;
   }
@@ -618,6 +628,7 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
 
   m_rrReset       = false;
   m_lastFrameDlss = true;
+  m_rrHistory     = true;
   m_lastDlssRay   = ray;
   m_handoff       = true;
   m_samples       = 0;  // the still starts when the network stops
