@@ -6,6 +6,7 @@
 #include "engine/render/gpu_timer.hpp"
 #include "engine/render/path_trace_pass.hpp"
 #include "engine/render/ray_reconstruction.hpp"
+#include "engine/render/render_settings.hpp"
 #include "engine/render/still_denoiser.hpp"
 #include "engine/render/still_pace.hpp"
 #include "engine/scene/camera.hpp"
@@ -36,8 +37,8 @@ struct PathFrame;  // shaders/shader_io.h, kept out of here with its macros
 /// while there is no scene, as the stage it is given says (the view, the look, the light), developed
 /// into the picture (DevelopPass). Each frame adds samples to the light, as many as fit a share of the
 /// display's frame (StillPace), while the view, the surroundings, the framing, the scene and the size
-/// stay as they were, up to kMaxSamples; any change to them starts it over, and the look only develops
-/// it again.
+/// stay as they were, up to the settings' still samples; any change to them starts it over, and the
+/// look only develops it again. How it draws is the user's (RenderSettings).
 ///
 /// While the view changes, and for a moment after, DLSS Ray Reconstruction draws it instead: a sample
 /// a frame at a smaller size, denoised and upscaled by the network from its history. The still's
@@ -49,10 +50,6 @@ struct PathFrame;  // shaders/shader_io.h, kept out of here with its macros
 /// scenes it is given with.
 class Renderer {
 public:
-  /// The samples of a pixel's light after which a still view stops tracing: the old app's still (its
-  /// sample cap, ipc.ts), which a picture without a denoiser still shows a little noise at
-  static constexpr uint32_t kMaxSamples = 500;
-
   Renderer();
   Renderer(const Renderer&)            = delete;
   Renderer& operator=(const Renderer&) = delete;
@@ -77,17 +74,13 @@ public:
   void setStage(const scene::Stage& stage);
   /// Composes the view for `framing`, drawn as a guide
   void setFraming(const scene::Framing& framing);
-  /// Traces a light sample's shadow ray only as often as it can matter (on, the default), or every one:
-  /// the same picture, at another cost and grain
-  void setShadowRoulette(bool on);
-  /// Draws the view with DLSS Ray Reconstruction while it changes (on, the default, where the GPU has
-  /// it), or path traces it then too
-  void setRayReconstruction(bool on);
-  /// Denoises the still with DLSS Ray Reconstruction as it refines (on, the default, where the GPU has
-  /// it: StillDenoiser), or shows it as its samples have it
-  void setStillDenoiser(bool on);
+  /// Draws as `settings` say from the next frame on (RenderSettings: what each change starts over).
+  /// Their vsync is the viewport's.
+  void setSettings(const RenderSettings& settings);
   /// The samples of each pixel's light so far
   uint32_t samples() const { return m_samples; }
+  /// The samples the still stops at
+  uint32_t maxSamples() const { return m_settings.stillSamples; }
   /// How long the GPU took over a sample of the path tracer's last frame read back (its last DLSS
   /// frame, when the frame was one), ms; 0 before one
   double traceMs() const { return m_lastFrameDlss ? m_dlssTimer.lastMs() : m_timer.lastMs(); }
@@ -110,7 +103,7 @@ private:
   /// The light no longer holds: the still starts over, and Ray Reconstruction draws the view for a while.
   /// A change of `appearance` (what a surface shows where it stands) drops the network's history too.
   void lightChanged(bool appearance);
-  /// Adds this frame's samples to the still's light (StillPace), up to kMaxSamples
+  /// Adds this frame's samples to the still's light (StillPace), up to the settings' still samples
   void recordSample(VkCommandBuffer cmd, VkExtent2D extent);
   /// Whether NGX has started (on its thread, since init): said in the log the frame it's known
   bool startedRayReconstruction();
@@ -130,6 +123,9 @@ private:
   bool ensureRayReconstruction(VkCommandBuffer cmd, VkExtent2D extent);
   /// Frees the network's images; the caller makes sure no frame in flight reads them
   void destroyRayReconstructionImages();
+  /// Frees the moving view's network and its images, once the frames in flight are done with them;
+  /// nothing before NGX has started
+  void releaseMovingNetwork();
   /// Traces a frame for Ray Reconstruction and has the network denoise it into its output.
   /// @return false when the network failed: the frame is the path tracer's to draw
   bool recordDlssFrame(VkCommandBuffer cmd);
@@ -152,6 +148,7 @@ private:
   scene::Bounds                        m_sceneBounds;
   scene::Stage                         m_stage;
   scene::Framing                       m_framing;
+  RenderSettings                       m_settings;           ///< as setSettings was given them, within their ranges
   float                                m_viewAspect = 0.0f;  // this frame's width over height
 
   PathTracePass                         m_pathTrace;
@@ -166,8 +163,7 @@ private:
   nvvk::Buffer   m_frameData;    ///< this frame's PathFrame, written before each dispatch
   nvvk::AccelerationStructure           m_emptyTlas;           ///< what the path tracer traces while there is no scene
   VkExtent2D                            m_imageExtent{};       ///< m_light's and m_output's
-  uint32_t                              m_samples        = 0;  ///< in m_light, since it last started over
-  bool                                  m_shadowRoulette = true;
+  uint32_t                              m_samples = 0;         ///< in m_light, since it last started over
   std::chrono::steady_clock::time_point m_lightStarted;        ///< when the first of them was recorded
   std::chrono::steady_clock::time_point m_lastChange;          ///< when the light last stopped holding (lightChanged)
   bool                                  m_lightFresh = false;  ///< m_light was just made: nothing in it is kept
@@ -184,7 +180,6 @@ private:
   // the still's denoiser
   PathTracePass m_pathTraceStill;  ///< the still with its guides
   StillDenoiser m_still;
-  bool          m_stillOn      = true;   ///< setStillDenoiser's
   bool          m_stillGuided  = false;  ///< this still's samples carry its guides, and it denoises them
   uint32_t      m_guideSamples = 0;      ///< in its guides: they begin when it comes up, as the light goes on
   /// its pipelines, made on a thread of their own beside NGX's start: what went wrong, empty when nothing did
@@ -193,7 +188,6 @@ private:
   /// NGX's start and the DLSS frame's pipeline, on a thread of their own while the first frames are
   /// path traced: why Ray Reconstruction isn't available, empty when it is
   std::future<std::string> m_rrStarting;
-  bool                     m_rrOn      = true;   ///< setRayReconstruction's
   bool                     m_rrStarted = false;  ///< m_rrStarting came back empty: the render thread may use m_rr
   RayReconstructionImages  m_rrImages;
   scene::RayFrame          m_lastDlssRay;     ///< the last DLSS frame's camera, unjittered: what motion is from

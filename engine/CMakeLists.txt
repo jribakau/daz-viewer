@@ -6,11 +6,12 @@
 fv_module(core
   SOURCES
     core/command_queue.hpp
+    core/frame_pacer.cpp core/frame_pacer.hpp
     core/mapped_file.cpp core/mapped_file.hpp
     core/parallel.cpp core/parallel.hpp
     core/worker.hpp)
 fv_test(core
-  SOURCES core/tests/command_queue_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
+  SOURCES core/tests/command_queue_test.cpp core/tests/frame_pacer_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
   DEPS fv_core)
 
 # The scene, Vulkan-free and knowing no file format: parts, materials, placements, the camera, the
@@ -69,6 +70,7 @@ fv_module(render
     render/jitter.hpp
     render/path_trace_pass.cpp render/path_trace_pass.hpp
     render/ray_reconstruction.cpp render/ray_reconstruction.hpp
+    render/render_settings.hpp
     render/renderer.cpp render/renderer.hpp
     render/scene_builder.cpp render/scene_builder.hpp
     render/scene_textures.cpp render/scene_textures.hpp
@@ -83,7 +85,7 @@ fv_module(render
   DEPS fv_core fv_scene nvpro2::nvvk
   PRIVATE_DEPS ngx)
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp
+fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp render/tests/render_settings_test.cpp
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp DEPS fv_render)
 

@@ -1,5 +1,7 @@
 #include "app/main_window.hpp"
 
+#include "app/render_panel.hpp"
+#include "app/sidebar.hpp"
 #include "app/viewport_widget.hpp"
 #include "engine/render/device.hpp"
 #include "engine/session/session.hpp"
@@ -50,6 +52,7 @@ constexpr float kNoFrame = 0.0f;  // the frame guide's aspect for none: the view
 // on its way through the settings is far smaller, and the listed aspects lie much farther apart
 constexpr float kSameAspect       = 1e-3f;
 constexpr char  kFrameAspectKey[] = "view/frameAspect";  // the settings' key for the frame guide's aspect
+constexpr char  kWindowStateKey[] = "window/state";      // the panels' places, and which show
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -69,6 +72,11 @@ MainWindow::MainWindow(render::Device& device)
     QMetaObject::invokeMethod(this, std::move(job), Qt::QueuedConnection);
   });
   m_viewport->setSession(m_session.get());
+  m_sidebar = new Sidebar(this);
+  m_renderPanel =
+      new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
+  m_sidebar->addTab("render", tr("Render"), tr("How the renderer draws: the moving view, the still, the display"), m_renderPanel);
+  addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
   buildMenus();
 
   m_status = new QLabel(this);
@@ -79,6 +87,8 @@ MainWindow::MainWindow(render::Device& device)
   QSettings settings;
   if(!restoreGeometry(settings.value("window/geometry").toByteArray()))
     resize(kDefaultSize);
+  restoreState(settings.value(kWindowStateKey).toByteArray());
+  m_sidebar->restore();
 }
 
 MainWindow::~MainWindow() {
@@ -88,6 +98,8 @@ MainWindow::~MainWindow() {
 }
 
 QString MainWindow::startViewport() {
+  // before the render thread starts: its first frame draws with them
+  m_viewport->viewport().setSettings(m_renderPanel->settings());
   const QString error = m_viewport->start();
   m_session->setFraming({.aspect = savedFrameAspect()});
   m_session->show();
@@ -98,6 +110,8 @@ QString MainWindow::startViewport() {
 void MainWindow::closeEvent(QCloseEvent* event) {
   QSettings settings;
   settings.setValue("window/geometry", saveGeometry());
+  if(!m_unattended)  // whose panel is hidden for the run
+    settings.setValue(kWindowStateKey, saveState());
   m_statusTimer.stop();
   m_session->stop();
   m_viewport->stop();  // before the native window goes
@@ -114,36 +128,11 @@ void MainWindow::buildMenus() {
   view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_session->frameScene(); });
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
   view->addSeparator();
-  QAction* vsync = view->addAction(tr("&Vsync"));
-  vsync->setCheckable(true);
-  vsync->setChecked(true);
-  connect(vsync, &QAction::toggled, this, [this](bool on) { m_viewport->viewport().setVsync(on); });
-  QAction* rayReconstruction = view->addAction(tr("DLSS &Ray Reconstruction"));
-  rayReconstruction->setCheckable(true);
-  rayReconstruction->setChecked(true);
-  rayReconstruction->setToolTip(
-      tr("While the view moves, draw it with NVIDIA's denoiser from one sample a pixel at two thirds of the size. "
-         "Off, the path tracer draws it too: grainy until it stops."));
-  connect(rayReconstruction, &QAction::toggled, this,
-          [this](bool on) { m_viewport->viewport().setRayReconstruction(on); });
-  QAction* stillDenoiser = view->addAction(tr("&Denoise the still"));
-  stillDenoiser->setCheckable(true);
-  stillDenoiser->setChecked(true);
-  stillDenoiser->setToolTip(
-      tr("Once the view stops, denoise its still with DLSS Ray Reconstruction as it refines, keeping the pixels "
-         "whose samples have settled as they are. Off, the still is shown as its samples have it."));
-  connect(stillDenoiser, &QAction::toggled, this, [this](bool on) { m_viewport->viewport().setStillDenoiser(on); });
-  view->setToolTipsVisible(true);
+  QAction* sidebar = m_sidebar->toggleViewAction();
+  sidebar->setText(tr("&Sidebar"));
+  view->addAction(sidebar);
 
-  QMenu*   debug    = menuBar()->addMenu(tr("&Debug"));
-  QAction* roulette = debug->addAction(tr("Shadow-ray &roulette"));
-  roulette->setCheckable(true);
-  roulette->setChecked(true);
-  roulette->setToolTip(
-      tr("Trace a light sample's shadow ray only as often as it can matter: the same picture, "
-         "faster, a little grainier per sample. Off traces every one."));
-  connect(roulette, &QAction::toggled, this, [this](bool on) { m_viewport->viewport().setShadowRoulette(on); });
-  debug->setToolTipsVisible(true);
+  QMenu* debug = menuBar()->addMenu(tr("&Debug"));
   debug->addAction(tr("&Stall the render thread for %1 s").arg(kStallTest.count()), this,
                    [this] { m_viewport->viewport().stall(kStallTest); });
 }
@@ -176,6 +165,9 @@ void MainWindow::open(const QString& path) {
 
 void MainWindow::showUnattended() {
   m_unattended = true;
+  // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
+  m_renderPanel->useDefaults();
+  m_sidebar->hide();
   setAttribute(Qt::WA_ShowWithoutActivating);
   setWindowFlag(Qt::WindowDoesNotAcceptFocus);
   show();
@@ -245,9 +237,8 @@ void MainWindow::updateStatus() {
                        .arg(stats.denoisedFromWidth)
                        .arg(stats.denoisedFromHeight)
                        .arg(stats.traceMs, 0, 'f', 1);
-    else if(stats.samples < render::Renderer::kMaxSamples)
-      frameText +=
-          tr(" · sample %1 of %2, %3 ms each").arg(stats.samples).arg(render::Renderer::kMaxSamples).arg(stats.traceMs, 0, 'f', 1);
+    else if(stats.samples < stats.maxSamples)
+      frameText += tr(" · sample %1 of %2, %3 ms each").arg(stats.samples).arg(stats.maxSamples).arg(stats.traceMs, 0, 'f', 1);
     else
       frameText += tr(" · %1 samples").arg(stats.samples);
     if(stats.denoisedFromWidth == 0 && stats.stillDenoisedFrom > 0)

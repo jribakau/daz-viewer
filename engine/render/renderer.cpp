@@ -31,16 +31,11 @@ constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 // the path tracer writes it, and the still's denoiser reads it
 constexpr VkFormat          kLightFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
 constexpr VkImageUsageFlags kLightUsage  = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-// The surface hits a path may have, the camera's the first: what the old app asked of its renderer
-// (rtxMaxBounces), deep enough that a path almost always ends by escaping or by Russian roulette
-constexpr uint32_t kMaxBounces = 32;
-// The brightest channel indirect light may add to a sample, in scene light before the exposure: the
-// old renderer's still clamp at exposure 1 (fv_lighting.cpp, kFireflyClampStill), which it kept for
-// any exposure within a factor of 4. Fixed here, so the exposure only develops the light.
-constexpr float kFireflyClamp = 64.0f;
-// A DLSS frame's, four times tighter (the old renderer's kFireflyClamp): one sample can't average an
-// outlier away, and the network smears what it is given into a blotch that crawls
-constexpr float kFireflyClampMoving = 16.0f;
+// The brightest channel indirect light may add to a DLSS frame's sample, in scene light before the
+// exposure (the still's is a setting, RenderSettings::bounceClamp): the old renderer's moving clamp,
+// four times its still's. One sample can't average an outlier away, and the network smears what it
+// is given into a blotch that crawls.
+constexpr float kFireflyClampMoving = RenderSettings::kClampTight;
 // A light sample that would add less than this share of what a pixel holds has its shadow ray traced
 // only in proportion (contribution_roulette.h): the old renderer's (ptShadowShare), which bounds the
 // noise it adds to that share of the pixel
@@ -49,22 +44,18 @@ constexpr float kShadowShare = 0.05f;
 // How long after the view last changed Ray Reconstruction goes on drawing it: a drag's pauses stay
 // with it, and its history settles, before the still takes over
 constexpr auto kDlssHold = std::chrono::milliseconds(150);
-// A DLSS frame's far cut-out cells, in pixels of its input across where a ray meets the cut-out
-// (cutout_cell.h; the old renderer's ptCutoutCell, its Steady far leaves): a cell's one texel holds
-// while the jitter moves the ray in its pixel. Wider, a leaf card's edges coarsen; 0 turns them off.
+// A DLSS frame's far cut-out cells, with Steady far leaves on, in pixels of its input across where a
+// ray meets the cut-out (cutout_cell.h; the old renderer's ptCutoutCell): a cell's one texel holds
+// while the jitter moves the ray in its pixel. Wider, a leaf card's edges coarsen.
 constexpr float kCutoutCellPixels = 1.0f;
 // The still's samples over which the picture blends from Ray Reconstruction's last frame into the
 // accumulation (a smoothstep): it is as clean as the network's by about then
 constexpr uint32_t kHandoffSamples = 128;
 // The samples a still keeps back while its denoiser is starting (NGX takes 1.5 s from launch), so that
 // one done sooner, as a light scene opened with the app is, is denoised all the same: its guides begin
-// with them, the denoiser's hand-off's worth, at whose doublings it is first denoised
+// with them, the denoiser's hand-off's worth, at whose doublings it is first denoised. A still of fewer
+// than twice these keeps half of its own.
 constexpr uint32_t kSamplesForStartingDenoiser = StillDenoiser::kHandoffSamples;
-// Keep detail: the noise in displayed brightness below which a pixel of the still is shown as its
-// samples have it, over the denoised image (still_keep.h): the old app's default, 0.4 of its
-// KEEP_DETAIL_NOISE, 0.05, which kept the most true detail on every view it measured and never made
-// one worse. Toward 0.05, grain comes back where the samples are still noisy.
-constexpr float kKeepDetailNoise = 0.02f;
 // The depth guide's planes, in scene units (metres) along the view: nearer than a lens comes, and past
 // any studio's far wall
 constexpr float kDepthNear = 0.01f;
@@ -282,40 +273,44 @@ void Renderer::lightChanged(bool appearance) {
     m_rrReset = true;
 }
 
-void Renderer::setShadowRoulette(bool on) {
-  if(on != m_shadowRoulette)
-    m_samples = 0;  // the two don't mix: each still's time and grain are its own
-  m_shadowRoulette = on;
-}
+void Renderer::setSettings(const RenderSettings& wanted) {
+  const RenderSettings settings = wanted.sanitized();
+  const RenderSettings was      = std::exchange(m_settings, settings);
+  // the samples so far are of other rules: each still's time and grain are its own. A cap moved goes
+  // on from them, or ends the still where it is.
+  if(RenderSettings::restartsStill(was, settings))
+    m_samples = 0;
 
-void Renderer::setRayReconstruction(bool on) {
-  if(on == m_rrOn)
-    return;
-  m_rrOn       = on;
-  m_rrReset    = true;  // on again: its history is of frames long gone
-  m_rrFailedAt = {};    // and what failed is tried again
-  // off: its memory back (nothing of it exists before NGX has started, whose thread owns m_rr until then)
-  if(!on && m_rrStarted) {
-    vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read them
-    destroyRayReconstructionImages();          // the still then shows its own light only
-    m_rr.release(RayReconstruction::Network::Moving);
+  if(settings.rayReconstruction != was.rayReconstruction) {
+    m_rrReset    = true;  // on again: its history is of frames long gone
+    m_rrFailedAt = {};    // and what failed is tried again
+    if(!settings.rayReconstruction)
+      releaseMovingNetwork();  // its memory back: the still then shows its own light only
+  } else if(settings.rayReconstruction && RenderSettings::remakesMovingNetwork(was, settings)) {
+    m_rrFailedAt = {};
+    releaseMovingNetwork();  // made again in its new mode the next moving frame, with no history
+  }
+
+  if(settings.stillDenoiser != was.stillDenoiser) {
+    m_still.retry();    // what failed is tried again (on), and the next still is (off)
+    m_handoff = false;  // its blend was the other's: the picture is the still's as it now is
+    if(settings.stillDenoiser && m_samples >= settings.stillSamples)
+      m_samples = 0;  // a finished still adds no samples its guides could begin with: it starts over
+    // off: its memory back, as Ray Reconstruction's (and nothing of it before it has started)
+    if(!settings.stillDenoiser && m_stillStarted) {
+      vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read them
+      m_still.release(m_rr);
+      m_stillGuided = false;
+    }
   }
 }
 
-void Renderer::setStillDenoiser(bool on) {
-  if(on == m_stillOn)
-    return;
-  m_stillOn = on;
-  m_still.retry();    // what failed is tried again (on), and the next still is (off)
-  m_handoff = false;  // its blend was the other's: the picture is the still's as it now is
-  if(on && m_samples >= kMaxSamples)
-    m_samples = 0;  // a finished still adds no samples its guides could begin with: it starts over
-  // off: its memory back, as Ray Reconstruction's (and nothing of it before it has started)
-  if(!on && m_stillStarted) {
-    vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read them
-    m_still.release(m_rr);
-    m_stillGuided = false;
-  }
+void Renderer::releaseMovingNetwork() {
+  if(!m_rrStarted)
+    return;  // nothing of it exists before NGX has started, whose thread owns m_rr until then
+  vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read them
+  destroyRayReconstructionImages();
+  m_rr.release(RayReconstruction::Network::Moving);
 }
 
 void Renderer::setFraming(const scene::Framing& framing) {
@@ -336,6 +331,8 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_lastFrameBegan != std::chrono::steady_clock::time_point{})
     m_pace.frameBegan(std::chrono::duration<double, std::milli>(began - m_lastFrameBegan).count());
   m_lastFrameBegan = began;
+  if(m_settings.keepDrawing)
+    lightChanged(false);  // as though the view moved this frame: the moving view's frames, to time them
   if(!m_ready || !ensureImages(extent))
     return VK_NULL_HANDLE;
 
@@ -368,12 +365,12 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   float      lightShare = 1.0f;
   const bool moving     = std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
   const bool rrStarted  = startedRayReconstruction();  // asked each frame, so the log says when it is
-  if(moving && m_rrOn && rrStarted && !sameSize(extent, m_rrFailedAt) && ensureRayReconstruction(cmd, extent)
-     && recordDlssFrame(cmd)) {
+  if(moving && m_settings.rayReconstruction && rrStarted && !sameSize(extent, m_rrFailedAt)
+     && ensureRayReconstruction(cmd, extent) && recordDlssFrame(cmd)) {
     lightShare = 0.0f;
   } else {
     m_lastFrameDlss = false;
-    prepareStill(cmd, extent, m_stillOn && rrStarted && startedStillDenoiser(), moving);
+    prepareStill(cmd, extent, m_settings.stillDenoiser && rrStarted && startedStillDenoiser(), moving);
     recordSample(cmd, extent);
     if(m_stillGuided && !m_still.update(cmd, m_rr, stillOf(extent)))
       m_stillGuided = false;  // said in the log; the still is shown as it is
@@ -406,7 +403,8 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
 }
 
 void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
-  const uint32_t end = !m_stillGuided && stillDenoiserStarting() ? kMaxSamples - kSamplesForStartingDenoiser : kMaxSamples;
+  const uint32_t cap = m_settings.stillSamples;
+  const uint32_t end = !m_stillGuided && stillDenoiserStarting() ? cap - std::min(kSamplesForStartingDenoiser, cap / 2) : cap;
   if(m_samples >= end)
     return;
   if(m_samples == 0) {
@@ -449,11 +447,11 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
   }
   m_timer.end(cmd, samples);
 
-  if(m_samples == kMaxSamples)
+  if(m_samples == cap)
     LOGI(
         "Renderer: %u samples of each of %u x %u pixels in %.2f s, up to %u a frame; the GPU's path tracer %.2f ms a "
         "sample%s\n",
-        kMaxSamples, extent.width, extent.height,
+        cap, extent.width, extent.height,
         std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count(), m_mostFrameSamples,
         m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0,
         m_stillGuided ? std::format(", {} of them with its guides; denoised {} times, {:.2f} ms each", m_guideSamples,
@@ -471,7 +469,7 @@ void Renderer::prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, 
     return;  // its guides go on with the still
   // a new still, or the denoiser come up midway: its guides begin, the light goes on; a finished
   // still adds no samples they could begin with
-  if(m_samples >= kMaxSamples || !m_still.ensure(cmd, m_rr, extent)) {
+  if(m_samples >= m_settings.stillSamples || !m_still.ensure(cmd, m_rr, extent)) {
     m_stillGuided = false;  // a failure is said in the log: the still is shown as it is at this size
     return;
   }
@@ -485,16 +483,16 @@ StillDenoiser::Still Renderer::stillOf(VkExtent2D extent) const {
   return {.light         = {.image = m_light.image, .view = m_light.descriptor.imageView, .format = kLightFormat},
           .samples       = m_samples,
           .guideSamples  = m_guideSamples,
-          .maxSamples    = kMaxSamples,
+          .maxSamples    = std::max(m_settings.stillSamples, m_samples),  // a cap lowered past it: this is its last
           .worldToView   = worldToViewOf(ray),
           .viewToClip    = viewToClipOf(ray),
-          .keepThreshold = shaderio::stillKeepThreshold(kKeepDetailNoise, m_stage.look.toneMapExposure())};
+          .keepThreshold = shaderio::stillKeepThreshold(m_settings.keepDetailNoise(), m_stage.look.toneMapExposure())};
 }
 
 bool Renderer::stillDenoiserStarting() const {
   const bool rrStarting    = !m_rrStarted && m_rrStarting.valid();
   const bool stillStarting = !m_stillStarted && m_stillStarting.valid();
-  return m_stillOn && (rrStarting || (m_rrStarted && stillStarting));  // without NGX it never starts
+  return m_settings.stillDenoiser && (rrStarting || (m_rrStarted && stillStarting));  // without NGX it never starts
 }
 
 bool Renderer::startedStillDenoiser() {
@@ -524,7 +522,7 @@ bool Renderer::startedRayReconstruction() {
 bool Renderer::ensureRayReconstruction(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_rrImages.output.image && sameSize(m_rr.createdOutput(RayReconstruction::Network::Moving), extent))
     return true;
-  const VkExtent2D in = m_rr.inputSize(extent);
+  const VkExtent2D in = m_rr.inputSize(extent, m_settings.dlssMode);
   if(in.width == 0 || in.height == 0)
     return false;                            // a view too small for it: path traced
   vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read the old ones
@@ -543,7 +541,8 @@ bool Renderer::ensureRayReconstruction(VkCommandBuffer cmd, VkExtent2D extent) {
     r = makeImage(*m_alloc, m_rrImages.depth, kRrDepthFormat, kRrUsage, in);
   if(r == VK_SUCCESS)
     r = makeImage(*m_alloc, m_rrImages.output, kRrOutputFormat, kRrUsage, extent);
-  std::string error = r == VK_SUCCESS ? m_rr.create(RayReconstruction::Network::Moving, cmd, in, extent) :
+  std::string error = r == VK_SUCCESS ? m_rr.create(RayReconstruction::Network::Moving, cmd, in, extent,
+                                                    m_settings.dlssMode, m_settings.dlssPreset) :
                                         std::format("its images could not be made ({})", string_VkResult(r));
   if(!error.empty()) {
     LOGE("Renderer: DLSS Ray Reconstruction: %s; the view is path traced without it at %u x %u\n", error.c_str(),
@@ -598,12 +597,14 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   const scene::RayFrame& previous = follows ? m_lastDlssRay : ray;
   shaderio::PathFrame    frame    = pathFrame(in, jitter);
   frame.fireflyClamp              = kFireflyClampMoving;
+  frame.maxBounces                = m_settings.movingBounceLimit();
   // textures read at the output's detail, not the input's: the network upscales them (NVIDIA's DLSS
   // guide's mip bias of log2(input / output)), and they don't sharpen when the view stops
   const VkExtent2D out = m_rr.createdOutput(RayReconstruction::Network::Moving);
   frame.pixelAngle *= float(in.height) / float(std::max(out.height, 1u));
   // the cone is the output's pixel now; the jitter moves a ray within the input's, out / in of those
-  frame.cutoutCells = kCutoutCellPixels * float(std::max(out.height, 1u)) / float(std::max(in.height, 1u));
+  frame.cutoutCells =
+      m_settings.steadyFarLeaves ? kCutoutCellPixels * float(std::max(out.height, 1u)) / float(std::max(in.height, 1u)) : 0.0f;
   frame.prevEye     = glm::vec4(previous.eye, 1.0f);
   frame.prevForward = glm::vec4(previous.forward, 0.0f);
   frame.prevRight   = glm::vec4(previous.right, 0.0f);
@@ -744,9 +745,9 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .envIntensity    = env.intensity,
       .envBlur         = blur,
       .groundRoughness = ground.roughness,
-      .maxBounces      = kMaxBounces,
-      .fireflyClamp    = kFireflyClamp,
-      .shadowShare     = m_shadowRoulette ? kShadowShare : 0.0f,
+      .maxBounces      = m_settings.maxBounces,
+      .fireflyClamp    = m_settings.bounceClampLevel(),
+      .shadowShare     = m_settings.shadowRoulette ? kShadowShare : 0.0f,
       .jitter          = jitter,
       .depthNear       = kDepthNear,
       .depthFar        = kDepthFar,

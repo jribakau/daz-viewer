@@ -3,6 +3,9 @@
 qt_add_executable(figure_viewer WIN32
   main.cpp
   main_window.cpp main_window.hpp
+  render_panel.cpp render_panel.hpp
+  section.cpp section.hpp
+  sidebar.cpp sidebar.hpp
   viewport_widget.cpp viewport_widget.hpp)
 fv_target_defaults(figure_viewer)
 target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_render fv_session)

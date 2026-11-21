@@ -39,9 +39,6 @@ constexpr const char* kDataFolder = "figure_viewer_ngx";
 constexpr std::array<const char*, 4> kDeviceExtensions = {VK_NVX_BINARY_IMPORT_EXTENSION_NAME, VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME,
                                                           VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME,
                                                           VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
-// The mode the input size is asked at, and the network made at: about two thirds across, the old
-// renderer's default (dlssRrQuality), where the smaller trace more than pays for the network
-constexpr NVSDK_NGX_PerfQuality_Value kQuality = NVSDK_NGX_PerfQuality_Value_MaxQuality;
 // The still's network: its light at its own size, in the preset the old renderer gave it
 // (rrStillPreset). E, not NGX's own default (F, RR2): on a still that has refined, F smoothed away
 // detail a 2048-sample reference had (a fir's needles, the grain of skin), where E kept it.
@@ -49,6 +46,49 @@ constexpr NVSDK_NGX_PerfQuality_Value kStillQuality = NVSDK_NGX_PerfQuality_Valu
 constexpr NVSDK_NGX_RayReconstruction_Hint_Render_Preset kStillPreset = NVSDK_NGX_RayReconstruction_Hint_Render_Preset_E;
 // One GPU: the network is made on, and seen by, its only node
 constexpr uint32_t kNodeMask = 0x1;
+
+// NGX's mode for `mode`, and the parameter its preset is given by
+NVSDK_NGX_PerfQuality_Value qualityOf(RenderSettings::DlssMode mode) {
+  switch(mode) {
+    case RenderSettings::DlssMode::Dlaa:
+      return NVSDK_NGX_PerfQuality_Value_DLAA;
+    case RenderSettings::DlssMode::Balanced:
+      return NVSDK_NGX_PerfQuality_Value_Balanced;
+    case RenderSettings::DlssMode::Performance:
+      return NVSDK_NGX_PerfQuality_Value_MaxPerf;
+    case RenderSettings::DlssMode::UltraPerformance:
+      return NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+    case RenderSettings::DlssMode::Quality:
+    default:
+      return NVSDK_NGX_PerfQuality_Value_MaxQuality;
+  }
+}
+const char* presetParameterOf(RenderSettings::DlssMode mode) {
+  switch(mode) {
+    case RenderSettings::DlssMode::Dlaa:
+      return NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA;
+    case RenderSettings::DlssMode::Balanced:
+      return NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced;
+    case RenderSettings::DlssMode::Performance:
+      return NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance;
+    case RenderSettings::DlssMode::UltraPerformance:
+      return NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance;
+    case RenderSettings::DlssMode::Quality:
+    default:
+      return NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality;
+  }
+}
+NVSDK_NGX_RayReconstruction_Hint_Render_Preset presetOf(RenderSettings::DlssPreset preset) {
+  switch(preset) {
+    case RenderSettings::DlssPreset::E:
+      return NVSDK_NGX_RayReconstruction_Hint_Render_Preset_E;
+    case RenderSettings::DlssPreset::D:
+      return NVSDK_NGX_RayReconstruction_Hint_Render_Preset_D;
+    case RenderSettings::DlssPreset::Default:
+    default:
+      return NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default;
+  }
+}
 
 // What NGX says of a result, in UTF-8
 std::string describe(NVSDK_NGX_Result result) {
@@ -185,12 +225,12 @@ bool RayReconstruction::available() const {
   return m_impl->available;
 }
 
-VkExtent2D RayReconstruction::inputSize(VkExtent2D output) const {
+VkExtent2D RayReconstruction::inputSize(VkExtent2D output, RenderSettings::DlssMode mode) const {
   if(!m_impl->available)
     return {};
   VkExtent2D optimal{}, largest{}, smallest{};
   float      sharpness = 0.0f;  // not one of Ray Reconstruction's
-  if(NVSDK_NGX_FAILED(NGX_DLSSD_GET_OPTIMAL_SETTINGS(m_impl->parameters, output.width, output.height, kQuality,
+  if(NVSDK_NGX_FAILED(NGX_DLSSD_GET_OPTIMAL_SETTINGS(m_impl->parameters, output.width, output.height, qualityOf(mode),
                                                      &optimal.width, &optimal.height, &largest.width, &largest.height,
                                                      &smallest.width, &smallest.height, &sharpness))
      || optimal.width == 0 || optimal.height == 0)
@@ -202,7 +242,12 @@ void RayReconstruction::release(Network network) {
   m_impl->feature(network).release();
 }
 
-std::string RayReconstruction::create(Network network, VkCommandBuffer cmd, VkExtent2D input, VkExtent2D output) {
+std::string RayReconstruction::create(Network                    network,
+                                      VkCommandBuffer            cmd,
+                                      VkExtent2D                 input,
+                                      VkExtent2D                 output,
+                                      RenderSettings::DlssMode   mode,
+                                      RenderSettings::DlssPreset preset) {
   Impl::Feature& feature = m_impl->feature(network);
   feature.release();
   if(!m_impl->available)
@@ -219,10 +264,12 @@ std::string RayReconstruction::create(Network network, VkCommandBuffer cmd, VkEx
   params.InTargetWidth   = output.width;
   params.InTargetHeight  = output.height;
   // left at 0 it is MaxPerf, which won't upscale an input sized for MaxQuality (the old wrapper's note)
-  params.InPerfQualityValue = still ? kStillQuality : kQuality;
-  // NGX takes a mode's preset at create: the still's DLAA mode is the only one set
+  params.InPerfQualityValue = still ? kStillQuality : qualityOf(mode);
+  // NGX takes a mode's preset at create, from parameters the two networks share: each sets its own
   if(still)
     m_impl->parameters->Set(NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA, kStillPreset);
+  else
+    m_impl->parameters->Set(presetParameterOf(mode), presetOf(preset));
   // "optional", but needed: light past 1, and motion at the input's size
   params.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
   if(const NVSDK_NGX_Result r =

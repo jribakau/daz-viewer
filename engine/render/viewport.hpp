@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/core/command_queue.hpp"
+#include "engine/core/frame_pacer.hpp"
 #include "engine/core/worker.hpp"
 #include "engine/render/renderer.hpp"
 #include "engine/render/scene_builder.hpp"
@@ -42,7 +43,8 @@ public:
     uint32_t width        = 0;  ///< the swapchain's size in pixels; 0 while the window is minimised
     uint32_t height       = 0;
     double   sinceFrameMs = 0;  ///< how long ago the last frame was presented: grows while the render thread is busy
-    uint32_t samples      = 0;  ///< of each pixel's light so far, up to Renderer::kMaxSamples
+    uint32_t samples      = 0;  ///< of each pixel's light so far, up to maxSamples
+    uint32_t maxSamples   = 0;  ///< the samples the still stops at
     double   traceMs      = 0;  ///< the GPU's time over the path tracer's last sample
     uint32_t denoisedFromWidth = 0;  ///< the size DLSS Ray Reconstruction denoised the last frame from; 0 when it didn't
     uint32_t denoisedFromHeight = 0;
@@ -72,14 +74,9 @@ public:
 
   /// The window changed size: the swapchain is made again at the next frame.
   void resized();
-  /// Present at the display's refresh (true), or as fast as frames are drawn (false).
-  void setVsync(bool on);
-  /// The path tracer's shadow-ray roulette on (the default) or off (Renderer::setShadowRoulette)
-  void setShadowRoulette(bool on);
-  /// DLSS Ray Reconstruction on (the default) or off (Renderer::setRayReconstruction)
-  void setRayReconstruction(bool on);
-  /// The still's denoiser on (the default) or off (Renderer::setStillDenoiser)
-  void setStillDenoiser(bool on);
+  /// Draws as `settings` say from the next frame on: their vsync and frame limit here, the rest by the
+  /// renderer (Renderer::setSettings)
+  void setSettings(const RenderSettings& settings);
   /// Blocks the render thread for `duration`, as a long shader build would; the window must stay live.
   void stall(std::chrono::milliseconds duration);
 
@@ -133,9 +130,10 @@ private:
   SceneBuilder       m_builder;  // the build thread's, or the render thread's without an upload queue
   VkExtent2D         m_extent{};
   std::vector<Frame> m_frames;
-  VkSemaphore        m_timeline               = VK_NULL_HANDLE;  // a frame's GPU work done
-  uint32_t           m_ring                   = 0;
-  bool               m_vsync                  = true;
+  VkSemaphore        m_timeline = VK_NULL_HANDLE;  // a frame's GPU work done
+  uint32_t           m_ring     = 0;
+  bool               m_vsync    = true;
+  core::FramePacer   m_pacer;                           // the frame limit
   bool               m_started                = false;  // start() was called: it runs once
   bool               m_reportedSwapchainError = false;  // logged once until a frame is presented
   std::stop_token    m_stop;
@@ -152,6 +150,7 @@ private:
   std::atomic<uint32_t> m_statHeight{0};
   std::atomic<int64_t>  m_statPresentedNs{0};  // steady clock, when the last frame was presented
   std::atomic<uint32_t> m_statSamples{0};
+  std::atomic<uint32_t> m_statMaxSamples{0};
   std::atomic<double>   m_statTraceMs{0};
   std::atomic<uint32_t> m_statDenoisedFromWidth{0};
   std::atomic<uint32_t> m_statDenoisedFromHeight{0};

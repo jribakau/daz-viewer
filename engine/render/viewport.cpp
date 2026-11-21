@@ -131,25 +131,16 @@ void Viewport::resized() {
   post([this] { m_swapchain.requestRebuild(); });
 }
 
-void Viewport::setVsync(bool on) {
-  post([this, on] {
-    if(m_vsync == on)
+void Viewport::setSettings(const RenderSettings& settings) {
+  post([this, settings] {
+    m_renderer.setSettings(settings);
+    m_pacer.setLimit(settings.frameLimit);
+    if(m_vsync == settings.vsync)
       return;
-    m_vsync = on;
-    m_swapchain.requestRebuild();
+    m_vsync = settings.vsync;
+    if(!m_frames.empty())  // made already: again, presenting the other way (before, it is made so)
+      m_swapchain.requestRebuild();
   });
-}
-
-void Viewport::setShadowRoulette(bool on) {
-  post([this, on] { m_renderer.setShadowRoulette(on); });
-}
-
-void Viewport::setRayReconstruction(bool on) {
-  post([this, on] { m_renderer.setRayReconstruction(on); });
-}
-
-void Viewport::setStillDenoiser(bool on) {
-  post([this, on] { m_renderer.setStillDenoiser(on); });
 }
 
 void Viewport::stall(std::chrono::milliseconds duration) {
@@ -214,6 +205,7 @@ Viewport::Stats Viewport::stats() const {
           .height             = m_statHeight.load(std::memory_order_relaxed),
           .sinceFrameMs       = presented == 0 ? 0.0 : double(now - presented) * 1e-6,
           .samples            = m_statSamples.load(std::memory_order_relaxed),
+          .maxSamples         = m_statMaxSamples.load(std::memory_order_relaxed),
           .traceMs            = m_statTraceMs.load(std::memory_order_relaxed),
           .denoisedFromWidth  = m_statDenoisedFromWidth.load(std::memory_order_relaxed),
           .denoisedFromHeight = m_statDenoisedFromHeight.load(std::memory_order_relaxed),
@@ -241,6 +233,8 @@ void Viewport::run(std::stop_token stop) {
   std::vector<std::function<void()>> commands;
 
   while(!stop.stop_requested()) {
+    // the frame limit's slot, before the commands are taken: the frame draws the latest of them
+    m_pacer.waitUntil(m_pacer.nextStart(std::chrono::steady_clock::now()));
     commands.clear();
     m_commands.drain(commands);
     for(auto& command : commands)
@@ -320,6 +314,7 @@ void Viewport::run(std::stop_token stop) {
     m_statPresentedNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(presented.time_since_epoch()).count(),
                             std::memory_order_relaxed);
     m_statSamples.store(m_renderer.samples(), std::memory_order_relaxed);
+    m_statMaxSamples.store(m_renderer.maxSamples(), std::memory_order_relaxed);
     m_statTraceMs.store(m_renderer.traceMs(), std::memory_order_relaxed);
     const VkExtent2D denoisedFrom = m_renderer.denoisedFrom();
     m_statDenoisedFromWidth.store(denoisedFrom.width, std::memory_order_relaxed);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/render/render_settings.hpp"
+
 #include <glm/glm.hpp>
 #include <vulkan/vulkan_core.h>
 
@@ -66,13 +68,19 @@ public:
   /// Whether init() found Ray Reconstruction here
   bool available() const;
 
-  /// The size NGX would denoise up to `output` from, in its Quality mode (about two thirds across);
-  /// zero when it can't say (an output too small for it)
-  VkExtent2D inputSize(VkExtent2D output) const;
-  /// Makes `network` for `input` to `output` (the Still's the same), recorded into `cmd`, in place of
-  /// one for other sizes.
+  /// The size NGX would denoise up to `output` from in `mode`; zero when it can't say (an output too
+  /// small for it)
+  VkExtent2D inputSize(VkExtent2D output, RenderSettings::DlssMode mode) const;
+  /// Makes `network` for `input` to `output`, recorded into `cmd`, in place of the one it was: the
+  /// Moving one in `mode` (the one `input` was asked in) with `preset`; the Still's at its own size, in
+  /// a mode and preset of its own.
   /// @return what went wrong; empty on success
-  [[nodiscard]] std::string create(Network network, VkCommandBuffer cmd, VkExtent2D input, VkExtent2D output);
+  [[nodiscard]] std::string create(Network                    network,
+                                   VkCommandBuffer            cmd,
+                                   VkExtent2D                 input,
+                                   VkExtent2D                 output,
+                                   RenderSettings::DlssMode   mode   = RenderSettings::DlssMode::Dlaa,
+                                   RenderSettings::DlssPreset preset = RenderSettings::DlssPreset::Default);
   /// Drops `network`, once no frame in flight uses it; NGX stays started
   void release(Network network);
   /// The network's sizes; zero before create()
