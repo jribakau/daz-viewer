@@ -50,6 +50,7 @@ constexpr fastgltf::Category kParsed = fastgltf::Category::OnlyRenderable | fast
 // A GLB is a 12-byte header, then chunks of an 8-byte header (length, type) and their data: the JSON
 // chunk first, the binary chunk (if there is one) second.
 constexpr uint32_t kGlbMagic            = 0x46546C67;  // "glTF"
+constexpr uint32_t kGlbJsonChunkType    = 0x4E4F534A;  // "JSON"
 constexpr uint32_t kGlbBinaryChunkType  = 0x004E4942;  // "BIN\0"
 constexpr size_t   kGlbHeaderBytes      = 12;
 constexpr size_t   kGlbChunkHeaderBytes = 8;
@@ -82,6 +83,16 @@ std::span<const std::byte> glbBinaryChunk(std::span<const std::byte> file) {
     return {};
   const size_t start = size_t(header) + kGlbChunkHeaderBytes;
   return file.subspan(start, std::min<size_t>(readU32(file, size_t(header)), file.size() - start));
+}
+
+/// A glTF's JSON: a GLB's JSON chunk (its first), or a .gltf's whole text
+std::span<const std::byte> gltfJson(std::span<const std::byte> file) {
+  if(file.size() < kGlbHeaderBytes + kGlbChunkHeaderBytes || readU32(file, 0) != kGlbMagic)
+    return file;
+  if(readU32(file, kGlbHeaderBytes + 4) != kGlbJsonChunkType)
+    return {};
+  const size_t start = kGlbHeaderBytes + kGlbChunkHeaderBytes;
+  return file.subspan(start, std::min<size_t>(readU32(file, kGlbHeaderBytes), file.size() - start));
 }
 
 /// fastgltf's view of the mapped file, copying nothing it doesn't have to: the JSON is parsed where it
@@ -138,36 +149,100 @@ struct ChunkClaim {
     }
     return {.mappedMemory = nullptr, .customId = 0};
   }
+  static fastgltf::BufferInfo hook(uint64_t size, void* user) { return static_cast<ChunkClaim*>(user)->claim(size); }
 };
 
-/// What a material's extras say that fastgltf doesn't read: Figure Viewer's own
-struct FvMaterialExtras {
-  bool film  = false;  ///< fvFilm (scene::Material::film)
-  bool woven = false;  ///< fvWoven (scene::Material::woven)
+/// A texture slot of Figure Viewer's own extensions: glTF's textureInfo, with the members
+/// Importer::textureOf reads of fastgltf's
+struct FvTextureTransform {
+  std::array<float, 2>  uvOffset = {0.0f, 0.0f};
+  std::array<float, 2>  uvScale  = {1.0f, 1.0f};
+  float                 rotation = 0.0f;
+  std::optional<size_t> texCoordIndex;
+};
+struct FvTextureInfo {
+  size_t                            textureIndex  = 0;
+  size_t                            texCoordIndex = 0;
+  std::optional<FvTextureTransform> transform;  ///< KHR_texture_transform's
 };
 
-/// What the parser's hooks share through its one user pointer: the GLB chunk's claim, and the
-/// materials' extras
-struct ParseHooks {
-  ChunkClaim                    chunk;
-  std::vector<FvMaterialExtras> materials;  ///< each material's; none past its end
+/// FV_materials_specular2's fields (scene::Material::specular2), the old renderer's defaults where
+/// one is left out
+struct FvSpecular2 {
+  float                        factor    = 0.0f;
+  float                        roughness = 0.0f;
+  std::optional<FvTextureInfo> texture;           ///< the weight in red
+  std::optional<FvTextureInfo> roughnessTexture;  ///< the roughness in green
+};
 
-  static fastgltf::BufferInfo claim(uint64_t size, void* user) {
-    return static_cast<ParseHooks*>(user)->chunk.claim(size);
+/// What a material's JSON says that fastgltf doesn't read: Figure Viewer's own extras and extensions
+struct FvMaterial {
+  bool                       film  = false;  ///< extras.fvFilm (scene::Material::film)
+  bool                       woven = false;  ///< extras.fvWoven (scene::Material::woven)
+  std::optional<FvSpecular2> specular2;      ///< extensions.FV_materials_specular2
+};
+
+float numberOr(simdjson::dom::object object, std::string_view key, float fallback) {
+  double value = 0.0;
+  return object[key].get_double().get(value) == simdjson::SUCCESS ? float(value) : fallback;
+}
+
+/// The texture slot `element` holds, if it is one (an object with an index)
+std::optional<FvTextureInfo> textureInfoOf(simdjson::simdjson_result<simdjson::dom::element> element) {
+  simdjson::dom::object object;
+  uint64_t              index = 0;
+  if(element.get(object) != simdjson::SUCCESS || object["index"].get_uint64().get(index) != simdjson::SUCCESS)
+    return std::nullopt;
+  FvTextureInfo info{.textureIndex = size_t(index)};
+  uint64_t      texCoord = 0;
+  if(object["texCoord"].get_uint64().get(texCoord) == simdjson::SUCCESS)
+    info.texCoordIndex = size_t(texCoord);
+  simdjson::dom::object moved;
+  if(object["extensions"]["KHR_texture_transform"].get(moved) == simdjson::SUCCESS) {
+    FvTextureTransform& transform = info.transform.emplace();
+    const auto          pair      = [&](std::string_view key, std::array<float, 2>& out) {
+      simdjson::dom::array values;
+      if(moved[key].get(values) != simdjson::SUCCESS)
+        return;
+      for(size_t i = 0; i < out.size(); ++i) {
+        double value = 0.0;
+        if(values.at(i).get_double().get(value) == simdjson::SUCCESS)
+          out[i] = float(value);
+      }
+    };
+    pair("offset", transform.uvOffset);
+    pair("scale", transform.uvScale);
+    transform.rotation = numberOr(moved, "rotation", 0.0f);
+    if(moved["texCoord"].get_uint64().get(texCoord) == simdjson::SUCCESS)
+      transform.texCoordIndex = size_t(texCoord);
   }
-  static void extras(simdjson::dom::object* extras, std::size_t index, fastgltf::Category category, void* user) {
-    if(category != fastgltf::Category::Materials || extras == nullptr)
-      return;
-    // a key that's missing or isn't a bool leaves its default
-    FvMaterialExtras read;
-    (void)(*extras)["fvFilm"].get_bool().get(read.film);
-    (void)(*extras)["fvWoven"].get_bool().get(read.woven);
-    std::vector<FvMaterialExtras>& materials = static_cast<ParseHooks*>(user)->materials;
-    if(materials.size() <= index)
-      materials.resize(index + 1);
-    materials[index] = read;
+  return info;
+}
+
+/// Figure Viewer's material extras and extensions in a glTF's JSON (gltfJson), one a material in
+/// the asset's order. A key that's missing or of another type leaves its default; JSON that can't
+/// be parsed gives none, and fastgltf has refused it by then.
+std::vector<FvMaterial> readFvMaterials(std::span<const std::byte> json) {
+  simdjson::dom::parser  parser;
+  simdjson::dom::element root;
+  simdjson::dom::array   materials;
+  if(parser.parse(reinterpret_cast<const char*>(json.data()), json.size()).get(root) != simdjson::SUCCESS
+     || root["materials"].get(materials) != simdjson::SUCCESS)
+    return {};
+  std::vector<FvMaterial> out;
+  for(const simdjson::dom::element material : materials) {
+    FvMaterial& fv = out.emplace_back();
+    (void)material["extras"]["fvFilm"].get_bool().get(fv.film);
+    (void)material["extras"]["fvWoven"].get_bool().get(fv.woven);
+    simdjson::dom::object specular2;
+    if(material["extensions"]["FV_materials_specular2"].get(specular2) == simdjson::SUCCESS)
+      fv.specular2 = FvSpecular2{.factor           = numberOr(specular2, "specular2Factor", 0.0f),
+                                 .roughness        = numberOr(specular2, "specular2RoughnessFactor", 0.0f),
+                                 .texture          = textureInfoOf(specular2["specular2Texture"]),
+                                 .roughnessTexture = textureInfoOf(specular2["specular2RoughnessTexture"])};
   }
-};
+  return out;
+}
 
 /// Every buffer's bytes, wherever they are: the GLB chunk and external files mapped, data URIs as
 /// fastgltf decoded them.
@@ -267,16 +342,16 @@ std::string attributeOfSet(std::string_view name, size_t n) {
 /// scene::flatten does that.
 class Importer {
 public:
-  Importer(const fastgltf::Asset&               asset,
-           const BufferBytes&                   buffers,
-           const std::filesystem::path&         folder,
-           const std::vector<FvMaterialExtras>& extras,
-           Model&                               model,
-           std::vector<std::string>&            notes)
+  Importer(const fastgltf::Asset&         asset,
+           const BufferBytes&             buffers,
+           const std::filesystem::path&   folder,
+           const std::vector<FvMaterial>& fv,
+           Model&                         model,
+           std::vector<std::string>&      notes)
       : m_asset(asset)
       , m_buffers(buffers)
       , m_folder(folder)
-      , m_extras(extras)
+      , m_fv(fv)
       , m_model(model)
       , m_notes(notes) {}
 
@@ -285,7 +360,8 @@ public:
       const fastgltf::Material& material = m_asset.materials[m];
       const auto&               pbr      = material.pbrData;
       const auto                name     = std::string(std::string_view(material.name));
-      const FvMaterialExtras    extras   = m < m_extras.size() ? m_extras[m] : FvMaterialExtras{};
+      const FvMaterial          fv       = m < m_fv.size() ? m_fv[m] : FvMaterial{};
+      const FvSpecular2         second   = fv.specular2.value_or(FvSpecular2{});
       // KHR_materials_specular's, or its defaults where the material has none: glTF's own reflection
       const fastgltf::MaterialSpecular  plain;
       const fastgltf::MaterialSpecular& specular = material.specular ? *material.specular : plain;
@@ -293,8 +369,8 @@ public:
           {.name        = name,
            .alpha       = alphaOf(material.alphaMode),
            .alphaCutoff = material.alphaCutoff,
-           .film        = extras.film,
-           .woven       = extras.woven,
+           .film        = fv.film,
+           .woven       = fv.woven,
            .baseColor = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1], pbr.baseColorFactor[2], pbr.baseColorFactor[3]),
            .metallic                 = pbr.metallicFactor,
            .roughness                = pbr.roughnessFactor,
@@ -304,9 +380,13 @@ public:
            .normalScale              = material.normalTexture ? material.normalTexture->scale : 1.0f,
            .specular                 = specular.specularFactor,
            .specularColor = glm::vec3(specular.specularColorFactor[0], specular.specularColorFactor[1], specular.specularColorFactor[2]),
-           .specularTexture      = textureOf(specular.specularTexture, false, name),
-           .specularColorTexture = textureOf(specular.specularColorTexture, true, name),
-           .ior                  = material.ior});
+           .specularTexture           = textureOf(specular.specularTexture, false, name),
+           .specularColorTexture      = textureOf(specular.specularColorTexture, true, name),
+           .ior                       = material.ior,
+           .specular2                 = second.factor,
+           .specular2Roughness        = second.roughness,
+           .specular2Texture          = textureOf(second.texture, false, name),
+           .specular2RoughnessTexture = textureOf(second.roughnessTexture, false, name)});
     }
     if(std::string error = readNodes(); !error.empty())
       return error;
@@ -825,7 +905,7 @@ private:
   const fastgltf::Asset&                      m_asset;
   const BufferBytes&                          m_buffers;
   const std::filesystem::path&                m_folder;  // what an image's URI is relative to
-  const std::vector<FvMaterialExtras>&        m_extras;  // ParseHooks::materials
+  const std::vector<FvMaterial>&              m_fv;      // readFvMaterials
   Model&                                      m_model;
   std::vector<std::string>&                   m_notes;
   std::vector<ImageSource>                    m_imageSources;  // one a model image
@@ -861,11 +941,10 @@ ImportResult importGltf(const std::filesystem::path& path) {
 
   const std::filesystem::path folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
   MappedData                  data(file.bytes());
-  ParseHooks                  hooks{.chunk = {.data = &data, .chunk = glbBinaryChunk(file.bytes())}, .materials = {}};
+  ChunkClaim                  chunk{.data = &data, .chunk = glbBinaryChunk(file.bytes())};
   fastgltf::Parser            parser(everyExtension());
-  parser.setUserPointer(&hooks);
-  parser.setBufferAllocationCallback(&ParseHooks::claim, nullptr);
-  parser.setExtrasParseCallback(&ParseHooks::extras);
+  parser.setUserPointer(&chunk);
+  parser.setBufferAllocationCallback(&ChunkClaim::hook, nullptr);
   // No LoadExternalBuffers: BufferBytes maps external buffers rather than fastgltf reading them whole
   auto loaded = parser.loadGltf(data, folder, fastgltf::Options::None, kParsed);
   if(loaded.error() != fastgltf::Error::None)
@@ -878,12 +957,14 @@ ImportResult importGltf(const std::filesystem::path& path) {
   if(const fastgltf::Error invalid = fastgltf::validate(asset); invalid != fastgltf::Error::None)
     return fail(describe(invalid));
   BufferBytes buffers;
-  if(std::string error = buffers.resolve(asset, hooks.chunk.claimed ? hooks.chunk.chunk : std::span<const std::byte>{}, folder);
+  if(std::string error = buffers.resolve(asset, chunk.claimed ? chunk.chunk : std::span<const std::byte>{}, folder);
      !error.empty())
     return fail(error);
 
   result.model.name = path.filename().string();
-  Importer importer(asset, buffers, folder, hooks.materials, result.model, result.notes);
+  // what fastgltf leaves unread: Figure Viewer's own material extras and extensions
+  const std::vector<FvMaterial> fv = readFvMaterials(gltfJson(file.bytes()));
+  Importer                      importer(asset, buffers, folder, fv, result.model, result.notes);
   if(std::string error = importer.run(); !error.empty())
     return fail(error);
   if(result.model.placements.empty())

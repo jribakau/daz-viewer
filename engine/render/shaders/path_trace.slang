@@ -81,6 +81,11 @@ static const float kMaxSampleLight = 60000.0;
 static const float kMinRoughness = 0.0014142;
 // glTF's index of refraction where a material gives none (KHR_materials_ior's default): 0.04 head-on
 static const float kGltfIor = 1.5;
+// The second specular lobe's least roughness, perceptual (the old renderer's): a mirror's highlight of
+// the sun would be a point no sample finds
+static const float kMinSpecular2Roughness = 0.001;
+// What the second specular lobe reflects head-on: nvshaders' lobe is glTF's index of 1.5 from air
+static const float kSpecular2F0 = 0.04;
 // A ray leaves a surface this share of its distance from the origin along its normal (nvshaders'
 // offsetRay), and never less than this many scene units' share
 static const float kOffsetScale = 1.0 / 65536.0;
@@ -158,6 +163,8 @@ struct Hit
   float  specular;       // the dielectric's reflection's weight (KHR_materials_specular's)
   float3 specularColor;  // and colour
   float  ior;            // the dielectric's index of refraction (KHR_materials_ior's)
+  float  specular2;           // the second specular lobe's weight (FV_materials_specular2's)
+  float  specular2Roughness;  // and its roughness, perceptual
 };
 
 // The BSDF's material at a hit: nvshaders' metal-roughness, its dielectric weighed and tinted by
@@ -168,8 +175,10 @@ PbrMaterial materialOf(Hit hit)
   PbrMaterial mat   = defaultPbrMaterial(hit.baseColor, hit.metallic, max(hit.roughness, kMinRoughness), hit.N, hit.Ng);
   mat.specular      = hit.specular;
   mat.specularColor = hit.specularColor;
-  mat.ior1          = 1.0;
-  mat.ior2          = hit.ior;
+  mat.ior1               = 1.0;
+  mat.ior2               = hit.ior;
+  mat.specular2          = hit.specular2;
+  mat.specular2Roughness = hit.specular2Roughness;
   return mat;
 }
 
@@ -539,6 +548,9 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   hit.specular      = material.specularColor.w * readTexture(material.specularTexture, uv, width).a;
   hit.specularColor = material.specularColor.rgb * readTexture(material.specularColorTexture, uv, width).rgb;
   hit.ior           = material.ior;
+  hit.specular2     = material.specular2 * readTexture(material.specular2Texture, uv, width).r;
+  hit.specular2Roughness =
+      max(material.specular2Roughness * readTexture(material.specular2RoughnessTexture, uv, width).g, kMinSpecular2Roughness);
   if(mapped)
   {
     // x and y from -1 to 1, z made from them where the image has none; x and y scaled after
@@ -773,8 +785,13 @@ Guide guideOf(Hit hit, PbrMaterial mat, float3 toEye)
   // dlssSpecularAlbedo), a metal's its colour
   const float3 dielectric = min(dielectricF0(mat.ior1, mat.ior2) * mat.specularColor, float3(1.0)) * mat.specular;
   const float3 f0         = lerp(dielectric, hit.baseColor, hit.metallic);
-  guide.specularAlbedo = specularAlbedoOf(f0, mat.roughness.x, dot(hit.N, toEye));
-  const float3 both    = guide.diffuseAlbedo + guide.specularAlbedo;
+  const float  NoV     = dot(hit.N, toEye);
+  guide.specularAlbedo = specularAlbedoOf(f0, mat.roughness.x, NoV);
+  // the second lobe's on top, as it adds to the first (the old renderer's dlssSpecularAlbedo)
+  if(mat.specular2 > 0.0)
+    guide.specularAlbedo = saturate(guide.specularAlbedo
+                                    + mat.specular2 * specularAlbedoOf(float3(kSpecular2F0), mat.specular2Roughness * mat.specular2Roughness, NoV));
+  const float3 both = guide.diffuseAlbedo + guide.specularAlbedo;
   if(both.r + both.g + both.b < kDarkGuideAlbedos)
     guide.diffuseAlbedo = max(guide.diffuseAlbedo, float3(kDarkGuideFloor));
   return guide;
@@ -936,18 +953,16 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     BsdfSampleData bsdf = {};
     bsdf.k1             = toEye;
     bsdf.xi             = rand3(seed);
-    bsdfSampleMixture(bsdf, mat);
+    const int lobe = bsdfSampleCore(bsdf, mat, true);  // bsdfSampleMixture's, with the lobe it took
     if(bsdf.event_type == BSDF_EVENT_ABSORB)
       break;
     throughput *= bsdf.bsdf_over_pdf;
     lastPdf = bsdf.pdf;
 
-    float eventRoughness = 1.0;  // diffuse
-    if((bsdf.event_type & BSDF_EVENT_IMPULSE) != 0)
-      eventRoughness = 0.0;
-    else if((bsdf.event_type & BSDF_EVENT_GLOSSY) != 0)
-      eventRoughness = sqrt(max(mat.roughness.x, mat.roughness.y));
-    pathRoughness = max(pathRoughness, eventRoughness);
+    // how rough the bounce was: the taken lobe's own (the old renderer's), so a bounce off the tight
+    // second lobe over a broad base isn't a rough one; none for an impulse
+    const float eventRoughness = (bsdf.event_type & BSDF_EVENT_IMPULSE) != 0 ? 0.0 : bsdfLobeRoughness(mat, lobe);
+    pathRoughness              = max(pathRoughness, eventRoughness);
 
     ray.Origin    = leaveSurface(hit.pos, dot(bsdf.k2, hit.Ng) >= 0.0 ? hit.Ng : -hit.Ng);
     coneWidth     = hit.coneWidth;  // the next ray's cone starts as wide as this one's ended

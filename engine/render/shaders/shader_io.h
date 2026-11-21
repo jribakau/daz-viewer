@@ -68,6 +68,12 @@ struct GpuMaterial {
   float4     specularColor;         ///< rgb: KHR_materials_specular's colour; w: its factor
   GpuTexture specularTexture;       ///< alpha: times specularColor.w
   GpuTexture specularColorTexture;  ///< rgb: times specularColor.rgb
+  float      specular2;             ///< the second specular lobe's weight (scene::Material::specular2)
+  float      specular2Roughness;    ///< and its roughness, perceptual
+  float      pad0;
+  float      pad1;
+  GpuTexture specular2Texture;           ///< red: times specular2
+  GpuTexture specular2RoughnessTexture;  ///< green: times specular2Roughness
 };
 
 /// What the path tracer (path_trace.slang) reads each frame, from a buffer the renderer updates

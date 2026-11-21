@@ -77,13 +77,22 @@ struct Material {
   /// The index of refraction its dielectric reflects by (KHR_materials_ior): ((ior - 1) / (ior + 1))^2
   /// head-on, 0.04 at glTF's 1.5
   float ior = 1.5f;
+  /// A second, sharper reflection over the first, on the same normal (FV_materials_specular2: DAZ's
+  /// dual lobe, skin's wet highlight over its broad one): its weight, which adds to the first's and
+  /// darkens nothing under it, and its roughness, perceptual. 0: none.
+  float      specular2          = 0.0f;
+  float      specular2Roughness = 0.0f;
+  TextureRef specular2Texture;           ///< red: times `specular2`
+  TextureRef specular2RoughnessTexture;  ///< green: times `specular2Roughness`
 
   /// Every texture it reads, for a pass over them all
-  std::array<TextureRef*, 5> textures() {
-    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture, &specularTexture, &specularColorTexture};
+  std::array<TextureRef*, 7> textures() {
+    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture, &specularTexture, &specularColorTexture,
+            &specular2Texture, &specular2RoughnessTexture};
   }
-  std::array<const TextureRef*, 5> textures() const {
-    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture, &specularTexture, &specularColorTexture};
+  std::array<const TextureRef*, 7> textures() const {
+    return {&baseColorTexture, &metallicRoughnessTexture, &normalTexture, &specularTexture, &specularColorTexture,
+            &specular2Texture, &specular2RoughnessTexture};
   }
 };
 
