@@ -94,6 +94,7 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
 fv_module(daz
   SOURCES
     daz/dson.cpp daz/dson.hpp
+    daz/follow.cpp daz/follow.hpp
     daz/figure.cpp daz/figure.hpp
     daz/formula.cpp daz/formula.hpp
     daz/layered.cpp daz/layered.hpp
@@ -108,6 +109,7 @@ fv_module(daz
 fv_test(daz
   SOURCES daz/tests/dson_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
+    daz/tests/follow_test.cpp
   DEPS fv_daz fv_io zlibstatic)
 
 # The document being worked on, as it is saved: plain data, no GPU, no files

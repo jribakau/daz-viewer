@@ -1,7 +1,9 @@
 #include "engine/daz/figure.hpp"
+#include "engine/daz/follow.hpp"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -76,6 +78,31 @@ std::pair<size_t, float> furthestFromPreview(AssetStore& store, const std::strin
     ++compared;
   }
   return {compared, furthest};
+}
+
+// Each of a Genesis 9 model's eyes' middle (the box of its eyes' vertices on its side) from its joint
+std::array<glm::vec3, 2> eyesOffJoints(const fv::scene::Model& model) {
+  std::vector<glm::vec3> at(model.nodes.size());
+  for(size_t n = 0; n < model.nodes.size(); ++n)
+    at[n] = (model.nodes[n].parent ? at[*model.nodes[n].parent] : glm::vec3(0.0f)) + glm::vec3(model.nodes[n].local[3]);
+  std::array<glm::vec3, 2> out{};
+  for(size_t e = 0; e < out.size(); ++e) {
+    const float side  = e == 0 ? 1.0f : -1.0f;
+    const auto  joint = std::ranges::find(model.nodes, e == 0 ? "l_eye" : "r_eye", &fv::scene::Node::name);
+    if(joint == model.nodes.end())
+      continue;
+    glm::vec3 lo(1e9f), hi(-1e9f);
+    for(const auto& part : model.parts)
+      if(const std::string& name = model.materials[part.material].name;
+         name.starts_with("Eye") || name.starts_with("Iris") || name.starts_with("Pupil") || name.starts_with("Sclera"))
+        for(const uint32_t i : part.indices)
+          if(const glm::vec3& p = model.vertices[part.vertices].vertices.positions[i]; p.x * side > 0.0f) {
+            lo = glm::min(lo, p);
+            hi = glm::max(hi, p);
+          }
+    out[e] = (lo + hi) * 0.5f - at[size_t(joint - model.nodes.begin())];
+  }
+  return out;
 }
 
 // A figure with an arm: two quads, its skin weighting the far one to the arm
@@ -251,6 +278,72 @@ TEST(DazFigure, ACharactersMorphsShapeItsMeshAndMoveItsJoints) {
   EXPECT_EQ(seen, 2u);
 }
 
+// The rigged figure as a character whose shape lengthens its arm by a metre; it wears a shirt over its
+// body, a centimetre off it, with a bone of the shirt's own at the arm's end, and eyes that have their
+// own copy of the shape, which lifts one of their vertices
+TEST(DazFigure, WhatACharacterWearsIsFittedToHerShape) {
+  writeRigged();
+  write("data/Morphs/Test/long.dsf", R"({"modifier_library": [
+    {"id": "Long-0x1", "name": "Long", "parent": "#Figure", "channel": {"id": "value", "value": 0},
+     "formulas": [{"output": "arm:#arm?center_point/x", "operations": [{"op": "push", "url": "Figure:#Long-0x1?value"}, {"op": "push", "val": 50}, {"op": "mult"}]}],
+     "morph": {"vertex_count": 6, "deltas": {"values": [[2, 100, 0, 0], [5, 100, 0, 0]]}}}]})");
+  write("data/long.duf", R"({"scene": {"nodes": [
+    {"id": "Figure", "url": "/data/rigged.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/rigged.dsf#body"}]}],
+    "modifiers": [{"id": "Long", "url": "/data/Morphs/Test/long.dsf#Long-0x1", "channel": {"id": "value", "current_value": 1}}]}})");
+  // over the arm's end, over the middle of the arm's quad, and over the joint
+  write("data/shirt/shirt.dsf", R"({"geometry_library": [{"id": "shirt", "type": "polygon_mesh",
+      "vertices": {"count": 3, "values": [[200, 1, 0], [150, 1, 50], [100, 1, 50]]},
+      "polygon_material_groups": {"count": 1, "values": ["Cloth"]}, "polylist": {"count": 1, "values": [[0, 0, 0, 1, 2]]}}],
+    "node_library": [{"id": "Shirt", "type": "figure"},
+      {"id": "arm", "type": "bone", "parent": "#Shirt", "center_point": [{"id": "x", "value": 100}]},
+      {"id": "tail", "type": "bone", "parent": "#arm", "center_point": [{"id": "x", "value": 200}]}],
+    "modifier_library": [{"id": "SkinBinding", "skin": {"geometry": "#shirt", "joints": [
+      {"id": "tail", "node": "#tail", "node_weights": {"values": [[0, 1], [1, 1], [2, 1]]}}]}}]})");
+  write("data/shirt.duf", R"({"scene": {"nodes": [
+    {"id": "Shirt", "url": "/data/shirt/shirt.dsf#Shirt", "geometries": [{"id": "Shirt-1", "url": "/data/shirt/shirt.dsf#shirt"}]}]}})");
+  write("data/eyes/eyes.dsf", R"({"geometry_library": [{"id": "eyes", "type": "polygon_mesh",
+      "vertices": {"count": 3, "values": [[0, 1, 0], [10, 1, 0], [0, 1, 10]]},
+      "polygon_material_groups": {"count": 1, "values": ["Eye"]}, "polylist": {"count": 1, "values": [[0, 0, 0, 1, 2]]}}],
+    "node_library": [{"id": "Eyes", "type": "figure"}]})");
+  write("data/eyes/Morphs/Test/Long.dsf", R"({"modifier_library": [
+    {"id": "Long-0x9", "name": "Long", "parent": "#Eyes", "channel": {"id": "value", "value": 0},
+     "morph": {"vertex_count": 3, "deltas": {"values": [[0, 0, 0, 7]]}}}]})");
+  write("data/eyes.duf", R"({"scene": {"nodes": [
+    {"id": "Eyes", "url": "/data/eyes/eyes.dsf#Eyes", "geometries": [{"id": "Eyes-1", "url": "/data/eyes/eyes.dsf#eyes"}]}]}})");
+  AssetStore store(Library({library()}));
+  const AssetRequest request{.asset = "data/long.duf", .worn = {{.asset = "data/shirt.duf"}, {.asset = "data/eyes.duf"}}};
+  const auto loaded = loadAsset(store, request);
+  ASSERT_TRUE(loaded) << loaded.error();
+  EXPECT_TRUE(loaded->notes.empty()) << loaded->notes[0];
+  EXPECT_EQ(loaded->fitted, 2u);
+  EXPECT_EQ(loaded->shapedBy, 2u);  // the body's shape, and the eyes' copy
+  const fv::scene::Model& model = loaded->model;
+  ASSERT_EQ(model.vertices.size(), 3u);
+
+  // the shirt as the body under it moves: the end a metre out, the quad's middle half that, the
+  // joint not at all; and the shirt's own bone out with the end of the arm
+  const auto near = [](const glm::vec3& a, const glm::vec3& b) { return glm::distance(a, b) < 1e-4f; };
+  const auto has  = [&](size_t set, const glm::vec3& p) {
+    return std::ranges::any_of(model.vertices[set].vertices.positions, [&](const glm::vec3& v) { return near(v, p); });
+  };
+  EXPECT_TRUE(has(1, {3, 0.01f, 0}));
+  EXPECT_TRUE(has(1, {2, 0.01f, 0.5f}));
+  EXPECT_TRUE(has(1, {1, 0.01f, 0.5f}));
+  // the eyes by their own copy, which the body's quad under them doesn't move
+  EXPECT_TRUE(has(2, {0, 0.01f, 0.07f}));
+  EXPECT_TRUE(has(2, {0.1f, 0.01f, 0}));
+  ASSERT_EQ(model.nodes.size(), 4u);
+  EXPECT_EQ(model.nodes[3].name, "tail");
+  EXPECT_TRUE(near(glm::vec3(model.nodes[1].local[3] + model.nodes[2].local[3] + model.nodes[3].local[3]), {3, 0, 0}));
+
+  // at rest, each skin holds its mesh where it was fitted
+  fv::scene::RenderScene rest;
+  fv::scene::flatten(model, loaded->pose, glm::mat4(1.0f), rest);
+  for(size_t set = 0; set < model.vertices.size(); ++set)
+    for(size_t v = 0; v < model.vertices[set].vertices.positions.size(); ++v)
+      EXPECT_TRUE(near(rest.vertices[set].positions[v], model.vertices[set].vertices.positions[v])) << set << " " << v;
+}
+
 // With FV_DAZ_LIBRARY naming a content folder: a Genesis 9 character and what she wears, as a scene
 // file has them, and how long they take
 TEST(DazFigure, ACharacterAndHerWornItemsLoadFromARealLibrary) {
@@ -288,11 +381,12 @@ TEST(DazFigure, ACharacterAndHerWornItemsLoadFromARealLibrary) {
   }
   EXPECT_EQ(eyes, 2u);
 
-  // shaped by her character's morphs: her skeleton, at rest, puts her own vertices back where her
-  // shape has them, and what she wears moves with the joints her shape moved
+  // shaped by her character's morphs: what she wears fitted to her shape, and her skeleton, at rest,
+  // putting every vertex back where her shape has it
   const fv::scene::Model& model = loaded->model;
   std::printf("  shaped by %zu morphs\n", loaded->shapedBy);
   EXPECT_GE(loaded->shapedBy, 2u);  // her head and her body
+  EXPECT_EQ(loaded->fitted, request.worn.size());
   std::printf("  %zu nodes, %zu skins, the most influence sets %zu\n", model.nodes.size(), model.skins.size(),
               std::ranges::max(model.vertices, {}, [](const auto& set) { return set.influences.size(); }).influences.size());
   EXPECT_GT(model.nodes.size(), 100u);
@@ -304,9 +398,21 @@ TEST(DazFigure, ACharacterAndHerWornItemsLoadFromARealLibrary) {
     for(size_t v = 0; v < model.vertices[set].vertices.positions.size(); ++v)
       worst[set] =
           std::max(worst[set], glm::distance(model.vertices[set].vertices.positions[v], rest.vertices[set].positions[v]));
-  EXPECT_LT(worst[0], 1e-4f);
-  for(size_t set = 1; set < worst.size(); ++set)
-    std::printf("  worn set %zu moved with her joints by up to %.1f mm\n", set, worst[set] * 1000.0f);
+  for(size_t set = 0; set < worst.size(); ++set)
+    EXPECT_LT(worst[set], 1e-4f) << set;
+
+  // her eyeballs fitted where her shape's formulas put her eyes' joints: within a millimetre or two of
+  // where Genesis 9's own are from theirs (her sockets aren't its)
+  AssetRequest unshaped = request;
+  unshaped.asset        = "People/Genesis 9/Genesis 9.duf";
+  const auto base       = loadAsset(store, unshaped);
+  ASSERT_TRUE(base) << base.error();
+  const auto fitted = eyesOffJoints(model), baseEyes = eyesOffJoints(base->model);
+  for(size_t e = 0; e < fitted.size(); ++e) {
+    const glm::vec3 off = (fitted[e] - baseEyes[e]) * 1000.0f;
+    std::printf("  eye %zu: %.2f %.2f %.2f mm off where Genesis 9's is\n", e, off.x, off.y, off.z);
+    EXPECT_LT(glm::length(off), 2.0f) << e;
+  }
 
   // her joints near where her file's previews have them: they were saved against an older Genesis 9,
   // whose feet stood 1.2 cm lower (Deva 9's are off by the same; IST Esme's, below, aren't)
@@ -329,6 +435,58 @@ TEST(DazFigure, ACharacterAndHerWornItemsLoadFromARealLibrary) {
   ASSERT_TRUE(elbow) << elbow.error();
   std::printf("  her elbow bent: shaped by %zu morphs\n", elbow->shapedBy);
   EXPECT_GT(elbow->shapedBy, loaded->shapedBy);
+}
+
+// With FV_DAZ_LIBRARY naming a content folder: an outfit on a character whose shape isn't Genesis 9's
+// (Leyla 9 is shorter and slighter) is as far off her body, vertex by vertex, as it is off Genesis 9's
+TEST(DazFigure, HerClothesSitOnHerAsTheySitOnGenesis9) {
+  const auto root = realLibrary();
+  if(!root)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  AssetStore store(Library({*root}));
+  const AssetRequest leyla{.asset = "People/Genesis 9/Characters/Leyla 9.duf",
+                           .worn = {{.asset = "People/Genesis 9/Clothing/tentman/Night City Outfit/Night City Outfit !Outfit.duf"}}};
+  AssetRequest genesis9 = leyla;
+  genesis9.asset        = "People/Genesis 9/Genesis 9.duf";
+  const auto   started  = std::chrono::steady_clock::now();
+  const auto   fitted   = loadAsset(store, leyla);
+  const double ms       = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  const auto   base     = loadAsset(store, genesis9);
+  ASSERT_TRUE(fitted) << fitted.error();
+  ASSERT_TRUE(base) << base.error();
+  ASSERT_EQ(fitted->fitted, 2u);  // the bodysuit and the boots
+  // each worn vertex's distance from the body it's on
+  const auto offBody = [](const fv::scene::Model& model) {
+    std::vector<glm::uvec3> triangles;
+    for(const auto& part : model.parts)
+      if(part.vertices == 0)
+        for(size_t i = 0; i + 2 < part.indices.size(); i += 3)
+          triangles.emplace_back(part.indices[i], part.indices[i + 1], part.indices[i + 2]);
+    const auto&                 body = model.vertices[0].vertices.positions;
+    const fv::daz::SurfaceIndex surface(body, triangles);
+    std::vector<float>          out;
+    for(size_t set = 1; set < model.vertices.size(); ++set) {
+      const auto& worn  = model.vertices[set].vertices.positions;
+      const auto  bound = fv::daz::bindToSurface(surface, worn, {});
+      for(size_t v = 0; v < worn.size(); ++v)
+        out.push_back(glm::distance(worn[v], bound[v].weights.x * body[bound[v].corners.x]
+                                                 + bound[v].weights.y * body[bound[v].corners.y]
+                                                 + bound[v].weights.z * body[bound[v].corners.z]));
+    }
+    return out;
+  };
+  const std::vector<float> on = offBody(fitted->model), onBase = offBody(base->model);
+  ASSERT_EQ(on.size(), onBase.size());
+  std::vector<float> change(on.size());
+  for(size_t v = 0; v < on.size(); ++v)
+    change[v] = std::abs(on[v] - onBase[v]);
+  std::ranges::sort(change);
+  const auto share = [&](double fraction) { return change[size_t(double(change.size() - 1) * fraction)] * 1000.0f; };
+  std::printf(
+      "Leyla 9 in the Night City Outfit in %.0f ms: %zu vertices as far off her as off Genesis 9 within %.2f mm (half), "
+      "%.2f mm (95%%), %.2f mm (99%%), the most %.1f mm\n",
+      ms, change.size(), share(0.5), share(0.95), share(0.99), change.back() * 1000.0f);
+  EXPECT_LT(share(0.95), 2.0f);
 }
 
 // With FV_DAZ_LIBRARY naming a content folder: a character whose file was saved against today's

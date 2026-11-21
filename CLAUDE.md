@@ -29,9 +29,11 @@ by `engine/daz` (a port of the old `fv_figure`, reworked) from the content libra
 `daz/libraries`: their geometry skinned to their skeleton (the model's nodes, what they wear following its bones) and posed as
 the scene has them (`Prop::pose`, skinned by `scene::flatten`, linear and dual quaternion), shaped by the dials of the
 Morphs folder beside the figure's .dsf (`daz/morph.*`: every file skimmed once a store, its formulas evaluated with the
-bones' channels in `daz/formula.*`: a character's shape, its joints, an expression, the joint correctives), then the
-material presets a character's script and the scene put on, lowered to the renderer's materials; tests that read the
-real library run only when `FV_DAZ_LIBRARY` names it.
+bones' channels in `daz/formula.*`: a character's shape, its joints, an expression, the joint correctives), what they wear
+fitted to that shape as DAZ Studio's auto-follow fits it (`daz/follow.*`: each vertex bound to the closest point of the body
+at rest, of its own limb, and moved as that point is, but by an item's own copy of a dial where it has one; a rigidity
+group as one block), then the material presets a character's script and the scene put on, lowered to the renderer's
+materials; tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
 
 ## Conventions for `engine/` and `app/`
 

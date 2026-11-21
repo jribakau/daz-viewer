@@ -23,9 +23,10 @@ struct LoadOptions {
 /// A DAZ asset as the renderer draws it, and what was left out
 struct LoadedAsset {
   scene::Model             model;
-  scene::NodePose          pose;          ///< how its nodes stand: its skeleton posed; none when it has none
-  std::vector<std::string> notes;         ///< what of it isn't drawn, or couldn't be read, a line each
-  size_t                   shapedBy = 0;  ///< the morphs that moved its meshes
+  scene::NodePose          pose;   ///< how its nodes stand: its skeleton posed; none when it has none
+  std::vector<std::string> notes;  ///< what of it isn't drawn, or couldn't be read, a line each
+  size_t shapedBy = 0;             ///< the morphs that moved its meshes, and its items' own copies of them that did
+  size_t fitted   = 0;             ///< the meshes of what it wears fitted to its shape
 };
 
 /// A value a scene sets on a bone's channel (a scene file's pose)
@@ -70,8 +71,10 @@ constexpr std::string_view kFiberBrows    = "G9EyebrowFibers";
 /// item's own bones (a skirt's) hanging from them. Its channels are its bones' (the file's, the
 /// request's pose over them) and the dials of the Morphs folder beside its .dsf (the files', the
 /// request's morphs over them), each with every formula that drives it: the dials' deltas shape its
-/// meshes, their formulas move its joints and correct its pose. What it wears isn't shaped yet: it
-/// moves with the joints it hangs from. Not yet: subdivision, and props' nodes' own transforms.
+/// meshes, their formulas move its joints and correct its pose. What it wears is fitted to that shape
+/// as DAZ Studio's auto-follow fits it: by its own copies of the dials where it has them, else as the
+/// body under it moves (each vertex bound to the closest point of the body at rest, of its own limb),
+/// a rigid group (an eyeball) as one block. Not yet: subdivision, and props' nodes' own transforms.
 /// @return the model, or why the asset couldn't be loaded; a worn item or a preset that can't be is a note
 [[nodiscard]] std::expected<LoadedAsset, std::string> loadAsset(AssetStore&         store,
                                                                 const AssetRequest& request,

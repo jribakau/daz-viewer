@@ -1,6 +1,7 @@
 #include "engine/daz/figure.hpp"
 
 #include "engine/core/mapped_file.hpp"
+#include "engine/daz/follow.hpp"
 #include "engine/daz/layered.hpp"
 #include "engine/daz/material.hpp"
 #include "engine/daz/mesh.hpp"
@@ -32,6 +33,11 @@ constexpr std::string_view kMorphsFolder = "Morphs";
 constexpr std::string_view kDialValue    = "value";
 // a dial nearer nothing than this moves nothing to see: a hundredth of a millimetre of a 10 cm delta
 constexpr float kLeastDialValue = 1e-4f;
+// what an item's copy of a body's dial has after its name in place of the dial's own tag
+// ("RKS_Leyla_Head-0xa749f78" on the body, "-0xa749f80" on the eyes)
+constexpr std::string_view kHexTag = "-0x";
+// what the store keeps a mesh's binding to a body under, before the two geometries
+constexpr std::string_view kBindingKey = "bound:";
 // a polygon's row in a polylist: its polygon group, its material group, then its corners
 constexpr size_t kPolygonHead = 2;
 constexpr size_t kTriangle    = 3;
@@ -327,10 +333,12 @@ public:
       note(std::format("its morphs {} aren't in its Morphs folder", unknownDials.front())
            + (unknownDials.size() > 1 ? std::format(" and {} more", unknownDials.size() - 1) : ""));
 
-    // its shape: each of its meshes moved by its dials' deltas, its joints by their formulas
+    // its shape: each of its meshes moved by its dials' deltas, its joints by their formulas, and
+    // what it wears fitted to it
     if(morphs)
       shape(*morphs, values);
     moveJoints(*m_rig, values);
+    fit();
     restAgain();
     const std::vector<glm::mat4> locals = boneLocals(*m_rig, drivenChannels(*m_rig, values), kMetresPerCentimetre);
     out.pose                            = {out.model.nodes[0].local};
@@ -341,14 +349,13 @@ public:
   // dial's value, and made into triangles again
   void shape(const MorphIndex& morphs, ChannelValues& values) {
     // the dials that move anything, and their weights
-    std::vector<std::pair<const MorphDial*, float>> moving;
     for(const MorphDial& dial : morphs.dials)
       if(dial.vertexCount > 0)
         if(const float weight = values.value(channelKey(dial.id, kDialValue)); std::abs(weight) >= kLeastDialValue)
-          moving.emplace_back(&dial, weight);
+          m_moving.emplace_back(&dial, weight);
     for(Shaped& shaped : m_shaped) {
       size_t moved = 0;
-      for(const auto& [dial, weight] : moving) {
+      for(const auto& [dial, weight] : m_moving) {
         if(dial->vertexCount != shaped.mesh.positions.size())
           continue;
         const auto deltas = readDeltas(m_store, *dial);
@@ -367,20 +374,99 @@ public:
     }
   }
 
-  // The skeleton's rest where its joints have moved: each bone's node in its parent, and the figure's
-  // own skins bound at their joints' centres. What it wears stays bound where the joints were, so its
-  // vertices move with the joints they hang from (the eyes with theirs).
+  // What it wears fitted to its shape, as DAZ Studio's auto-follow fits it: each vertex bound to the
+  // closest point of the body at rest (of its own limb), and moved as that point is by the body's
+  // dials, but by the item's own copy of a dial where it has one (a character's head for her eyes);
+  // a rigid group (an eyeball) as one block. An item's own bones (a skirt's) go where the body under
+  // their joints does.
+  void fit() {
+    if(m_shaped.empty() || m_moving.empty())
+      return;
+    const Shaped&          body = m_shaped.front();
+    std::vector<glm::vec3> shift(body.base.size());
+    for(size_t v = 0; v < shift.size(); ++v)
+      shift[v] = body.mesh.positions[v] - body.base[v];
+    const std::vector<Limb> boneLimbs   = limbsOf(*m_rig);
+    const auto              limbsOfMesh = [&](const std::vector<uint32_t>& strongest) {
+      std::vector<Limb> limbs(strongest.size());
+      for(size_t v = 0; v < limbs.size(); ++v)
+        limbs[v] = boneLimbs[strongest[v]];
+      return limbs;
+    };
+    const std::vector<Limb>       bodyLimbs = limbsOfMesh(body.strongest);
+    const std::vector<glm::uvec3> triangles = trianglesOf(body.mesh);
+    const SurfaceIndex            surface(body.base, triangles, bodyLimbs);
+
+    for(Follower& follower : m_followers) {
+      // what the body's dials move it by, but those it has its own copy of, which move it instead
+      std::vector<glm::vec3> projected = shift;
+      std::vector<glm::vec3> own(follower.mesh.positions.size(), glm::vec3(0.0f));
+      const auto             copies = indexMorphs(m_store, follower.morphFolder);
+      for(const auto& [dial, weight] : m_moving) {
+        const MorphDial* copy = dial->vertexCount == shift.size() ? copyOf(*copies, *dial) : nullptr;
+        if(!copy || copy->vertexCount != own.size())
+          continue;
+        const auto mine = readDeltas(m_store, *copy), theirs = readDeltas(m_store, *dial);
+        if(!mine || !theirs) {
+          note(mine ? theirs.error() : mine.error());
+          continue;
+        }
+        for(const auto& [vertex, delta] : *mine)
+          own[vertex] += weight * delta;
+        for(const auto& [vertex, delta] : *theirs)
+          projected[vertex] -= weight * delta;
+        ++out.shapedBy;
+      }
+      const auto binding =
+          m_store.remember<std::vector<SurfacePoint>>(std::format("{}{}|{}", kBindingKey, body.geometry, follower.geometry), [&] {
+            return std::make_shared<const std::vector<SurfacePoint>>(
+                bindToSurface(surface, follower.mesh.positions, limbsOfMesh(follower.strongest)));
+          });
+      std::vector<glm::vec3> followed(own.size());
+      for(size_t v = 0; v < followed.size(); ++v)
+        followed[v] = moveOf((*binding)[v], projected);
+      if(follower.rigidity)
+        holdRigid(*follower.rigidity, followed);
+      for(size_t v = 0; v < followed.size(); ++v)
+        follower.mesh.positions[v] += followed[v] + own[v];
+      out.model.vertices[follower.set].vertices =
+          triangulate(follower.mesh, follower.uvs ? &*follower.uvs : nullptr, follower.groups, kMetresPerCentimetre).vertices;
+      ++out.fitted;
+    }
+
+    std::vector<glm::vec3> joints;
+    std::vector<Limb>      jointLimbs;
+    for(size_t b = m_figureBones; b < m_rig->bones.size(); ++b) {
+      joints.push_back(m_rig->bones[b].center);
+      jointLimbs.push_back(boneLimbs[b]);
+    }
+    const std::vector<SurfacePoint> under = bindToSurface(surface, joints, jointLimbs);
+    for(size_t k = 0; k < under.size(); ++k)
+      m_rig->bones[m_figureBones + k].center += moveOf(under[k], shift);
+  }
+
+  // An item's own copy of a body's dial, which DAZ's tools give the dial's name and a tag of its own
+  // (kHexTag), in a file of the dial's name
+  static const MorphDial* copyOf(const MorphIndex& copies, const MorphDial& dial) {
+    if(const MorphDial* found = copies.find(dial.id))
+      return found;
+    if(const size_t tag = dial.id.rfind(kHexTag); tag != std::string::npos)
+      if(const MorphDial* found = copies.find(std::string_view(dial.id).substr(0, tag)))
+        return found;
+    return dial.name.empty() ? nullptr : copies.find(dial.name);
+  }
+
+  // The skeleton's rest where its joints have moved: each bone's node in its parent, and every skin
+  // bound at its joints' centres, its meshes having been shaped or fitted to them
   void restAgain() {
     for(size_t b = 0; b < m_rig->bones.size(); ++b) {
       const Bone&     bone         = m_rig->bones[b];
       const glm::vec3 parent       = bone.parent ? m_rig->bones[*bone.parent].center : glm::vec3(0.0f);
       out.model.nodes[b + 1].local = glm::translate(glm::mat4(1.0f), (bone.center - parent) * kMetresPerCentimetre);
     }
-    for(const uint32_t s : m_figureSkins) {
-      scene::Skin& skin = out.model.skins[s];
+    for(scene::Skin& skin : out.model.skins)
       for(size_t j = 0; j < skin.joints.size(); ++j)
         skin.inverseBinds[j] = glm::translate(glm::mat4(1.0f), -m_rig->bones[skin.joints[j] - 1].center * kMetresPerCentimetre);
-    }
   }
 
   /// How many files have been read: the next one's item
@@ -448,7 +534,9 @@ private:
       if(auto read = readSkeleton(file))
         cached = std::make_shared<const Skeleton>(std::move(*read));
     if(cached && !m_rig) {
-      m_rig = *cached;
+      m_rig         = *cached;
+      m_rigSource   = cached.get();
+      m_figureBones = m_rig->bones.size();
       for(size_t b = 0; b < m_rig->bones.size(); ++b)
         addBoneNode(uint32_t(b));
       // its morphs: the Morphs folder beside its .dsf
@@ -487,7 +575,8 @@ private:
   // The skin a geometry's vertices are posed by, from its node weights: one a vertex set's vertex
   // (its polygon mesh's position's), each bone the rig's it follows; a vertex no bone holds goes with
   // the figure
-  void addSkin(const SkinWeights& weights, const Skeleton& item, const TriangleMesh& mesh, scene::ModelVertices& set) {
+  // @return each of the polygon mesh's positions' strongest bone, the rig's
+  std::vector<uint32_t> addSkin(const SkinWeights& weights, const Skeleton& item, const TriangleMesh& mesh, scene::ModelVertices& set) {
     scene::Skin                            skin;
     std::unordered_map<uint32_t, uint16_t> jointOf;  // by rig bone
     const auto                             joint = [&](uint32_t bone) {
@@ -532,6 +621,17 @@ private:
         set.dualQuaternion.push_back(weights.dualQuaternion[position]);
     set.skin = uint32_t(out.model.skins.size());
     out.model.skins.push_back(std::move(skin));
+
+    std::vector<uint32_t> strongest(weights.ofVertex.size(), 0);
+    for(size_t p = 0; p < strongest.size(); ++p) {
+      float most = 0.0f;
+      for(const auto& [j, weight] : weights.ofVertex[p])
+        if(rigBone[j] && weight > most) {
+          most         = weight;
+          strongest[p] = *rigBone[j];
+        }
+    }
+    return strongest;
   }
 
   void addGeometry(const DsonFile& duf, Element instance, std::span<const Element> materials, const std::string& node, const Skeleton* skeleton) {
@@ -578,14 +678,33 @@ private:
       return note(std::format("{}: geometry {} has no polygons in its material groups", duf.name(), instanceId));
     const auto set = uint32_t(out.model.vertices.size());
     out.model.vertices.push_back({.vertices = mesh.vertices});
-    if(skeleton && m_rig)
-      if(const auto weights = readSkin(*definition->file, ref->id, geometry->mesh.positions.size())) {
-        addSkin(*weights, *skeleton, mesh, out.model.vertices.back());
-        if(m_items == 0)
-          m_figureSkins.push_back(*out.model.vertices.back().skin);
+    // a figure's mesh: the rig's own, which its dials shape, or one that follows it, fitted to its shape
+    if(skeleton && m_rig) {
+      std::vector<uint32_t> strongest(geometry->mesh.positions.size(), 0);
+      if(const auto weights = readSkin(*definition->file, ref->id, geometry->mesh.positions.size()))
+        strongest = addSkin(*weights, *skeleton, mesh, out.model.vertices.back());
+      std::string key = std::format("{}#{}", definition->file->name(), ref->id);
+      if(skeleton == m_rigSource)
+        m_shaped.push_back({.set       = set,
+                            .mesh      = geometry->mesh,
+                            .uvs       = uvs,
+                            .groups    = geometry->groups.size(),
+                            .base      = geometry->mesh.positions,
+                            .strongest = std::move(strongest),
+                            .geometry  = std::move(key)});
+      else {
+        const std::filesystem::path file(std::u8string(definition->file->name().begin(), definition->file->name().end()));
+        const std::u8string folder = (file.parent_path() / kMorphsFolder).generic_u8string();
+        m_followers.push_back({.set         = set,
+                               .mesh        = geometry->mesh,
+                               .uvs         = uvs,
+                               .groups      = geometry->groups.size(),
+                               .strongest   = std::move(strongest),
+                               .rigidity    = readRigidity(definition->entry, geometry->mesh.positions.size()),
+                               .morphFolder = std::string(folder.begin(), folder.end()),
+                               .geometry    = std::move(key)});
       }
-    if(skeleton && m_items == 0)
-      m_shaped.push_back({.set = set, .mesh = geometry->mesh, .uvs = uvs, .groups = geometry->groups.size()});
+    }
     for(size_t g = 0; g < mesh.groups.size(); ++g) {
       if(mesh.groups[g].empty())
         continue;
@@ -677,23 +796,40 @@ private:
   LoadOptions m_options;
   // the model's skeleton (a model node a bone, after its root): the first figure's, with the bones of
   // what it wears that it hasn't; and each file's own, read once
+  // the figure's skeleton: the first file's, its bones first and then what its items bring of their own
   std::optional<Skeleton>                                m_rig;
+  const Skeleton*                                        m_rigSource   = nullptr;  // of m_skeletons
+  size_t                                                 m_figureBones = 0;
   std::map<std::string, std::shared_ptr<const Skeleton>> m_skeletons;
-  // its morphs: the folder they're in, the dials the asset's scene sets, and the figure's meshes and
-  // skins they shape
+  // its morphs: the folder they're in, the dials the asset's scene sets, those that move its meshes, and
+  // the meshes they shape (the first is its body) or fit (what it wears)
   struct Shaped {
-    uint32_t             set = 0;
-    PolygonMesh          mesh;
-    std::optional<UvSet> uvs;
-    size_t               groups = 0;
+    uint32_t               set = 0;
+    PolygonMesh            mesh;
+    std::optional<UvSet>   uvs;
+    size_t                 groups = 0;
+    std::vector<glm::vec3> base;       // its positions at rest, unshaped
+    std::vector<uint32_t>  strongest;  // each position's strongest bone
+    std::string            geometry;   // its definition's file and id
   };
-  std::string                                m_morphFolder;
-  std::vector<std::pair<std::string, float>> m_dials;
-  std::vector<Shaped>                        m_shaped;
-  std::vector<uint32_t>                      m_figureSkins;
-  uint32_t                                   m_items = 0;  // files read
-  std::vector<Surface>                       m_surfaces;   // a part's material is its index here
-  std::vector<PendingTexture>                m_textures;
+  struct Follower {
+    uint32_t                set = 0;
+    PolygonMesh             mesh;
+    std::optional<UvSet>    uvs;
+    size_t                  groups = 0;
+    std::vector<uint32_t>   strongest;
+    std::optional<Rigidity> rigidity;
+    std::string             morphFolder;  // where its own copies of the body's dials would be
+    std::string             geometry;
+  };
+  std::string                                     m_morphFolder;
+  std::vector<std::pair<std::string, float>>      m_dials;
+  std::vector<std::pair<const MorphDial*, float>> m_moving;
+  std::vector<Shaped>                             m_shaped;
+  std::vector<Follower>                           m_followers;
+  uint32_t                                        m_items = 0;  // files read
+  std::vector<Surface>                            m_surfaces;   // a part's material is its index here
+  std::vector<PendingTexture>                     m_textures;
 };
 }  // namespace
 
