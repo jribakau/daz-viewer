@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <map>
 #include <optional>
 
 namespace fv::render {
@@ -231,6 +232,45 @@ bool stopsEveryRay(const scene::Material& material, const scene::RenderScene& sc
   return material.baseColor.w >= (material.alpha == Alpha::Mask ? material.alphaCutoff : 1.0f);
 }
 
+struct GpuScene::Textures {
+  Textures(VkDevice device, nvvk::ResourceAllocator& alloc)
+      : device(device)
+      , alloc(&alloc) {}
+  Textures(const Textures&)            = delete;
+  Textures& operator=(const Textures&) = delete;
+  ~Textures() {
+    for(nvvk::Image& image : images)
+      alloc->destroyImage(image);
+    vkDestroyDescriptorPool(device, pool, nullptr);  // and its set
+    vkDestroyDescriptorSetLayout(device, layout, nullptr);
+    vkDestroySampler(device, sampler, nullptr);
+  }
+
+  /// Where each of `scene`'s images is in the set, if it holds every one of them
+  std::optional<std::vector<int32_t>> slotsOf(const scene::RenderScene& scene) const {
+    std::vector<int32_t> slots;
+    for(const std::shared_ptr<const scene::Image>& image : scene.images) {
+      const auto found = slotOf.find(image);
+      if(found == slotOf.end())
+        return std::nullopt;
+      slots.push_back(found->second);
+    }
+    return slots;
+  }
+
+  VkDevice                 device = VK_NULL_HANDLE;
+  nvvk::ResourceAllocator* alloc  = nullptr;
+  std::vector<nvvk::Image> images;  // one a slot
+  VkSampler                sampler = VK_NULL_HANDLE;
+  VkDescriptorSetLayout    layout  = VK_NULL_HANDLE;
+  VkDescriptorPool         pool    = VK_NULL_HANDLE;
+  VkDescriptorSet          set     = VK_NULL_HANDLE;
+  uint64_t                 bytes   = 0;  // their levels', as uploaded
+  // each image of the scene they were made for, and its slot (kNoTexture for one left out): by its
+  // owner, so an image freed since is never taken for another made where it was
+  std::map<std::weak_ptr<const scene::Image>, int32_t, std::owner_less<>> slotOf;
+};
+
 struct GpuScene::Pending {
   std::vector<nvvk::AccelerationStructureBuildData> blasBuilds;
   nvvk::AccelerationStructureBuildData              tlasBuild{.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
@@ -267,26 +307,24 @@ void GpuScene::destroy() {
   m_ribbonStrandCount = 0;
   m_settleBlasBuilds.clear();
   m_tlasBuild = {.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
-  for(nvvk::Image& image : m_images)
-    m_alloc->destroyImage(image);
-  m_images.clear();
-  if(m_device) {
-    vkDestroyDescriptorPool(m_device, m_texturePool, nullptr);  // and its set
-    vkDestroyDescriptorSetLayout(m_device, m_textureLayout, nullptr);
-    vkDestroySampler(m_device, m_sampler, nullptr);
-  }
-  m_texturePool   = VK_NULL_HANDLE;
-  m_textureSet    = VK_NULL_HANDLE;
-  m_textureLayout = VK_NULL_HANDLE;
-  m_sampler       = VK_NULL_HANDLE;
-  m_device        = VK_NULL_HANDLE;
+  m_textures.reset();  // freed with the last scene that reads them
+  m_madeTextures = false;
+  m_device       = VK_NULL_HANDLE;
   m_pending.reset();
   m_tlas  = {};
   m_stats = {};
   m_alloc = nullptr;
 }
 
-std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& alloc, const scene::RenderScene& scene, std::vector<Upload>& uploads) {
+VkDescriptorSet GpuScene::textureSet() const {
+  return m_textures ? m_textures->set : VK_NULL_HANDLE;
+}
+
+std::string GpuScene::create(const Device&                   device,
+                             nvvk::ResourceAllocator&        alloc,
+                             const scene::RenderScene&       scene,
+                             std::vector<Upload>&            uploads,
+                             std::shared_ptr<const Textures> reuse) {
   destroy();
   if(std::string problem = scene.firstProblem(); !problem.empty())
     return problem;
@@ -299,10 +337,15 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   m_device               = dev;
 
   // The images the GPU can read, each a slot in the textures' set; the rest are left out, their
-  // materials read without them
+  // materials read without them. A scene built before's, where they hold every one of these (an
+  // edit's: moving props leaves their images as they were), so they don't go up again
   std::vector<int32_t> slots(scene.images.size(), shaderio::kNoTexture);
-  std::vector<size_t>  kept;  // each slot's image
-  for(size_t i = 0; i < scene.images.size(); ++i) {
+  std::vector<size_t>  kept;  // each slot's image, for textures made anew
+  if(std::optional<std::vector<int32_t>> reused = reuse ? reuse->slotsOf(scene) : std::nullopt) {
+    slots      = std::move(*reused);
+    m_textures = std::move(reuse);
+  }
+  for(size_t i = 0; i < scene.images.size() && !m_textures; ++i) {
     const auto         format = VkFormat(scene.images[i]->format);
     VkFormatProperties properties{};
     vkGetPhysicalDeviceFormatProperties(device.context().getPhysicalDevice(), format, &properties);
@@ -545,74 +588,83 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
      r != VK_SUCCESS)
     return fail("the build's scratch memory doesn't fit in GPU memory", r);
 
-  // The textures: each image with all its levels, and a set that reads them all through one sampler
-  // (glTF's default: linear, mipmapped, repeating)
-  const VkSamplerCreateInfo samplerInfo{.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                                        .magFilter    = VK_FILTER_LINEAR,
-                                        .minFilter    = VK_FILTER_LINEAR,
-                                        .mipmapMode   = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-                                        .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                                        .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                                        .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                                        .maxLod       = VK_LOD_CLAMP_NONE};
-  r = vkCreateSampler(dev, &samplerInfo, nullptr, &m_sampler);
-  if(r == VK_SUCCESS)
-    r = makeTextureSetLayout(dev, m_textureLayout);
-  if(r == VK_SUCCESS)
-    r = makeTextureSet(dev, m_textureLayout, uint32_t(kept.size()), m_texturePool, m_textureSet);
-  if(r != VK_SUCCESS)
-    return fail("the scene's textures' set could not be made", r);
-  m_images.resize(kept.size());
-  std::vector<VkDescriptorImageInfo> textureInfos;
-  for(size_t slot = 0; slot < kept.size(); ++slot) {
-    const size_t        i      = kept[slot];
-    const scene::Image& image  = *scene.images[i];
-    const auto          format = VkFormat(image.format);
-    const VkExtent3D    block  = vkuFormatTexelBlockExtent(format);
-    const uint32_t      bytes  = vkuFormatTexelBlockSize(format);
-    for(uint32_t level = 0; level < image.levels.size(); ++level) {
-      const uint32_t     w = std::max(image.width >> level, 1u), h = std::max(image.height >> level, 1u);
-      const VkDeviceSize expected =
-          VkDeviceSize((w + block.width - 1) / block.width) * ((h + block.height - 1) / block.height) * bytes;
-      if(image.levels[level].size() != expected) {
-        destroy();
-        return std::format("image {}'s level {} is {} bytes, where its {} x {} in {} take {}", i, level,
-                           image.levels[level].size(), w, h, string_VkFormat(format), expected);
+  // The textures, unless a scene before had them: each image with all its levels, and a set that reads
+  // them all through one sampler (glTF's default: linear, mipmapped, repeating)
+  if(!m_textures) {
+    auto textures  = std::make_shared<Textures>(dev, alloc);
+    m_textures     = textures;  // freed on a failure from here on
+    m_madeTextures = true;
+    for(size_t i = 0; i < scene.images.size(); ++i)
+      textures->slotOf.emplace(scene.images[i], slots[i]);
+    const VkSamplerCreateInfo samplerInfo{.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                          .magFilter    = VK_FILTER_LINEAR,
+                                          .minFilter    = VK_FILTER_LINEAR,
+                                          .mipmapMode   = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+                                          .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                          .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                          .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                          .maxLod       = VK_LOD_CLAMP_NONE};
+    r = vkCreateSampler(dev, &samplerInfo, nullptr, &textures->sampler);
+    if(r == VK_SUCCESS)
+      r = makeTextureSetLayout(dev, textures->layout);
+    if(r == VK_SUCCESS)
+      r = makeTextureSet(dev, textures->layout, uint32_t(kept.size()), textures->pool, textures->set);
+    if(r != VK_SUCCESS)
+      return fail("the scene's textures' set could not be made", r);
+    textures->images.resize(kept.size());
+    std::vector<VkDescriptorImageInfo> textureInfos;
+    for(size_t slot = 0; slot < kept.size(); ++slot) {
+      const size_t        i      = kept[slot];
+      const scene::Image& image  = *scene.images[i];
+      const auto          format = VkFormat(image.format);
+      const VkExtent3D    block  = vkuFormatTexelBlockExtent(format);
+      const uint32_t      bytes  = vkuFormatTexelBlockSize(format);
+      for(uint32_t level = 0; level < image.levels.size(); ++level) {
+        const uint32_t     w = std::max(image.width >> level, 1u), h = std::max(image.height >> level, 1u);
+        const VkDeviceSize expected =
+            VkDeviceSize((w + block.width - 1) / block.width) * ((h + block.height - 1) / block.height) * bytes;
+        if(image.levels[level].size() != expected) {
+          destroy();
+          return std::format("image {}'s level {} is {} bytes, where its {} x {} in {} take {}", i, level,
+                             image.levels[level].size(), w, h, string_VkFormat(format), expected);
+        }
       }
+      const VkImageCreateInfo imageInfo{
+          .sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+          .imageType   = VK_IMAGE_TYPE_2D,
+          .format      = format,
+          .extent      = {image.width, image.height, 1},
+          .mipLevels   = uint32_t(image.levels.size()),
+          .arrayLayers = 1,
+          .samples     = VK_SAMPLE_COUNT_1_BIT,
+          .tiling      = VK_IMAGE_TILING_OPTIMAL,
+          .usage       = kImageUsage,
+      };
+      const VkImageViewCreateInfo viewInfo{
+          .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+          .viewType         = VK_IMAGE_VIEW_TYPE_2D,
+          .format           = format,
+          .components       = {swizzleOf(image.swizzle[0]), swizzleOf(image.swizzle[1]), swizzleOf(image.swizzle[2]),
+                               swizzleOf(image.swizzle[3])},
+          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(image.levels.size()), 0, 1},
+      };
+      if(r = alloc.createImage(textures->images[slot], imageInfo, viewInfo); r != VK_SUCCESS)
+        return fail("the scene's textures don't fit in GPU memory", r);
+      for(const std::vector<std::byte>& level : image.levels)
+        textures->bytes += level.size();
+      textureInfos.push_back({.sampler     = textures->sampler,
+                              .imageView   = textures->images[slot].descriptor.imageView,
+                              .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
     }
-    const VkImageCreateInfo imageInfo{
-        .sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .imageType   = VK_IMAGE_TYPE_2D,
-        .format      = format,
-        .extent      = {image.width, image.height, 1},
-        .mipLevels   = uint32_t(image.levels.size()),
-        .arrayLayers = 1,
-        .samples     = VK_SAMPLE_COUNT_1_BIT,
-        .tiling      = VK_IMAGE_TILING_OPTIMAL,
-        .usage       = kImageUsage,
-    };
-    const VkImageViewCreateInfo viewInfo{
-        .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .viewType         = VK_IMAGE_VIEW_TYPE_2D,
-        .format           = format,
-        .components       = {swizzleOf(image.swizzle[0]), swizzleOf(image.swizzle[1]), swizzleOf(image.swizzle[2]),
-                             swizzleOf(image.swizzle[3])},
-        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(image.levels.size()), 0, 1},
-    };
-    if(r = alloc.createImage(m_images[slot], imageInfo, viewInfo); r != VK_SUCCESS)
-      return fail("the scene's textures don't fit in GPU memory", r);
-    textureInfos.push_back({.sampler     = m_sampler,
-                            .imageView   = m_images[slot].descriptor.imageView,
-                            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
-  }
-  if(!textureInfos.empty()) {
-    const VkWriteDescriptorSet write{.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                     .dstSet          = m_textureSet,
-                                     .dstBinding      = 0,
-                                     .descriptorCount = uint32_t(textureInfos.size()),
-                                     .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                     .pImageInfo      = textureInfos.data()};
-    vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+    if(!textureInfos.empty()) {
+      const VkWriteDescriptorSet write{.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                       .dstSet          = textures->set,
+                                       .dstBinding      = 0,
+                                       .descriptorCount = uint32_t(textureInfos.size()),
+                                       .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                       .pImageInfo      = textureInfos.data()};
+      vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+    }
   }
 
   // What the caller copies in: each vertex set and part's triangles where they were placed above, the
@@ -663,7 +715,7 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
       uploads.push_back({.buffer     = VK_NULL_HANDLE,
                          .offset     = 0,
                          .bytes      = image.levels[level],
-                         .image      = m_images[slot].image,
+                         .image      = m_textures->images[slot].image,
                          .level      = level,
                          .levels     = levels,
                          .extent     = {std::max(image.width >> level, 1u), std::max(image.height >> level, 1u)},
@@ -675,13 +727,11 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
   m_stats.parts           = uint32_t(scene.parts.size());
   m_stats.blases          = uint32_t(m_blases.size());
   m_stats.instances       = uint32_t(instances.size());
-  m_stats.textures        = uint32_t(kept.size());
+  m_stats.textures        = uint32_t(m_textures->images.size());
   m_stats.lights          = m_lightCount;
   m_stats.emitters        = m_emitterCount;
   m_stats.settlingStrands = m_settleChains;
-  for(const size_t i : kept)
-    for(const std::vector<std::byte>& level : scene.images[i]->levels)
-      m_stats.textureBytes += level.size();
+  m_stats.textureBytes    = m_textures->bytes;
   return {};
 }
 
@@ -697,20 +747,21 @@ void GpuScene::recordBuilds(VkCommandBuffer cmd) {
   m_pending->tlasBuild.cmdBuildAccelerationStructure(cmd, m_tlas.accel, m_scratch.address);
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-  // the images, copied in, for the path tracer to read
+  // the images, copied in, for the path tracer to read: those it made (a scene before's are read already)
   std::vector<VkImageMemoryBarrier2> toRead;
-  for(const nvvk::Image& image : m_images)
-    toRead.push_back({.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                      .srcStageMask        = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                      .srcAccessMask       = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                      .dstStageMask        = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                      .dstAccessMask       = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                      .oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                      .newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                      .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                      .image               = image.image,
-                      .subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, image.mipLevels, 0, 1}});
+  if(m_madeTextures)
+    for(const nvvk::Image& image : m_textures->images)
+      toRead.push_back({.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                        .srcStageMask        = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                        .srcAccessMask       = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        .dstStageMask        = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        .dstAccessMask       = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                        .oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        .newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .image               = image.image,
+                        .subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, image.mipLevels, 0, 1}});
   if(!toRead.empty()) {
     const VkDependencyInfo dependency{.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
                                       .imageMemoryBarrierCount = uint32_t(toRead.size()),
