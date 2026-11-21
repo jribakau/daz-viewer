@@ -15,6 +15,14 @@ namespace fv::render {
 
 class Device;
 
+/// Whether `material` stops every ray that meets it, so its parts skip the ray queries' alpha tests
+/// (path_trace.slang): opaque, or its alpha whole wherever it can be read (no base colour texture, one
+/// whose alpha is 1 throughout, or one left out), or at least its cut-off for a mask. Exporters mark
+/// whole figures' materials BLEND at alpha 1.
+/// @param slots where each of the scene's images is in the textures' set, -1 (shaderio::kNoTexture)
+///              for one left out
+[[nodiscard]] bool stopsEveryRay(const scene::Material& material, const scene::RenderScene& scene, std::span<const int32_t> slots);
+
 /// A scene on the GPU: its vertices and triangles, the part table and materials the shaders read
 /// through buffer addresses, its acceleration structures laid out by layOutBlases, and its materials'
 /// textures in a set of their own (scene_textures.hpp).

@@ -43,12 +43,22 @@ struct TextureRef {
 /// A surface's look, as glTF's metallic-roughness model gives it: its factors, each times its
 /// texture where it has one (the base colour's sRGB, the others' linear)
 struct Material {
+  /// What its base colour's alpha means (glTF's alphaMode): nothing, a cut-off between there and
+  /// not, or how much of the light it stops (a layer seen through: lashes, a hair card's strands)
+  enum class Alpha : uint8_t { Opaque, Mask, Blend };
+
   std::string name;
-  glm::vec4   baseColor = glm::vec4(1.0f);
-  float       metallic  = 1.0f;
-  float       roughness = 1.0f;
-  TextureRef  baseColorTexture;
-  TextureRef  metallicRoughnessTexture;  ///< roughness in green, metallic in blue
+  Alpha       alpha       = Alpha::Opaque;
+  float       alphaCutoff = 0.5f;  ///< Mask: where alpha is this or more, the surface is there
+  /// Blend: a sheet seen through (a pane, a lens, sheer cloth), not strands: a moving view keeps it
+  /// and lets its open share through, where strands are cut by fixed cells of each triangle
+  /// (FV's fvFilm, as the old renderer's Material::film)
+  bool       film      = false;
+  glm::vec4  baseColor = glm::vec4(1.0f);
+  float      metallic  = 1.0f;
+  float      roughness = 1.0f;
+  TextureRef baseColorTexture;
+  TextureRef metallicRoughnessTexture;  ///< roughness in green, metallic in blue
   /// Its normals in its vertices' tangent space (Vertices::tangents): x in red, y in green, z in
   /// blue, or made from x and y where the image has two channels
   TextureRef normalTexture;

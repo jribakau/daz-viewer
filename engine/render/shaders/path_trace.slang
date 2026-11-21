@@ -22,6 +22,7 @@
 #define FV_STILL_GUIDES 0
 #endif
 
+#include "alpha_draw.h"
 #include "contribution_roulette.h"
 #include "shader_io.h"
 #include "nvshaders/bsdf_functions.h.slang"     // bsdfEvaluateAll, bsdfSampleMixture
@@ -99,6 +100,12 @@ static const float kMinFootprintCos = 1e-3;
 // (the old renderer's): a tangent along the normal, as exporters write for a triangle of one texel,
 // leaves nothing to normalize, and the normal map bends about a tangent of the shader's own instead
 static const float kMinTangentAcross = 1e-6;
+// The largest float below 1: an alpha test's draw stays under it, so a surface of opacity 1 is
+// always kept (rand can round up to 1)
+static const float kBelowOne = 0.99999994;
+// Films a DLSS frame's path crosses (filmCrossed) before each further one counts as a bounce: the old
+// renderer's glass budget, which its films spent. A path through a sheet of glass and back crosses 2.
+static const uint kMaxFilmCrossings = 8;
 // The least area a triangle's corners span, in world and in texture space: a degenerate triangle
 // would divide by zero
 static const float kMinTriangleArea = 1e-20;
@@ -137,6 +144,7 @@ struct Hit
   float  metallic;
   float  roughness;  // perceptual
   float  coneWidth;  // the ray's cone's width there, across the ray, scene units: where the next ray's starts
+  float  cover;      // a DLSS frame's film (traceNearest): how opaque it is there; 1 on any other surface
 };
 
 // A material's texture read at `uv` (KHR_texture_transform's move first: scaled, rotated, then offset,
@@ -198,16 +206,73 @@ float groundCrossing(PathFrame frame, RayDesc ray, float tMax)
   return t > 0.0 && t < tMax ? t : -1.0;
 }
 
+// --- alpha: the ray queries meet the triangles of a material that isn't opaque as candidates
+// (gpu_scene.cpp's geometry flags), which they test here
+
+// How opaque part `partIndex`'s triangle `primitive` is at barycentrics `b` (its second and third
+// corners'): its base colour's alpha, the texture's at its finest level (a hair card's strands are 0
+// or 1 there, where a coarser level blurs them to a haze; the old renderer's getOpacity), against
+// its cut-off for a mask. `film`: whether its material is a film (GpuMaterial::film).
+float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b, out bool film)
+{
+  const GpuPart     part     = frame.parts[partIndex];
+  const GpuMaterial material = frame.materials[part.material];
+  float2            uv       = float2(0.0);
+  if(part.texCoords != nullptr)
+  {
+    const uint first = primitive * 3;
+    const uint i0 = part.indices[first], i1 = part.indices[first + 1], i2 = part.indices[first + 2];
+    uv = float2(part.texCoords[i0 * 2], part.texCoords[i0 * 2 + 1]) * (1.0 - b.x - b.y)
+         + float2(part.texCoords[i1 * 2], part.texCoords[i1 * 2 + 1]) * b.x
+         + float2(part.texCoords[i2 * 2], part.texCoords[i2 * 2 + 1]) * b.y;
+  }
+  film              = material.film != 0;
+  const float alpha = saturate(material.baseColor.a * readTexture(material.baseColorTexture, uv, 0.0).a);
+  if(material.alpha == kAlphaMask)
+    return alpha >= material.alphaCutoff ? 1.0 : 0.0;
+  return alpha;
+}
+
+// What a path's alpha test keeps a hit below, in [0, 1). A still's samples draw it at random, and
+// average to the opacity. A DLSS frame hashes the place on the triangle instead (the old renderer's
+// alphaHashU: the instance, so each placement of a mesh cuts its own, the triangle, and the cell the
+// hit is in, alpha_draw.h), so the network sees the same layer from one frame to the next rather than
+// one it can't settle.
+float alphaDraw(uint instance, uint partIndex, uint primitive, float2 b, inout uint seed)
+{
+#if FV_DLSS_FRAME
+  return alphaDrawOf(xxhash32(uint3(xxhash32(uint3(instance, partIndex, primitive)), alphaCell(b.x, b.y), 0)));
+#else
+  return min(rand(seed), kBelowOne);
+#endif
+}
+
 // The nearest surface along `ray`: the scene's, or the ground's when it comes first and its fade keeps
 // it (a random draw where the fade is partial). The ray's cone is `coneWidth` across where it starts,
-// and widens by the frame's pixel angle: what its textures are read over. False when the ray escapes.
+// and widens by the frame's pixel angle: what its textures are read over. A surface that isn't
+// opaque is kept by its opacity there (alphaDraw), and the ray goes on through it otherwise; on a
+// DLSS frame a film's partly open texel is kept whatever the draw, for the path to cross by its open
+// share (tracePath; the old renderer's opacityFilmKept: the network then sees the film every frame,
+// where the hash's cells on a pane two triangles wide are centimetres across). False when the ray
+// escapes.
 bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed, out Hit hit)
 {
-  hit = {};
-  RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+  hit       = {};
+  hit.cover = 1.0;
+  RayQuery<RAY_FLAG_NONE> query;
   query.TraceRayInline(g_tlas, RAY_FLAG_NONE, kAllInstances, ray);
   while(query.Proceed())
   {
+    const uint   partIndex = query.CandidateInstanceID() + query.CandidateGeometryIndex();
+    const uint   primitive = query.CandidatePrimitiveIndex();
+    const float2 b         = query.CandidateTriangleBarycentrics();
+    bool         film      = false;
+    const float  opacity   = opacityAt(frame, partIndex, primitive, b, film);
+#if !FV_DLSS_FRAME
+    film = false;  // a still's samples draw a film's texels as any other's
+#endif
+    if(opacity >= 1.0 || (opacity > 0.0 && (film || alphaDraw(query.CandidateInstanceIndex(), partIndex, primitive, b, seed) < opacity)))
+      query.CommitNonOpaqueTriangleHit();
   }
   const bool  sceneHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
   const float tScene   = sceneHit ? query.CommittedRayT() : ray.TMax;
@@ -234,7 +299,8 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
     return false;
 
   // the part table is laid out BLAS by BLAS: the instance's custom index is its BLAS's first entry
-  const GpuPart  part     = frame.parts[query.CommittedInstanceID() + query.CommittedGeometryIndex()];
+  const uint     partIndex = query.CommittedInstanceID() + query.CommittedGeometryIndex();
+  const GpuPart  part      = frame.parts[partIndex];
   const uint     first    = query.CommittedPrimitiveIndex() * 3;
   const uint3    triangle = uint3(part.indices[first], part.indices[first + 1], part.indices[first + 2]);
   const float2   b        = query.CommittedTriangleBarycentrics();
@@ -311,6 +377,11 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
   }
   const float width = footprint * texelsPerUnit;
 
+#if FV_DLSS_FRAME
+  bool film = false;
+  if(material.film != 0 && material.alpha != kAlphaOpaque)
+    hit.cover = opacityAt(frame, partIndex, query.CommittedPrimitiveIndex(), b, film);
+#endif
   const float4 base = readTexture(material.baseColorTexture, uv, width);
   const float4 mr   = readTexture(material.metallicRoughnessTexture, uv, width);
   hit.baseColor     = material.baseColor.rgb * base.rgb;
@@ -329,23 +400,35 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
 }
 
 // Whether a shadow ray from `origin` toward `direction` reaches the sky: how much of the light comes
-// through, the ground letting through what its fade leaves of it where it is crossed
-float visibility(PathFrame frame, float3 origin, float3 direction)
+// through, the ground letting through what its fade leaves of it where it is crossed. A surface that
+// isn't opaque lets through what its opacity leaves, exactly (the old renderer's shadowCrossSurface:
+// a draw made lash and hair-card shadows noisy), rouletted below kShadowRouletteBelow.
+float visibility(PathFrame frame, float3 origin, float3 direction, inout uint seed)
 {
   RayDesc ray   = {};
   ray.Origin    = origin;
   ray.Direction = direction;
   ray.TMin      = 0.0;
   ray.TMax      = kRayFar;
-  RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+  RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
   query.TraceRayInline(g_tlas, RAY_FLAG_NONE, kAllInstances, ray);
+  float through = 1.0;
   while(query.Proceed())
   {
+    bool film = false;
+    through *= 1.0 - opacityAt(frame, query.CandidateInstanceID() + query.CandidateGeometryIndex(),
+                               query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), film);
+    if(through < kShadowRouletteBelow)
+    {
+      through = shadowRoulette(through, rand(seed));
+      if(through <= 0.0)
+        return 0.0;
+    }
   }
   if(query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     return 0.0;
   const float tGround = groundCrossing(frame, ray, ray.TMax);
-  return tGround >= 0.0 ? 1.0 - groundShare(frame, origin + direction * tGround) : 1.0;
+  return through * (tGround >= 0.0 ? 1.0 - groundShare(frame, origin + direction * tGround) : 1.0);
 }
 
 // --- the environment
@@ -501,7 +584,7 @@ float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, flo
   }
 
   const float3 origin  = leaveSurface(hit.pos, dot(toLight, hit.Ng) >= 0.0 ? hit.Ng : -hit.Ng);
-  const float  through = visibility(frame, origin, toLight);
+  const float  through = visibility(frame, origin, toLight, seed);
   return through > 0.0 ? light * through : float3(0.0);
 }
 
@@ -579,15 +662,18 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   float  pathRoughness = 0.0;    // the roughest bounce so far (DIRECT_PATH_ROUGHNESS)
   float  lastPdf       = DIRAC;  // the BSDF sample's pdf the ray left its last surface with
   bool   indirect      = false;  // whether that surface's light is indirect, by the path before it
-  for(uint depth = 0; depth < frame.maxBounces; depth++)
+  bool   guided        = false;  // whether the guides are written: the first surface's, a film's too
+  uint   crossings     = 0;      // films crossed (kMaxFilmCrossings)
+  for(uint depth = 0; depth < frame.maxBounces;)
   {
     Hit hit = {};
     if(!traceNearest(frame, ray, coneWidth, seed, hit))
     {
       if(depth == 0)
       {
-        guide = skyGuide(ray.Direction);
-        return background(frame, ray.Direction);  // the camera's backplate
+        if(!guided)
+          guide = skyGuide(ray.Direction);
+        return background(frame, ray.Direction);  // the camera's backplate, through any film crossed
       }
       // what the BSDF's sample saw, weighed against the light samples that could have found it
       float3 light = environmentLight(frame, ray.Direction);
@@ -606,8 +692,28 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     const float3      toEye = -ray.Direction;
     const bool        last  = depth + 1 == frame.maxBounces;
     indirect                = pathRoughness > kDirectPathRoughness;
-    if(depth == 0)
-      guide = guideOf(hit, mat, toEye);
+    if(!guided)
+    {
+      guide  = guideOf(hit, mat, toEye);
+      guided = true;
+    }
+#if FV_DLSS_FRAME
+    // A film kept whatever its opacity (traceNearest): the path goes on through its open share,
+    // drawn afresh each frame, as a still's samples draw it (the old renderer's filmPassed), and the
+    // guides stay the film's. The crossing is no event: nothing is lit or scattered at it, the light
+    // beyond is weighed against the vertex before (whose shadow ray the film let through by the same
+    // share), and the depth stays, past kMaxFilmCrossings of them.
+    if(hit.cover < 1.0 && rand(seed) >= hit.cover)
+    {
+      if(crossings < kMaxFilmCrossings)
+        crossings++;
+      else
+        depth++;
+      ray.Origin = leaveSurface(hit.pos, -hit.Ng);
+      coneWidth  = hit.coneWidth;
+      continue;
+    }
+#endif
 
     // light samples: the environment's and the sun's
     if(environmentLights(frame))
@@ -655,6 +761,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     ray.Origin    = leaveSurface(hit.pos, dot(bsdf.k2, hit.Ng) >= 0.0 ? hit.Ng : -hit.Ng);
     coneWidth     = hit.coneWidth;  // the next ray's cone starts as wide as this one's ended
     ray.Direction = bsdf.k2;
+    depth++;
   }
   return sample;
 }

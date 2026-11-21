@@ -46,16 +46,25 @@ struct GpuTexture {
   uint32_t twoChannels;  ///< 1: its image has two channels (BC5, R8G8): a normal map's z is made from x and y
 };
 
+/// GpuMaterial::alpha's values, scene::Material::Alpha's: what the base colour's alpha means
+static const uint32_t kAlphaOpaque = 0;
+static const uint32_t kAlphaMask   = 1;  ///< a cut-off at alphaCutoff
+static const uint32_t kAlphaBlend  = 2;  ///< how much of the light the surface stops
+
 /// A material (scene::Material): its factors, each times its texture where it has one
 struct GpuMaterial {
-  float4     baseColor;
+  float4     baseColor;  ///< alpha: how opaque, unless `alpha` is kAlphaOpaque
   float      metallic;
   float      roughness;
   float      normalScale;  ///< the normal map's x and y's
-  float      pad;
+  float      alphaCutoff;  ///< kAlphaMask's
   GpuTexture baseColorTexture;
   GpuTexture metallicRoughnessTexture;  ///< roughness in green, metallic in blue
   GpuTexture normalTexture;             ///< tangent space (GpuPart::tangents)
+  uint32_t   alpha;
+  uint32_t   film;  ///< 1: a sheet seen through (scene::Material::film)
+  uint32_t   pad1;
+  uint32_t   pad2;
 };
 
 /// What the path tracer (path_trace.slang) reads each frame, from a buffer the renderer updates

@@ -19,6 +19,10 @@ namespace fv::render {
 
 namespace {
 
+static_assert(uint32_t(scene::Material::Alpha::Opaque) == shaderio::kAlphaOpaque
+              && uint32_t(scene::Material::Alpha::Mask) == shaderio::kAlphaMask
+              && uint32_t(scene::Material::Alpha::Blend) == shaderio::kAlphaBlend);
+
 constexpr VkBufferUsageFlags2 kGeometryUsage = VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT
                                                | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT
                                                | VK_BUFFER_USAGE_2_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -87,6 +91,21 @@ std::span<const std::byte> bytesOf(const std::vector<T>& values) {
 }
 
 }  // namespace
+
+bool stopsEveryRay(const scene::Material& material, const scene::RenderScene& scene, std::span<const int32_t> slots) {
+  using Alpha = scene::Material::Alpha;
+  if(material.alpha == Alpha::Opaque)
+    return true;
+  if(const std::optional<uint32_t> image = material.baseColorTexture.image; image && slots[*image] != shaderio::kNoTexture) {
+    // its alpha is 1 only where the swizzle says so, or takes the format's alpha and it has none
+    constexpr uint8_t   kAlphaChannel = 3;
+    const scene::Image& read          = *scene.images[*image];
+    const uint8_t       from          = read.swizzle[kAlphaChannel];
+    if(from != scene::Image::kOne && (from != kAlphaChannel || vkuFormatHasAlpha(VkFormat(read.format))))
+      return false;
+  }
+  return material.baseColor.w >= (material.alpha == Alpha::Mask ? material.alphaCutoff : 1.0f);
+}
 
 struct GpuScene::Pending {
   std::vector<nvvk::AccelerationStructureBuildData> blasBuilds;
@@ -222,11 +241,15 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
     nvvk::AccelerationStructureBuildData& build = pending.blasBuilds[b];
     build.asType                                = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
     for(const uint32_t p : layout.blases[b].parts) {
-      const scene::Part&                 part = scene.parts[p];
+      const scene::Part& part = scene.parts[p];
+      // a part a ray may go through gives the ray queries its hits to test (path_trace.slang's alpha
+      // tests), each once: a test drawn twice would keep it twice as often
       VkAccelerationStructureGeometryKHR geometry{
           .sType        = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
           .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
-          .flags        = VK_GEOMETRY_OPAQUE_BIT_KHR,
+          .flags        = VkGeometryFlagsKHR(stopsEveryRay(scene.materials[part.material], scene, slots) ?
+                                                 VK_GEOMETRY_OPAQUE_BIT_KHR :
+                                                 VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR),
       };
       geometry.geometry.triangles = {
           .sType        = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
@@ -289,10 +312,14 @@ std::string GpuScene::create(const Device& device, nvvk::ResourceAllocator& allo
                          .metallic                 = m.metallic,
                          .roughness                = m.roughness,
                          .normalScale              = m.normalScale,
-                         .pad                      = 0,
+                         .alphaCutoff              = m.alphaCutoff,
                          .baseColorTexture         = gpuTexture(m.baseColorTexture, scene, slots),
                          .metallicRoughnessTexture = gpuTexture(m.metallicRoughnessTexture, scene, slots),
-                         .normalTexture            = gpuTexture(m.normalTexture, scene, slots)});
+                         .normalTexture            = gpuTexture(m.normalTexture, scene, slots),
+                         .alpha                    = uint32_t(m.alpha),
+                         .film                     = m.film ? 1u : 0u,
+                         .pad1                     = 0,
+                         .pad2                     = 0});
   r = alloc.createBuffer(m_parts, parts.size() * sizeof(shaderio::GpuPart), kTableUsage);
   if(r == VK_SUCCESS)
     r = alloc.createBuffer(m_materials, materials.size() * sizeof(shaderio::GpuMaterial), kTableUsage);

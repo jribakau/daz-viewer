@@ -37,7 +37,7 @@ constexpr uint32_t kGuideBindings[] = {kDiffuseAlbedoBinding, kSpecularAlbedoBin
 
 static_assert(sizeof(shaderio::GpuPart) == 48);
 static_assert(sizeof(shaderio::GpuTexture) == 32);
-static_assert(sizeof(shaderio::GpuMaterial) == 128);
+static_assert(sizeof(shaderio::GpuMaterial) == 144);
 static_assert(offsetof(shaderio::GpuMaterial, baseColorTexture) == 32);
 static_assert(offsetof(shaderio::PathFrame, parts) == 240);
 static_assert(offsetof(shaderio::PathFrame, jitter) == 288);

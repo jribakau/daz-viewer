@@ -12,6 +12,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_precision.hpp>
+#include <simdjson.h>  // fastgltf's: a material's extras, which fastgltf hands over unread
 
 #include <algorithm>
 #include <array>
@@ -130,13 +131,32 @@ struct ChunkClaim {
   std::span<const std::byte> chunk;
   bool                       claimed = false;
 
-  static fastgltf::BufferInfo claim(uint64_t size, void* user) {
-    auto& self = *static_cast<ChunkClaim*>(user);
-    if(!self.claimed && !self.chunk.empty() && self.data->here() == self.chunk.data() && size <= self.chunk.size()) {
-      self.claimed = true;
-      return {.mappedMemory = const_cast<std::byte*>(self.chunk.data()), .customId = kGlbChunkId};
+  fastgltf::BufferInfo claim(uint64_t size) {
+    if(!claimed && !chunk.empty() && data->here() == chunk.data() && size <= chunk.size()) {
+      claimed = true;
+      return {.mappedMemory = const_cast<std::byte*>(chunk.data()), .customId = kGlbChunkId};
     }
     return {.mappedMemory = nullptr, .customId = 0};
+  }
+};
+
+/// What the parser's hooks share through its one user pointer: the GLB chunk's claim, and what the
+/// materials' extras say that fastgltf doesn't read (Figure Viewer's own)
+struct ParseHooks {
+  ChunkClaim           chunk;
+  std::vector<uint8_t> films;  ///< each material's fvFilm (scene::Material::film); none past its end
+
+  static fastgltf::BufferInfo claim(uint64_t size, void* user) {
+    return static_cast<ParseHooks*>(user)->chunk.claim(size);
+  }
+  static void extras(simdjson::dom::object* extras, std::size_t index, fastgltf::Category category, void* user) {
+    bool film = false;
+    if(category != fastgltf::Category::Materials || extras == nullptr || (*extras)["fvFilm"].get_bool().get(film) != simdjson::SUCCESS)
+      return;
+    std::vector<uint8_t>& films = static_cast<ParseHooks*>(user)->films;
+    if(films.size() <= index)
+      films.resize(index + 1);
+    films[index] = film ? 1 : 0;
   }
 };
 
@@ -214,6 +234,19 @@ glm::mat4 localTransform(const fastgltf::Node& node) {
          * glm::mat4_cast(rotation) * glm::scale(glm::mat4(1.0f), glm::vec3(trs.scale[0], trs.scale[1], trs.scale[2]));
 }
 
+/// A material's alphaMode as the scene has it
+scene::Material::Alpha alphaOf(fastgltf::AlphaMode mode) {
+  switch(mode) {
+    case fastgltf::AlphaMode::Mask:
+      return scene::Material::Alpha::Mask;
+    case fastgltf::AlphaMode::Blend:
+      return scene::Material::Alpha::Blend;
+    case fastgltf::AlphaMode::Opaque:
+      break;
+  }
+  return scene::Material::Alpha::Opaque;
+}
+
 /// The name of a primitive's attribute in set `n` ("JOINTS_0", ...)
 std::string attributeOfSet(std::string_view name, size_t n) {
   return std::format("{}_{}", name, n);
@@ -228,19 +261,25 @@ public:
   Importer(const fastgltf::Asset&       asset,
            const BufferBytes&           buffers,
            const std::filesystem::path& folder,
+           const std::vector<uint8_t>&  films,
            Model&                       model,
            std::vector<std::string>&    notes)
       : m_asset(asset)
       , m_buffers(buffers)
       , m_folder(folder)
+      , m_films(films)
       , m_model(model)
       , m_notes(notes) {}
 
   std::string run() {
-    for(const fastgltf::Material& material : m_asset.materials) {
-      const auto& pbr  = material.pbrData;
-      const auto  name = std::string(std::string_view(material.name));
+    for(size_t m = 0; m < m_asset.materials.size(); ++m) {
+      const fastgltf::Material& material = m_asset.materials[m];
+      const auto&               pbr      = material.pbrData;
+      const auto                name     = std::string(std::string_view(material.name));
       m_model.materials.push_back({.name             = name,
+                                   .alpha            = alphaOf(material.alphaMode),
+                                   .alphaCutoff      = material.alphaCutoff,
+                                   .film             = m < m_films.size() && m_films[m] != 0,
                                    .baseColor        = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
                                                                  pbr.baseColorFactor[2], pbr.baseColorFactor[3]),
                                    .metallic         = pbr.metallicFactor,
@@ -762,6 +801,7 @@ private:
   const fastgltf::Asset&                      m_asset;
   const BufferBytes&                          m_buffers;
   const std::filesystem::path&                m_folder;  // what an image's URI is relative to
+  const std::vector<uint8_t>&                 m_films;   // ParseHooks::films
   Model&                                      m_model;
   std::vector<std::string>&                   m_notes;
   std::vector<ImageSource>                    m_imageSources;  // one a model image
@@ -797,10 +837,11 @@ ImportResult importGltf(const std::filesystem::path& path) {
 
   const std::filesystem::path folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
   MappedData                  data(file.bytes());
-  ChunkClaim                  chunk{.data = &data, .chunk = glbBinaryChunk(file.bytes())};
+  ParseHooks                  hooks{.chunk = {.data = &data, .chunk = glbBinaryChunk(file.bytes())}, .films = {}};
   fastgltf::Parser            parser(everyExtension());
-  parser.setUserPointer(&chunk);
-  parser.setBufferAllocationCallback(&ChunkClaim::claim, nullptr);
+  parser.setUserPointer(&hooks);
+  parser.setBufferAllocationCallback(&ParseHooks::claim, nullptr);
+  parser.setExtrasParseCallback(&ParseHooks::extras);
   // No LoadExternalBuffers: BufferBytes maps external buffers rather than fastgltf reading them whole
   auto loaded = parser.loadGltf(data, folder, fastgltf::Options::None, kParsed);
   if(loaded.error() != fastgltf::Error::None)
@@ -813,12 +854,12 @@ ImportResult importGltf(const std::filesystem::path& path) {
   if(const fastgltf::Error invalid = fastgltf::validate(asset); invalid != fastgltf::Error::None)
     return fail(describe(invalid));
   BufferBytes buffers;
-  if(std::string error = buffers.resolve(asset, chunk.claimed ? chunk.chunk : std::span<const std::byte>{}, folder);
+  if(std::string error = buffers.resolve(asset, hooks.chunk.claimed ? hooks.chunk.chunk : std::span<const std::byte>{}, folder);
      !error.empty())
     return fail(error);
 
   result.model.name = path.filename().string();
-  Importer importer(asset, buffers, folder, result.model, result.notes);
+  Importer importer(asset, buffers, folder, hooks.films, result.model, result.notes);
   if(std::string error = importer.run(); !error.empty())
     return fail(error);
   if(result.model.placements.empty())

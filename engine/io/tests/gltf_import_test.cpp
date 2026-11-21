@@ -437,6 +437,37 @@ TEST(GltfImport, ANormalMapsVerticesGetTangentsUnlessTheFileGivesThem) {
   EXPECT_TRUE(result.model.vertices[2].vertices.tangents.empty());  // no normal map reads it
 }
 
+TEST(GltfImport, AMaterialsAlphaModeAndCutoffComeInAndFigureViewersFilmToo) {
+  const auto        folder = testFolder("alpha");
+  std::vector<char> bin;
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});
+  std::ofstream(folder / "tri.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
+  write(folder / "tri.gltf", R"({
+  "asset": {"version": "2.0"},
+  "buffers": [{"uri": "tri.bin", "byteLength": 36}],
+  "bufferViews": [{"buffer": 0, "byteLength": 36}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
+  "materials": [{}, {"alphaMode": "MASK", "alphaCutoff": 0.25}, {"alphaMode": "BLEND", "extras": {"fvFilm": true, "fvId": 7}},
+                {"alphaMode": "BLEND", "extras": {"fvFilm": false}}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
+  "nodes": [{"mesh": 0}],
+  "scenes": [{"nodes": [0]}]
+})");
+  const auto result = importGltf(folder / "tri.gltf");
+  ASSERT_TRUE(result.ok()) << result.error;
+  using Alpha           = fv::scene::Material::Alpha;
+  const auto& materials = result.model.materials;
+  ASSERT_EQ(materials.size(), 4u);
+  EXPECT_EQ(materials[0].alpha, Alpha::Opaque);  // glTF's defaults
+  EXPECT_FLOAT_EQ(materials[0].alphaCutoff, 0.5f);
+  EXPECT_FALSE(materials[0].film);
+  EXPECT_EQ(materials[1].alpha, Alpha::Mask);
+  EXPECT_FLOAT_EQ(materials[1].alphaCutoff, 0.25f);
+  EXPECT_EQ(materials[2].alpha, Alpha::Blend);
+  EXPECT_TRUE(materials[2].film);
+  EXPECT_FALSE(materials[3].film);
+}
+
 TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) {
   // one mesh of three primitives over four vertices: two read POSITION and NORMAL, as a glTF
   // exporter writes a mesh of several materials; the third reads POSITION alone. A skinned node and a
