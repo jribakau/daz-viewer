@@ -53,9 +53,9 @@ fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/shaders/local_exposure.slang
   render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang
-  render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
-set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h
-  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/local_exposure.h render/shaders/shader_io.h
+  render/shaders/selection.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
+set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/camera_ray.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h
+  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
   render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
@@ -86,6 +86,7 @@ fv_module(render
     render/scene_builder.cpp render/scene_builder.hpp
     render/scene_lights.cpp render/scene_lights.hpp
     render/scene_textures.cpp render/scene_textures.hpp
+    render/selection_pass.cpp render/selection_pass.hpp
     render/still_denoiser.cpp render/still_denoiser.hpp
     render/still_pace.hpp
     render/still_schedule.hpp
@@ -104,6 +105,7 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp
   render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp render/tests/bloom_test.cpp render/tests/local_exposure_test.cpp
+  render/tests/selection_test.cpp
   DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones
@@ -148,4 +150,4 @@ fv_module(session
     session/session.cpp session/session.hpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/session_test.cpp DEPS fv_session fv_io)
+fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp DEPS fv_session fv_io)

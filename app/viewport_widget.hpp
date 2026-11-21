@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/click.hpp"
 #include "engine/render/viewport.hpp"
 #include "engine/session/session.hpp"
 
@@ -41,12 +42,15 @@ public:
   void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done) override {
     m_viewport.setEnvironmentImage(std::move(image), std::move(done));
   }
+  void pick(glm::vec2 at, std::function<void(Pick)> done) override;
+  void setSelection(uint32_t prop) override { m_viewport.setSelection(prop); }
 
 protected:
   void paintEvent(QPaintEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
+  void mouseReleaseEvent(QMouseEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
 
@@ -55,6 +59,7 @@ private:
   render::Viewport  m_viewport;
   session::Session* m_session = nullptr;
   QPointF           m_lastPointer;
+  ClickOrDrag       m_left;  // the left button's: a click selects, a drag orbits
 };
 
 }  // namespace fv::app

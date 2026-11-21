@@ -64,9 +64,8 @@ ScenePanel::ScenePanel(session::Session& session, QWidget* parent)
   m_list->setMinimumHeight(m_list->fontMetrics().height() * kListRows);
   m_list->setToolTip(tr("What is in the scene, each prop under the one it stands in. Choose one to place it."));
   props->form()->addRow(m_list);
-  connect(m_list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
-    m_session.select(item ? item->data(kNameColumn, kIdRole).toUInt() : doc::kNoParent);
-  });
+  connect(m_list, &QTreeWidget::currentItemChanged, this,
+          [this](QTreeWidgetItem* item) { m_session.setSelected(item ? item->data(kNameColumn, kIdRole).toUInt() : 0); });
 
   auto* placing = new Section(tr("Placement"), QStringLiteral("scene.placement"));
   column->addWidget(placing);

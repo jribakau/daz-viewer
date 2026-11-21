@@ -45,7 +45,12 @@ int main(int argc, char* argv[]) {
   const QCommandLineOption timeEdit("time-edit",
                                     "Once the scene opened is drawn, move a prop up a centimetre and undo it, each drawn, "
                                     "then close: the log says how long each took (Debug › Time an edit).");
-  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit});
+  const QCommandLineOption pickAt("pick",
+                                  "Once the scene opened is drawn, select what is under <u,v> in the view (fractions of its "
+                                  "width and height from its top left corner) as a click there does, and say in the log "
+                                  "what it selected: the outline is then drawn for the rest of the run.",
+                                  "u,v");
+  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -87,6 +92,14 @@ int main(int argc, char* argv[]) {
       window.open(file);
     if(parser.isSet(timeEdit))
       window.timeEditOnceDrawn();
+    if(parser.isSet(pickAt)) {
+      const QStringList at = parser.value(pickAt).split(',');
+      bool              u = false, v = false;
+      if(at.size() == 2)
+        window.pickWhenDrawn({at[0].toFloat(&u), at[1].toFloat(&v)});
+      if(!u || !v)
+        return stopWith(QString("--pick takes u,v: two fractions of the view, as 0.5,0.5 for its centre"), &window);
+    }
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {
       fv::app::ImageSaver& saver = window.imageSaver();
       const QStringList    files = parser.values(saveImage);

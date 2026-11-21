@@ -103,6 +103,25 @@ TEST(Model, ItIsPlacedInTheWorldAndAppendedAfterWhatIsThere) {
   EXPECT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
 }
 
+TEST(Model, ItsPlacementsSayWhichPropAndNodePlacedThem) {
+  const Model model = skinnedAndRigid();
+  RenderScene scene;
+  flatten(model, {}, glm::mat4(1.0f), scene, {.prop = 7});
+  flatten(model, {}, moved({0, 0, 5}), scene, {.prop = 9});
+  ASSERT_EQ(scene.placements.size(), 4u);
+  EXPECT_EQ(scene.placements[0].prop, 7u);
+  EXPECT_EQ(scene.placements[1].prop, 7u);
+  EXPECT_EQ(scene.placements[2].prop, 9u);
+  EXPECT_EQ(scene.placements[3].prop, 9u);
+  // the model's own nodes, skinned or not: the skinned part's at the joint, the rigid one's at the root
+  EXPECT_EQ(scene.placements[0].node, 1u);
+  EXPECT_EQ(scene.placements[1].node, 0u);
+  EXPECT_EQ(scene.placements[3].node, 0u);
+  RenderScene none;
+  flatten(model, {}, glm::mat4(1.0f), none);
+  EXPECT_EQ(none.placements[0].prop, 0u);  // a model placed for no prop
+}
+
 TEST(Model, WhatItCantPoseOrDrawIsNamed) {
   Model parentAfter = skinnedAndRigid();
   std::swap(parentAfter.nodes[0], parentAfter.nodes[1]);

@@ -32,6 +32,8 @@ struct GpuPart {
   /// An emitting part's first triangle among its instance's emitters (PathFrame::instanceEmitters): the
   /// emitting triangles of its BLAS's parts before it
   uint32_t emitterOffset;
+  uint32_t prop;  ///< the document's prop it is of (scene::Placement::prop), 0 none: what the selection outlines
+  uint32_t pad;
 };
 
 /// GpuTexture::image's value for a material without that texture
@@ -230,6 +232,31 @@ struct LocalExposurePush {
   float lightShare;            ///< how much of the light is the accumulation's, the rest Ray Reconstruction's
   float bloom;                 ///< bloom's glow's share of the light, which the regions are of too: 0 none
   float bloomStar;             ///< and the star's of the glow
+};
+
+/// What a pick found (selection.slang's pick): written by the GPU, read back by SelectionPass
+struct GpuPick {
+  float4   position;   ///< xyz: where the camera's ray met the scene; w: how far along it, < 0 where it met nothing
+  uint32_t instance;   ///< the TLAS instance it met
+  uint32_t geometry;   ///< and the geometry of its BLAS
+  uint32_t primitive;  ///< and the triangle of that
+  uint32_t prop;       ///< the part's GpuPart::prop
+};
+
+/// The selection pass's push constants (selection.slang): a camera ray a pixel through the eye's frame
+/// (scene::RayFrame, as the path tracer's), against the scene's part table and materials
+struct SelectionPush {
+  float4 eye;
+  float4 forward;
+  float4 right;
+  float4 up;
+  FV_ADDRESS(GpuPart) parts;
+  FV_ADDRESS(GpuMaterial) materials;
+  FV_ADDRESS(GpuPick) pick;  ///< pick: where it writes what it found
+  uint2    size;             ///< the view's, in pixels
+  uint2    pixel;            ///< pick: the pixel whose centre its ray goes through
+  uint32_t selected;         ///< outline: the prop it outlines (GpuPart::prop); never 0
+  uint32_t pad;
 };
 
 /// The still's Keep detail pass's push constants (still_keep.slang)

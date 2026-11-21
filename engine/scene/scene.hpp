@@ -169,6 +169,10 @@ struct Part {
 struct Placement {
   uint32_t  part    = 0;
   glm::mat4 toWorld = glm::mat4(1.0f);
+  /// What placed it, which a pick in the view reports and the selection's outline is drawn by: the
+  /// document's prop (doc::Prop::id; FlattenOptions::prop), 0 for none, and its model's node
+  uint32_t prop = 0;
+  uint32_t node = 0;
 };
 
 struct Strands;

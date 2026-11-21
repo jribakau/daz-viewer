@@ -97,6 +97,14 @@ public:
   /// copied in that frame's commands, and handed to `done` on the render thread once the GPU is done
   /// with it, never waited for. A viewport that isn't running, or fails first, never calls it.
   void capture(CaptureKind kind, std::function<void(Capture)> done);
+  /// Picks what is under `at`, from (0, 0) at the view's top left corner to (1, 1) at its bottom right:
+  /// the camera's ray through that pixel's centre traced in the next frame's commands (SelectionPass),
+  /// and handed to `done` on the render thread once the GPU is done with it, never waited for. A viewport
+  /// that isn't running, or fails first, never calls it.
+  void pick(glm::vec2 at, std::function<void(Pick)> done);
+  /// Outlines the placements of `prop` (scene::Placement::prop) from the next frame on, over the picture
+  /// shown but not a capture of it; 0 outlines nothing
+  void setSelection(uint32_t prop);
 
   Stats stats() const;
   /// Why the render thread stopped drawing for good (the GPU lost, a frame that couldn't be made or

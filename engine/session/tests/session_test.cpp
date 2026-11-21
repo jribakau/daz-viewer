@@ -665,7 +665,7 @@ TEST(Session, ItIsModifiedByEditsAndTheStageButNotByTheCamera) {
   session.setLens({.focalLengthMm = 85.0f});
   EXPECT_TRUE(session.modified());
 
-  session.select(id);
+  session.setSelected(id);
   EXPECT_EQ(session.selected(), id);
   openAndBuild(session, display, ui);  // another document
   EXPECT_EQ(session.selected(), fv::doc::kNoParent);

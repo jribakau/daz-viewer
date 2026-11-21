@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/render/blas_layout.hpp"
 #include "engine/render/shaders/strand_settle.h"
 #include "engine/scene/scene.hpp"
 
@@ -9,6 +10,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -116,6 +118,11 @@ public:
   /// Its textures, for a scene built after it to take (create's `reuse`)
   std::shared_ptr<const Textures> textures() const { return m_textures; }
   const Stats&                    stats() const { return m_stats; }
+  /// What placed the part `instance`'s geometry `geometry` draws (a ray query's hit), for a pick; none
+  /// past the scene's
+  std::optional<HitOwner> ownerOf(uint32_t instance, uint32_t geometry) const {
+    return m_hitOwners.at(instance, geometry);
+  }
 
   /// Whether it has strand hair that settles (RenderScene::settling): its points, the cage its ribbons
   /// are drawn over, and BLASes of their own built again once it has settled (StrandSettlePass)
@@ -156,6 +163,7 @@ private:
   std::vector<std::pair<uint32_t, nvvk::AccelerationStructureBuildData>> m_settleBlasBuilds;  // (BLAS, its build)
   nvvk::AccelerationStructureBuildData m_tlasBuild{.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
   std::unique_ptr<Pending>             m_pending;
+  HitOwners                            m_hitOwners;  // each instance's geometries' owners, for a pick
   Stats                                m_stats;
 };
 

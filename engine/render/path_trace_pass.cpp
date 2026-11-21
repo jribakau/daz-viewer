@@ -35,7 +35,7 @@ static_assert(kMotionBinding == kMomentsBinding);
 constexpr uint32_t kGuideBindings[] = {kDiffuseAlbedoBinding, kSpecularAlbedoBinding, kNormalRoughnessBinding,
                                        kMotionBinding, kDepthBinding};
 
-static_assert(sizeof(shaderio::GpuPart) == 48);
+static_assert(sizeof(shaderio::GpuPart) == 56);
 static_assert(sizeof(shaderio::GpuTexture) == 32);
 static_assert(sizeof(shaderio::GpuMaterial) == 352);
 static_assert(offsetof(shaderio::GpuMaterial, emissive) == 304);

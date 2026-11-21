@@ -33,7 +33,8 @@ BlasLayout layOutBlases(const scene::RenderScene& scene) {
 
   std::map<SharedKey, uint32_t, SharedLess> sharedByTransform;  // the BLAS of the parts placed once there
   std::vector<int64_t>                      ownBlas(scene.parts.size(), -1);
-  for(const scene::Placement& placement : scene.placements) {
+  for(uint32_t p = 0; p < scene.placements.size(); ++p) {
+    const scene::Placement& placement = scene.placements[p];
     if(placement.part >= scene.parts.size())
       continue;
     const bool settles = settlingOf[placement.part] >= 0;
@@ -42,15 +43,16 @@ BlasLayout layOutBlases(const scene::RenderScene& scene) {
           sharedByTransform.try_emplace({placement.toWorld, settlingOf[placement.part]}, uint32_t(layout.blases.size()));
       if(added) {
         layout.blases.push_back({.settles = settles});
-        layout.instances.push_back({.blas = it->second, .toWorld = placement.toWorld});
+        layout.instances.push_back({.blas = it->second, .toWorld = placement.toWorld, .placement = p});
       }
       layout.blases[it->second].parts.push_back(placement.part);
+      layout.blases[it->second].placements.push_back(p);
     } else {
       if(ownBlas[placement.part] < 0) {
         ownBlas[placement.part] = int64_t(layout.blases.size());
         layout.blases.push_back({.parts = {placement.part}, .settles = settles});
       }
-      layout.instances.push_back({.blas = uint32_t(ownBlas[placement.part]), .toWorld = placement.toWorld});
+      layout.instances.push_back({.blas = uint32_t(ownBlas[placement.part]), .toWorld = placement.toWorld, .placement = p});
     }
   }
 
@@ -59,6 +61,32 @@ BlasLayout layOutBlases(const scene::RenderScene& scene) {
     layout.entries.insert(layout.entries.end(), blas.parts.begin(), blas.parts.end());
   }
   return layout;
+}
+
+HitOwners hitOwners(const BlasLayout& layout, const scene::RenderScene& scene) {
+  HitOwners owners;
+  owners.first.reserve(layout.instances.size());
+  for(uint32_t i = 0; i < layout.instances.size(); ++i) {
+    owners.first.push_back(uint32_t(owners.owners.size()));
+    const auto geometries = uint32_t(layout.blases[layout.instances[i].blas].parts.size());
+    for(uint32_t g = 0; g < geometries; ++g) {
+      const scene::Placement& placement = scene.placements[layout.placementOf(i, g)];
+      owners.owners.push_back({.prop = placement.prop, .node = placement.node});
+    }
+  }
+  return owners;
+}
+
+std::vector<uint32_t> entryProps(const BlasLayout& layout, const scene::RenderScene& scene) {
+  std::vector<uint32_t> propOfPart(scene.parts.size(), 0);
+  for(const scene::Placement& placement : scene.placements)
+    if(placement.part < propOfPart.size())
+      propOfPart[placement.part] = placement.prop;
+  std::vector<uint32_t> props;
+  props.reserve(layout.entries.size());
+  for(const uint32_t part : layout.entries)
+    props.push_back(propOfPart[part]);
+  return props;
 }
 
 }  // namespace fv::render

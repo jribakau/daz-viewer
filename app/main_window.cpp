@@ -102,6 +102,13 @@ MainWindow::MainWindow(render::Device& device)
     m_cameraPanel->refresh();
   });
   m_session->setDocumentListener([this] { documentChanged(); });
+  // a click in the view selects: the status bar names it, and the log; the status once the session is
+  // done, as it may say so in the middle of an edit, and the status may show a dialog
+  m_session->setSelectionListener([this] {
+    const QString name = selectionName();
+    LOGI("Selection: %s\n", name.isEmpty() ? "none" : name.toStdString().c_str());
+    QMetaObject::invokeMethod(this, &MainWindow::updateStatus, Qt::QueuedConnection);
+  });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
   m_imageSaver = new ImageSaver(*this, m_viewport->viewport());
   buildMenus();
@@ -351,7 +358,9 @@ void MainWindow::updateStatus() {
   }
 
   const session::Session::SceneInfo& scene = m_session->sceneInfo();
-  QString                            sceneText;
+  if(m_pickWhenDrawn && !scene.loading && scene.triangles > 0)
+    m_session->pickAt(*std::exchange(m_pickWhenDrawn, std::nullopt));
+  QString sceneText;
   if(scene.loading)
     sceneText = tr(" · loading %1…").arg(QString::fromStdString(scene.loadingName));
   else if(scene.triangles > 0)
@@ -392,7 +401,24 @@ void MainWindow::updateStatus() {
     if(stats.denoisedFromWidth == 0 && stats.stillDenoisedFrom > 0)
       frameText += tr(", denoised at %1").arg(stats.stillDenoisedFrom);
   }
+  if(const QString selected = selectionName(); !selected.isEmpty())
+    sceneText += tr(" · selected %1").arg(selected);
   m_status->setText(frameText + sceneText);
+}
+
+QString MainWindow::selectionName() const {
+  const uint32_t id = m_session->selected();
+  for(const doc::Prop& prop : m_session->document().scene->props) {
+    if(prop.id != id)
+      continue;
+    QString                       name = QString::fromStdString(prop.name);
+    const std::optional<uint32_t> node = m_session->selectedNode();
+    if(node && prop.model && *node < prop.model->nodes.size() && !prop.model->nodes[*node].name.empty()
+       && prop.model->nodes[*node].name != prop.name)
+      name += tr(" › %1").arg(QString::fromStdString(prop.model->nodes[*node].name));
+    return name;
+  }
+  return {};
 }
 
 }  // namespace fv::app

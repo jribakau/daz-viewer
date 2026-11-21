@@ -209,6 +209,16 @@ void Viewport::capture(CaptureKind kind, std::function<void(Capture)> done) {
   post([this, kind, done = std::move(done)] { m_capture.request(kind, done); });
 }
 
+void Viewport::pick(glm::vec2 at, std::function<void(Pick)> done) {
+  if(!running())
+    return;
+  post([this, at, done = std::move(done)] { m_renderer.pick(at, done); });
+}
+
+void Viewport::setSelection(uint32_t prop) {
+  post([this, prop] { m_renderer.select(prop); });
+}
+
 std::string Viewport::failure() const {
   std::lock_guard lock(m_failureMutex);
   return m_failure;
@@ -458,8 +468,9 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
     return stopped("starting a frame's commands", r);
 
   if(const VkImage picture = m_renderer.record(frame.cmd, m_extent)) {
-    recordPresent(frame.cmd, picture);
     m_capture.record(frame.cmd, m_renderer.developed());  // a test pattern's frame is no picture: they wait
+    m_renderer.recordSelection(frame.cmd);                // after the capture's copy: a saved picture has no outline
+    recordPresent(frame.cmd, picture);
   } else
     recordTestPattern(frame.cmd, timeSeconds);
   if(const VkResult r = vkEndCommandBuffer(frame.cmd); r != VK_SUCCESS)
@@ -467,6 +478,7 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
 
   frame.signal += m_frames.size();
   m_capture.submitted(frame.signal);
+  m_renderer.submitted(frame.signal);
   // the swapchain image, and the first time a scene is drawn, its build on the build thread's queue
   VkSemaphoreSubmitInfo waits[2]  = {{
       .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,

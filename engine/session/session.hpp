@@ -49,6 +49,14 @@ public:
     double      buildMs      = 0;
   };
 
+  /// What a pick found under a point of the view
+  struct Pick {
+    bool      hit  = false;    ///< the camera's ray met the scene there
+    uint32_t  prop = 0;        ///< the prop it met (doc::Prop::id; scene::Placement::prop), 0 for none
+    uint32_t  node = 0;        ///< the node of that prop's model the part it met is placed at
+    glm::vec3 position{0.0f};  ///< where it met it, in the world
+  };
+
   virtual ~Display() = default;
   /// Draws with `stage` from the next frame on
   virtual void setStage(const scene::Stage& stage) = 0;
@@ -62,6 +70,11 @@ public:
   /// Lights an environment of scene::Environment::Source::Image with `image` from the next frame on,
   /// in place of the last. `done` gets what went wrong (empty once it is drawn), on any thread.
   virtual void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done) = 0;
+  /// Finds what is under `at`, from (0, 0) at the view's top left corner to (1, 1) at its bottom right.
+  /// `done` gets it on any thread; a display that can't pick finds nothing.
+  virtual void pick(glm::vec2 /*at*/, std::function<void(Pick)> done) { done({}); }
+  /// Outlines the prop `prop` (doc::Prop::id) from the next frame on; 0 none
+  virtual void setSelection(uint32_t /*prop*/) {}
 };
 
 /// The document being worked on and what it is drawn with, on the UI thread: the window opens, edits
@@ -140,9 +153,6 @@ public:
   /// @return what went wrong, for the user; empty once it is written
   [[nodiscard]] std::string save(const std::filesystem::path& path);
 
-  /// The prop the Scene tab edits, by id; doc::kNoParent for none. Not an edit, nor saved.
-  uint32_t selected() const { return m_selected; }
-  void     select(uint32_t id);
   /// Shows or hides prop `id`, and so every prop that stands in it: an undo step. One that wasn't read
   /// when it was opened (it was hidden) is read once it is drawn.
   void setShown(uint32_t id, bool shown);
@@ -190,6 +200,21 @@ public:
   /// file or whether it is modified may have changed (an open, an edit, an undo, a prop read, a save),
   /// so what shows them reads them again
   void setDocumentListener(std::function<void()> listener) { m_documentListener = std::move(listener); }
+
+  /// The prop selected (doc::Prop::id), outlined in the view and edited by the Scene tab; 0 for none.
+  /// Not an edit, nor saved.
+  uint32_t selected() const { return m_selected; }
+  /// The node of the selected prop's model that the click which selected it met; none when it was
+  /// selected otherwise
+  std::optional<uint32_t> selectedNode() const { return m_selectedNode; }
+  /// Selects the prop `prop` of the document, or none (0, or a prop it doesn't have), and has it outlined
+  void setSelected(uint32_t prop);
+  /// Selects what is under `at` in the view, from (0, 0) at its top left corner to (1, 1) at its bottom
+  /// right, once the display has found it: the prop it meets, or none where it meets nothing
+  void pickAt(glm::vec2 at);
+  /// What to call, on the UI thread, once the selection has changed (setSelected, pickAt, or its prop
+  /// leaving the document)
+  void setSelectionListener(std::function<void()> listener) { m_selectionListener = std::move(listener); }
 
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
@@ -251,6 +276,10 @@ private:
   void imageDrawn(const std::filesystem::path& path, const std::string& error);
   /// A stage setter changed it: the document is modified
   void stageEdited();
+  /// Makes `prop` (0 for none), met at `node` by a click, the selection, and has it outlined
+  void select(uint32_t prop, std::optional<uint32_t> node);
+  /// Whether the document has the prop `prop`
+  bool hasProp(uint32_t prop) const;
 
   Display&                 m_display;
   ToUi                     m_toUi;
@@ -271,10 +300,12 @@ private:
   std::vector<std::string> m_errors;                          // failed opens not yet taken
   std::function<void()>    m_stageListener;                   // setStageListener's
   std::function<void()>    m_documentListener;                // setDocumentListener's
+  std::function<void()>    m_selectionListener;               // setSelectionListener's
   uint32_t                 m_importsUnderWay = 0;             // files asked for and not yet in the document
   std::shared_ptr<const doc::Scene>                 m_saved;  // the version as it was opened or saved
   bool                                              m_stageEdited = false;  // the stage set since then
-  uint32_t                                          m_selected    = doc::kNoParent;
+  uint32_t                                          m_selected    = 0;      // the prop selected, 0 for none
+  std::optional<uint32_t>                           m_selectedNode;         // the node of it a click met
   std::shared_ptr<const doc::Scene>                 m_drawing;  // the version on its way to the display, until drawn
   std::shared_ptr<const doc::Scene>                 m_sent;     // the version last sent to the display, drawn or failed
   std::chrono::steady_clock::time_point             m_versionSince;  // when the document's version was made

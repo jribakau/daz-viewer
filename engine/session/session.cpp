@@ -8,6 +8,7 @@
 
 #include <nvutils/logger.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <format>
@@ -190,9 +191,9 @@ void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
   m_history.clear();
   m_file         = std::move(file);
   m_stageEdited  = false;
-  m_selected     = doc::kNoParent;
   m_frameOnDraw  = !std::exchange(m_keepNextView, false);  // a scene file's view holds
   m_versionSince = Clock::now();
+  select(0, std::nullopt);  // a new document: nothing in it is chosen yet
   drawScene();
   documentChanged();
 }
@@ -207,6 +208,37 @@ void Session::setScene(std::shared_ptr<const doc::Scene> scene) {
   m_versionSince = Clock::now();
   drawScene();
   documentChanged();
+}
+
+bool Session::hasProp(uint32_t prop) const {
+  return prop != 0 && std::ranges::any_of(m_doc.scene->props, [prop](const doc::Prop& p) { return p.id == prop; });
+}
+
+void Session::setSelected(uint32_t prop) {
+  select(hasProp(prop) ? prop : 0, std::nullopt);
+}
+
+void Session::pickAt(glm::vec2 at) {
+  m_display.pick(at, [this](Display::Pick pick) {
+    m_toUi([this, pick] {
+      // a prop of the document's, or nothing: the background, the ground, or a prop gone since
+      const bool met = pick.hit && hasProp(pick.prop);
+      select(met ? pick.prop : 0, met ? std::optional(pick.node) : std::nullopt);
+    });
+  });
+}
+
+void Session::select(uint32_t prop, std::optional<uint32_t> node) {
+  if(prop == m_selected && node == m_selectedNode)
+    return;
+  const bool outlined = prop != m_selected;
+  m_selected          = prop;
+  m_selectedNode      = node;
+  if(outlined)
+    m_display.setSelection(prop);
+  if(m_selectionListener)
+    m_selectionListener();
+  documentChanged();  // the Scene tab shows the selection too
 }
 
 void Session::drawScene() {
@@ -225,7 +257,8 @@ void Session::startDraw() {
     auto       flattened = std::make_shared<scene::RenderScene>();
     for(const doc::Prop& prop : version->props)
       if(prop.model && doc::drawn(*version, prop))
-        scene::flatten(*prop.model, prop.pose, doc::toWorld(*version, prop), *flattened, {.settleStrands = prop.settleHair});
+        scene::flatten(*prop.model, prop.pose, doc::toWorld(*version, prop), *flattened,
+                       {.settleStrands = prop.settleHair, .prop = prop.id});
     const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
     const double        flattenMs = msSince(started);
     m_toUi([this, version, flattened, bounds, flattenMs, since] {
@@ -368,7 +401,9 @@ void Session::updateLoading() {
 }
 
 void Session::documentChanged() {
-  if(m_documentListener)
+  if(m_selected != 0 && !hasProp(m_selected))
+    select(0, std::nullopt);  // its prop is gone (an undo); select tells the listener
+  else if(m_documentListener)
     m_documentListener();
 }
 
@@ -589,11 +624,6 @@ std::string Session::save(const std::filesystem::path& path) {
   m_stageEdited = false;
   documentChanged();
   return {};
-}
-
-void Session::select(uint32_t id) {
-  if(std::exchange(m_selected, id) != id)
-    documentChanged();
 }
 
 void Session::setShown(uint32_t id, bool shown) {

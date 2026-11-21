@@ -267,7 +267,10 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
     into.parts.push_back({.vertices = vertexBase + part.vertices, .indices = part.indices, .material = materialBase + part.material});
   for(const NodePlacement& placement : model.placements) {
     const bool skinned = model.vertices[model.parts[placement.part].vertices].skin.has_value();
-    into.placements.push_back({.part = partBase + placement.part, .toWorld = skinned ? glm::mat4(1.0f) : world[placement.node]});
+    into.placements.push_back({.part    = partBase + placement.part,
+                               .toWorld = skinned ? glm::mat4(1.0f) : world[placement.node],
+                               .prop    = options.prop,
+                               .node    = placement.node});
   }
   // a light where its node stands, shining down its -Z; one whose node is scaled to nothing points
   // nowhere, and is left out

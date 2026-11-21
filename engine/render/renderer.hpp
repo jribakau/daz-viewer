@@ -8,6 +8,7 @@
 #include "engine/render/ray_reconstruction.hpp"
 #include "engine/render/readback.hpp"
 #include "engine/render/render_settings.hpp"
+#include "engine/render/selection_pass.hpp"
 #include "engine/render/still_denoiser.hpp"
 #include "engine/render/still_pace.hpp"
 #include "engine/render/strand_settle_pass.hpp"
@@ -69,7 +70,7 @@ public:
   /// What the next submission must wait for before it reads a scene just set; given once
   std::optional<VkSemaphoreSubmitInfo> takeSceneWait() { return std::exchange(m_sceneWait, std::nullopt); }
   /// Frees the scenes and environment images replaced at or before `completedFrame` on the frame
-  /// timeline; with the device idle, every replaced one
+  /// timeline, and hands back the picks done by then; with the device idle, every one
   void releaseRetired(uint64_t completedFrame);
 
   /// Draws with `stage` from the next frame on: its view, look and light
@@ -107,6 +108,18 @@ public:
   /// What the picture record() last returned was developed from, for a capture to copy after it in the
   /// same command buffer (CaptureReadback)
   const DevelopedFrame& developed() const { return m_developed; }
+
+  /// Picks what is under `at` in the next frame recorded (SelectionPass::request: from (0, 0) at the
+  /// view's top left corner to (1, 1) at its bottom right); `done` gets it on the render thread
+  void pick(glm::vec2 at, SelectionPass::Done done) { m_selection.request(at, std::move(done)); }
+  /// Outlines `prop` (scene::Placement::prop) from the next frame on; 0 none
+  void select(uint32_t prop) { m_selection.select(prop); }
+  /// Records the picks asked for, and the selection's outline over the picture record() returned, which
+  /// it leaves as record() did: after the caller has copied what a capture takes of the picture, so a
+  /// saved picture has no outline
+  void recordSelection(VkCommandBuffer cmd);
+  /// The frame recorded last is submitted, done when the frame timeline reaches `signal`: its picks'
+  void submitted(uint64_t signal) { m_selection.submitted(signal); }
 
 private:
   /// Makes the light and the picture `extent`'s size, when they aren't
@@ -228,6 +241,7 @@ private:
   bool m_handoff   = false;  ///< the picture still blends from the network's last frame
 
   DevelopedFrame m_developed;  ///< the last picture's sources (developed)
+  SelectionPass  m_selection;  ///< picks, and the selection's outline over the picture
 };
 
 }  // namespace fv::render
