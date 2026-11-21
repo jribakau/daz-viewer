@@ -70,6 +70,38 @@ TEST(DazLibrary, AFileIsParsedOnceAndAReferenceFindsItsEntry) {
   EXPECT_NE(noEntry.error().find("knee"), std::string::npos) << noEntry.error();
 }
 
+TEST(DazLibrary, FilesAreSharedWhileALoadUsesTheStoreAndLetGoAfterTheLast) {
+  const std::filesystem::path root = folder("in use");
+  write(root, "data/a.dsf", R"({"node_library": [{"id": "a"}]})");
+  std::filesystem::remove(root / "data/b.dsf");  // what a run before this one wrote
+  AssetStore                             store(Library({root}));
+  std::weak_ptr<const fv::daz::DsonFile> read;
+  {
+    const AssetStore::InUse one(store);
+    {
+      const AssetStore::InUse two(store);  // another load beside it
+      const auto              first = store.file("data/a.dsf");
+      ASSERT_TRUE(first);
+      read = *first;
+    }
+    // the other load still uses it: kept, and shared
+    ASSERT_FALSE(read.expired());
+    const auto again = store.file("data/a.dsf");
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->get(), read.lock().get());
+  }
+  EXPECT_TRUE(read.expired());  // no load uses it: let go
+
+  // and a file that failed is tried again once no load uses the store, as it may be there now
+  {
+    const AssetStore::InUse use(store);
+    EXPECT_FALSE(store.file("data/b.dsf"));
+  }
+  write(root, "data/b.dsf", R"({"node_library": [{"id": "b"}]})");
+  const AssetStore::InUse use(store);
+  EXPECT_TRUE(store.file("data/b.dsf"));
+}
+
 // With FV_DAZ_LIBRARY naming a content folder: a character's file and the figure it is made on, read
 // from it as they are, and how long they take
 TEST(DazLibrary, ACharacterAndItsFigureAreReadFromARealLibrary) {

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,9 @@ struct LoadOptions {
   /// it for its render: its cage posed, then refined, its HD morphs' detail added at each level made.
   /// 0 draws the cage. Each level has four times the triangles of the one before.
   int subdivision = 0;
+  /// Stops the load where it next looks (between its steps, before each file, image or geometry of
+  /// a parallel step), which then throws core::Cancelled: its document was left, or the app closes
+  std::stop_token stop;
 };
 
 /// A DAZ asset as the renderer draws it, and what was left out

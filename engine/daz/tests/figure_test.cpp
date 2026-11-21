@@ -1,3 +1,4 @@
+#include "engine/core/cancel.hpp"
 #include "engine/daz/figure.hpp"
 #include "engine/daz/follow.hpp"
 
@@ -141,6 +142,16 @@ TEST(DazFigure, ASceneNodesGeometryIsItsModelInMetresAPartAGroup) {
   // the worn item that isn't there is a note, not a failure
   ASSERT_EQ(loaded->notes.size(), 1u);
   EXPECT_NE(loaded->notes[0].find("missing.duf"), std::string::npos) << loaded->notes[0];
+}
+
+TEST(DazFigure, ALoadAskedToStopStopsAsCancelledAndLetsItsFilesGo) {
+  writeFigure();
+  AssetStore       store(Library({library()}));
+  std::stop_source stop;
+  stop.request_stop();
+  EXPECT_THROW((void)loadAsset(store, {.asset = "data/figure.duf"}, {.stop = stop.get_token()}), fv::core::Cancelled);
+  // the store is as it was: the same asset loads whole after it
+  EXPECT_TRUE(loadAsset(store, {.asset = "data/figure.duf"}));
 }
 
 // A character whose post-load script puts a material preset on the eyes it loads, as Genesis 9's

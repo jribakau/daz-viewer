@@ -1,3 +1,4 @@
+#include "engine/core/cancel.hpp"
 #include "engine/core/parallel.hpp"
 
 #include <gtest/gtest.h>
@@ -97,6 +98,22 @@ TEST(ParallelFor, AJobsExceptionReachesTheCallerAndStopsTheRest) {
   parallelFor(runs.size(), 8, [&](size_t i) { runs[i].fetch_add(1); });
   for(size_t i = 0; i < runs.size(); ++i)
     ASSERT_EQ(runs[i].load(), 1) << i;
+}
+
+TEST(ParallelFor, AStoppedJobStopsTheRestAndReachesTheCallerAsCancelled) {
+  std::stop_source    source;
+  std::atomic<size_t> ran{0};
+  const auto          stopping = [&] {
+    parallelFor(1000, 8, [&](size_t i) {
+      fv::core::throwIfStopped(source.get_token());
+      ran.fetch_add(1);
+      if(i == 5)
+        source.request_stop();
+    });
+  };
+  EXPECT_THROW(stopping(), fv::core::Cancelled);
+  EXPECT_LT(ran.load(), size_t(1000));
+  fv::core::throwIfStopped(std::stop_token());  // a token of no source never stops
 }
 
 TEST(ParallelFor, OnesInsideAnothersJobsShareThePoolsThreads) {

@@ -3,6 +3,7 @@
 #include "engine/scene/model.hpp"
 
 #include <filesystem>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,8 @@ struct ImportResult {
 /// decoded leaves its textures out, said in the notes. A node KHR_node_visibility hides
 /// is left out with all below it. Other primitive modes are skipped. Files whose geometry needs a
 /// decoder (Draco, meshopt) are refused with a reason. scene::flatten poses it for the renderer.
-[[nodiscard]] ImportResult importGltf(const std::filesystem::path& path);
+/// `stop` stops it where it next looks (before each vertex set, part or image it reads), which then
+/// throws core::Cancelled.
+[[nodiscard]] ImportResult importGltf(const std::filesystem::path& path, std::stop_token stop = {});
 
 }  // namespace fv::io

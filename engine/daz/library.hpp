@@ -48,10 +48,24 @@ private:
 };
 
 /// The library's files as they are asked for: each read and parsed once, on whichever thread first
-/// asks (others asking meanwhile wait for it), and kept for as long as the store; and the entries
-/// references point at. Any thread may use it.
+/// asks (others asking meanwhile wait for it), and kept while a load uses the store (InUse), so loads
+/// side by side share them; and the entries references point at. Any thread may use it.
 class AssetStore {
 public:
+  /// A load's use of the store: while one lives, the files read are kept for every load to share;
+  /// once the last goes, they are let go (a set's parsed files hold about ten times their size, and
+  /// what was made of them is the model's). What remember() keeps stays.
+  class InUse {
+  public:
+    explicit InUse(AssetStore& store);
+    InUse(const InUse&)            = delete;
+    InUse& operator=(const InUse&) = delete;
+    ~InUse();
+
+  private:
+    AssetStore& m_store;
+  };
+
   /// The store of `library`'s files; with a `cacheFolder`, what is slow to make of them (a Morphs
   /// folder's index, what an item's vertices are fitted by) is kept there between runs too
   explicit AssetStore(Library library, std::filesystem::path cacheFolder = {})
@@ -105,6 +119,7 @@ private:
   Library               m_library;
   std::filesystem::path m_cacheFolder;
   std::mutex            m_mutex;
+  size_t                m_inUse = 0;                          // InUse's living, under m_mutex
   std::map<std::string, std::shared_future<Parsed>> m_files;  // by library path, lowercased (Windows' folders don't tell case apart)
   std::map<std::string, std::shared_future<std::shared_ptr<const void>>> m_kept;  // what remember() built, by key
 };

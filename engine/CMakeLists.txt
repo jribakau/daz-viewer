@@ -5,6 +5,7 @@
 # Threads and files: what every other module may use
 fv_module(core
   SOURCES
+    core/cancel.hpp
     core/command_queue.hpp
     core/frame_pacer.cpp core/frame_pacer.hpp
     core/mapped_file.cpp core/mapped_file.hpp

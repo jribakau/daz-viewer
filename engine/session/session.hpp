@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
@@ -117,7 +118,9 @@ public:
   /// Sends the display the stage and the framing, as they are: once it can draw
   void show();
   /// Waits for the file being read; what it would still bring in is dropped
+  /// Stops what the loaders are doing (an import stops where it next looks) and joins them
   void stop() {
+    m_loads.request_stop();
     m_imageLoader.stop();
     m_loader.stop();
   }
@@ -284,6 +287,17 @@ private:
   void imageDrawn(const std::filesystem::path& path, const std::string& error);
   /// A stage setter changed it: the document is modified
   void stageEdited();
+  /// Another document is being opened: the loads of the one before (its open, its adds, its hidden
+  /// props' reads) stop, and those from here on are the new one's
+  void leaveDocumentLoads();
+  /// Posts `job` to the loader as one of the document's loads, an import it counted
+  /// (m_importsUnderWay), given the stop token to pass on (daz::LoadOptions::stop,
+  /// io::importGltf's). Stopped (core::Cancelled), it is dropped quietly; failing otherwise (an
+  /// exception), it is reported as `what` failing. Either way its import is let go.
+  void postLoad(std::string what, std::function<void(std::stop_token)> job);
+  /// Has the UI thread call `then`, what a load made, unless its loads (`stop`) were stopped before
+  /// it runs: then its import is let go and what it made dropped
+  void toUiUnlessStopped(std::stop_token stop, std::function<void()> then);
   /// Makes `prop` (0 for none), met at `node` by a click, the selection, and has it outlined
   void select(uint32_t prop, std::optional<uint32_t> node);
   /// Whether the document has the prop `prop`
@@ -320,7 +334,8 @@ private:
   std::map<uint32_t, std::shared_ptr<const Unread>> m_unread;        // props not read yet, by id
   std::set<uint32_t>                                m_reading;       // of those, the ones being read
   uint32_t                                          m_nextPropId = 1;
-  std::shared_ptr<daz::AssetStore> m_daz;  // the content library's files, read on the loader; none without one
+  std::shared_ptr<daz::AssetStore> m_daz;    // the content library's files, read on the loader; none without one
+  std::stop_source                 m_loads;  // the document's loads under way (leaveDocumentLoads)
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import.
   core::Worker m_imageLoader;

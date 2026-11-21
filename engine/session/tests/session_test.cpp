@@ -310,19 +310,21 @@ TEST(Session, AnOpenedModelIsTheDocumentsOneProp) {
   EXPECT_EQ(first->props.size(), 1u);
 }
 
-TEST(Session, AVersionOvertakenOnItsWayIsntDrawn) {
+TEST(Session, AFileOpenedWhileAnotherLoadsStopsIt) {
   FakeDisplay display;
   UiQueue     ui;
   Session     session(display, ui.poster());
   session.open(writeTriangle());
   session.open(writeTriangle());
-  ASSERT_TRUE(ui.runNext());  // the first imported: its version goes to be posed
-  ASSERT_TRUE(ui.runNext());  // the second imported: a newer version goes after it
-  ASSERT_TRUE(ui.runNext());  // the first posed: overtaken, dropped
-  EXPECT_TRUE(display.scenes.empty());
-  ASSERT_TRUE(ui.runNext());  // the second posed: drawn
+  ASSERT_TRUE(ui.runNext());  // the first: stopped by the second's open, dropped
+  EXPECT_TRUE(session.document().scene->props.empty());
+  EXPECT_TRUE(session.sceneInfo().loading);  // the second on its way
+  ASSERT_TRUE(ui.runNext());                 // the second imported: its version goes to be posed
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  ASSERT_TRUE(ui.runNext());  // posed: drawn
   ASSERT_EQ(display.scenes.size(), 1u);
-  EXPECT_TRUE(session.sceneInfo().loading);  // until the display has drawn it
+  EXPECT_TRUE(session.takeErrors().empty());  // a stop isn't a failure
+  EXPECT_TRUE(session.sceneInfo().loading);   // until the display has drawn it
   display.scenes[0].done({.triangles = 1});
   ASSERT_TRUE(ui.runNext());
   EXPECT_FALSE(session.sceneInfo().loading);
