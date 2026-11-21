@@ -106,6 +106,13 @@ static const uint kAllInstances = 0xFF;
 // The least a ray's slant to a surface counts for in its cone's footprint there (|cos| of its angle to
 // the normal): a grazing ray's footprint would be endless, and its texture blurred to one texel
 static const float kMinFootprintCos = 1e-3;
+// How much of its ray's cone a still's camera hit reads its textures over. The still's samples
+// already average the pixel, through their jitter, so a pixel-wide prefilter blurred it twice, and
+// the coarser mips' normal maps had lost their relief; the old renderer read every texture at its
+// finest level. A quarter keeps that look wherever a texel covers a quarter of a pixel or more, and
+// spares the texture cache a far 4K map's every texel. Bounces, which nobody sees sharp, and DLSS
+// frames, whose one sample a frame would shimmer, read over the whole cone.
+static const float kStillCameraTextureCone = 0.25;
 // The least share of a tangent's squared length that must stand across the normal for it to be one
 // (the old renderer's): a tangent along the normal, as exporters write for a triangle of one texel,
 // leaves nothing to normalize, and the normal map bends about a tangent of the shader's own instead
@@ -398,13 +405,14 @@ bool keptAsFilm(PathFrame frame, uint instance, uint partIndex, uint primitive, 
 
 // The nearest surface along `ray`: the scene's, or the ground's when it comes first and its fade keeps
 // it (a random draw where the fade is partial). The ray's cone is `coneWidth` across where it starts,
-// and widens by the frame's pixel angle: what its textures are read over. A surface that isn't
+// and widens by the frame's pixel angle: its textures are read over `textureCone` of it (a share; a
+// still's camera hit, kStillCameraTextureCone). A surface that isn't
 // opaque is kept by its opacity there (alphaDraw), and the ray goes on through it otherwise; on a
 // DLSS frame a film's partly open texel is kept whatever the draw, for the path to cross by its open
 // share (keptAsFilm, tracePath: the network then sees the film every frame, not the hash's cells
 // where they would show). A still's samples draw a film's texels as any other's. False when the ray
 // escapes.
-bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed, out Hit hit)
+bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCone, inout uint seed, out Hit hit)
 {
   hit               = {};
   hit.cover         = 1.0;
@@ -558,7 +566,7 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
     const float  posArea  = length(cross(p1 - p0, p2 - p0));
     texelsPerUnit         = sqrt(max(uvArea, kMinTriangleArea) / max(posArea, kMinTriangleArea));
   }
-  const float width = footprint * texelsPerUnit;
+  const float width = footprint * texelsPerUnit * textureCone;
 
 #if FV_DLSS_FRAME
   // a partly open texel the candidate loop kept as a film's (opaque geometry is committed without
@@ -866,7 +874,7 @@ Guide guideBehind(PathFrame frame, Hit open, float3 direction, Guide film, inout
   {
     ray.Origin       = leaveSurface(hit.pos, -hit.Ng);
     const float cone = hit.coneWidth;
-    if(!traceNearest(frame, ray, cone, seed, hit))
+    if(!traceNearest(frame, ray, cone, 1.0, seed, hit))
       return skyGuide(direction);
     if(hit.cover >= kGuideBehindBelow)
       return guideOf(hit, materialOf(hit), -direction);
@@ -911,7 +919,12 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   for(uint depth = 0; depth < frame.maxBounces;)
   {
     Hit hit = {};
-    if(!traceNearest(frame, ray, coneWidth, seed, hit))
+#if FV_DLSS_FRAME
+    const float textureCone = 1.0;
+#else
+    const float textureCone = depth == 0 ? kStillCameraTextureCone : 1.0;  // the camera's hit, or a bounce's
+#endif
+    if(!traceNearest(frame, ray, coneWidth, textureCone, seed, hit))
     {
       if(depth == 0)
       {
