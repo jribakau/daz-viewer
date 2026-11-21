@@ -99,9 +99,11 @@ struct PathFrame {
   float  depthNear;  ///< the depth guide's planes, in scene units along forward
   float  depthFar;
   float  pixelAngle;  ///< the angle a pixel spans, radians: how fast a ray's cone widens (textures' level of detail)
-  float  pad0;
-  float  pad1;
-  float  pad2;
+  /// A far cut-out's cells, in ray cones across where a ray meets it (cutout_cell.h): a DLSS frame's,
+  /// a pixel of its input; 0 on the still's samples, which read the texel they hit
+  float cutoutCells;
+  float pad1;
+  float pad2;
 };
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the

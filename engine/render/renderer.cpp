@@ -46,6 +46,10 @@ constexpr float kShadowShare = 0.05f;
 // How long after the view last changed Ray Reconstruction goes on drawing it: a drag's pauses stay
 // with it, and its history settles, before the still takes over
 constexpr auto kDlssHold = std::chrono::milliseconds(150);
+// A DLSS frame's far cut-out cells, in pixels of its input across where a ray meets the cut-out
+// (cutout_cell.h; the old renderer's ptCutoutCell, its Steady far leaves): a cell's one texel holds
+// while the jitter moves the ray in its pixel. Wider, a leaf card's edges coarsen; 0 turns them off.
+constexpr float kCutoutCellPixels = 1.0f;
 // The still's samples over which the picture blends from Ray Reconstruction's last frame into the
 // accumulation (a smoothstep): it is as clean as the network's by about then
 constexpr uint32_t kHandoffSamples = 128;
@@ -561,6 +565,8 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   // guide's mip bias of log2(input / output)), and they don't sharpen when the view stops
   const VkExtent2D out = m_rr.createdOutput(RayReconstruction::Network::Moving);
   frame.pixelAngle *= float(in.height) / float(std::max(out.height, 1u));
+  // the cone is the output's pixel now; the jitter moves a ray within the input's, out / in of those
+  frame.cutoutCells = kCutoutCellPixels * float(std::max(out.height, 1u)) / float(std::max(in.height, 1u));
   frame.prevEye     = glm::vec4(previous.eye, 1.0f);
   frame.prevForward = glm::vec4(previous.forward, 0.0f);
   frame.prevRight   = glm::vec4(previous.right, 0.0f);

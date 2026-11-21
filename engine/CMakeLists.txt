@@ -46,7 +46,7 @@ fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/develop.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang
   render/shaders/path_trace_still.slang render/shaders/still_keep.slang)
-set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/contribution_roulette.h render/shaders/display.h.slang render/shaders/shader_io.h
+set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h render/shaders/display.h.slang render/shaders/shader_io.h
   render/shaders/still_keep.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
@@ -82,7 +82,7 @@ fv_module(render
   DEPS fv_core fv_scene nvpro2::nvvk
   PRIVATE_DEPS ngx)
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp
+fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp
   render/tests/still_keep_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp DEPS fv_render)
 

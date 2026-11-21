@@ -23,6 +23,7 @@
 #endif
 
 #include "alpha_draw.h"
+#include "cutout_cell.h"
 #include "contribution_roulette.h"
 #include "shader_io.h"
 #include "woven_opacity.h"
@@ -115,6 +116,9 @@ static const float kGuideBehindBelow = 0.5;
 // The least area a triangle's corners span, in world and in texture space: a degenerate triangle
 // would divide by zero
 static const float kMinTriangleArea = 1e-20;
+// The least cosine of a ray's slant to a far cut-out that stretches its footprint there (cutoutAlpha):
+// a grazing ray's would be endless, its cells the card's every texel; the old renderer's
+static const float kMinCutoutSlantCos = 0.05;
 // The least depth in front of a camera a point is projected from, in scene units: a point on the
 // camera's plane would divide by zero
 static const float kMinViewDepth = 1e-30;
@@ -153,19 +157,24 @@ struct Hit
   float  cover;      // a DLSS frame's film (traceNearest): how opaque it is there; 1 on any other surface
 };
 
-// A material's texture read at `uv` (KHR_texture_transform's move first: scaled, rotated, then offset,
-// as the old renderer's uvTransform turns it), over a footprint `width` texture units across (a
-// ray cone's, Akenine-Möller et al. 2019); white where the material has none
+// How KHR_texture_transform moves a texture's coordinates before its offset: scaled, then rotated, as
+// the old renderer's uvTransform turns them. Its rows are u' and v' by u and v.
+float2x2 uvMove(GpuTexture texture)
+{
+  const float c = cos(texture.rotation), s = sin(texture.rotation);
+  return float2x2(c * texture.scale.x, s * texture.scale.y, -s * texture.scale.x, c * texture.scale.y);
+}
+
+// A material's texture read at `uv` (moved first, uvMove, then offset), over a footprint `width`
+// texture units across (a ray cone's, Akenine-Möller et al. 2019); white where the material has none
 float4 readTexture(GpuTexture texture, float2 uv, float width)
 {
   if(texture.image == kNoTexture)
     return float4(1.0);
-  const float  c = cos(texture.rotation), s = sin(texture.rotation);
-  const float2 x = float2(c * texture.scale.x, s * texture.scale.y);    // u' by u and v
-  const float2 y = float2(-s * texture.scale.x, c * texture.scale.y);   // v' by u and v
-  const float2 moved = float2(dot(x, uv), dot(y, uv)) + texture.offset;
+  const float2x2 move  = uvMove(texture);
+  const float2   moved = mul(move, uv) + texture.offset;
   // the footprint's two axes, u's and v's, carried through the same move
-  const float2 du = float2(x.x, y.x) * width, dv = float2(x.y, y.y) * width;
+  const float2 du = float2(move[0].x, move[1].x) * width, dv = float2(move[0].y, move[1].y) * width;
   float4       value = g_textures[NonUniformResourceIndex(texture.image)].SampleGrad(moved, du, dv);
   if(texture.decodeSrgb != 0)
     value.rgb = toLinear(value.rgb);  // after filtering, not before: the best a format without sRGB allows
@@ -215,13 +224,49 @@ float groundCrossing(PathFrame frame, RayDesc ray, float tMax)
 // --- alpha: the ray queries meet the triangles of a material that isn't opaque as candidates
 // (gpu_scene.cpp's geometry flags), which they test here
 
+float2 texCoordOf(GpuPart part, uint index)
+{
+  return float2(part.texCoords[index * 2], part.texCoords[index * 2 + 1]);
+}
+
+#if FV_DLSS_FRAME
+// The alpha a far cut-out's map gives a ray whose footprint is `width` scene units across where it
+// meets `part`'s `triangle` at `uv` (the old renderer's cutoutCellUv): the texel cutoutCellTexel
+// picks for the cell of texels about that wide. The footprint is as the triangle has it: a slanting
+// ray's is as wide across and 1 / cos as long, the side of a square of its area; and in texels by the
+// map's size and the triangle's texture area over its world area, `toWorld` placing it.
+float cutoutAlpha(GpuPart part, GpuTexture texture, uint3 triangle, float2 uv, float3 objectDirection, float3x4 toWorld, float width)
+{
+  const float2x2 move  = uvMove(texture);
+  const float2   t0    = mul(move, texCoordOf(part, triangle.x));
+  const float2   d1    = mul(move, texCoordOf(part, triangle.y)) - t0;
+  const float2   d2    = mul(move, texCoordOf(part, triangle.z)) - t0;
+  const float3   p0    = vertex3(part.positions, triangle.x);
+  const float3   e1    = vertex3(part.positions, triangle.y) - p0;
+  const float3   e2    = vertex3(part.positions, triangle.z) - p0;
+  const float3   n     = cross(e1, e2);
+  const float    slant = dot(n, n) > 0.0 ? rsqrt(max(abs(dot(normalize(objectDirection), normalize(n))), kMinCutoutSlantCos)) : 1.0;
+  const float3x3 linear    = float3x3(toWorld[0].xyz, toWorld[1].xyz, toWorld[2].xyz);
+  const float    worldArea = length(cross(mul(linear, e1), mul(linear, e2)));
+  const float    uvArea    = abs(d1.x * d2.y - d1.y * d2.x);
+  const float    perUnit   = sqrt(max(uvArea, kMinTriangleArea) / max(worldArea, kMinTriangleArea));  // texture units a scene unit
+  uint2          size;
+  g_textures[NonUniformResourceIndex(texture.image)].GetDimensions(size.x, size.y);
+  const float  texels = width * slant * perUnit * sqrt(float(size.x) * float(size.y));
+  const float2 texel  = cutoutCellTexel((mul(move, uv) + texture.offset) * float2(size), texels);
+  return g_textures[NonUniformResourceIndex(texture.image)].SampleLevel(texel / float2(size), 0.0).a;
+}
+#endif
+
 // How opaque part `partIndex`'s triangle `primitive` is at barycentrics `b` (its second and third
 // corners'): its base colour's alpha, the texture's at its finest level (a hair card's strands are 0
 // or 1 there, where a coarser level blurs them to a haze; the old renderer's getOpacity), against
-// its cut-off for a mask. A weave's is seen along the ray, `objectDirection` in the part's own space
-// (wovenOpacity): about the triangle's own normal, as its threads lie in it, its warp along the
-// vertices' tangent.
-float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b, float3 objectDirection)
+// its cut-off for a mask, a far one's on a DLSS frame a cell at a time (cutoutAlpha), for a ray whose
+// footprint there is `cutoutWidth` across (PathFrame::cutoutCells' ray cones; 0: the texel it hits).
+// A weave's is seen along the ray, `objectDirection` in the part's own space (wovenOpacity): about
+// the triangle's own normal, as its threads lie in it, its warp along the vertices' tangent.
+// `toWorld` places the part.
+float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b, float3 objectDirection, float3x4 toWorld, float cutoutWidth)
 {
   const GpuPart     part     = frame.parts[partIndex];
   const GpuMaterial material = frame.materials[part.material];
@@ -230,10 +275,15 @@ float opacityAt(PathFrame frame, uint partIndex, uint primitive, float2 b, float
   const float3      bary     = float3(1.0 - b.x - b.y, b.x, b.y);
   float2            uv       = float2(0.0);
   if(part.texCoords != nullptr)
-    uv = float2(part.texCoords[triangle.x * 2], part.texCoords[triangle.x * 2 + 1]) * bary.x
-         + float2(part.texCoords[triangle.y * 2], part.texCoords[triangle.y * 2 + 1]) * bary.y
-         + float2(part.texCoords[triangle.z * 2], part.texCoords[triangle.z * 2 + 1]) * bary.z;
-  float alpha = saturate(material.baseColor.a * readTexture(material.baseColorTexture, uv, 0.0).a);
+    uv = texCoordOf(part, triangle.x) * bary.x + texCoordOf(part, triangle.y) * bary.y + texCoordOf(part, triangle.z) * bary.z;
+  float alpha;
+#if FV_DLSS_FRAME
+  if(material.alpha == kAlphaMask && cutoutWidth > 0.0 && part.texCoords != nullptr && material.baseColorTexture.image != kNoTexture)
+    alpha = cutoutAlpha(part, material.baseColorTexture, triangle, uv, objectDirection, toWorld, cutoutWidth);
+  else
+#endif
+    alpha = readTexture(material.baseColorTexture, uv, 0.0).a;
+  alpha = saturate(material.baseColor.a * alpha);
   if(material.alpha == kAlphaMask)
     return alpha >= material.alphaCutoff ? 1.0 : 0.0;
   if(material.woven != 0 && alpha > 0.0 && alpha < 1.0)
@@ -324,14 +374,15 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
     const uint   instance  = query.CandidateInstanceIndex();
     const uint   partIndex = query.CandidateInstanceID() + query.CandidateGeometryIndex();
     const uint   primitive = query.CandidatePrimitiveIndex();
-    const float2 b         = query.CandidateTriangleBarycentrics();
-    const float  opacity   = opacityAt(frame, partIndex, primitive, b, query.CandidateObjectRayDirection());
-    bool         keep      = opacity >= 1.0;
+    const float2   b         = query.CandidateTriangleBarycentrics();
+    const float3x4 toWorld   = query.CandidateObjectToWorld3x4();
+    const float    cone      = coneWidth + frame.pixelAngle * query.CandidateTriangleRayT();
+    const float    opacity   = opacityAt(frame, partIndex, primitive, b, query.CandidateObjectRayDirection(), toWorld, cone * frame.cutoutCells);
+    bool           keep      = opacity >= 1.0;
     if(!keep && opacity > 0.0)
     {
 #if FV_DLSS_FRAME
-      keep = keptAsFilm(frame, instance, partIndex, primitive, b, query.CandidateObjectToWorld3x4(),
-                        coneWidth + frame.pixelAngle * query.CandidateTriangleRayT());
+      keep = keptAsFilm(frame, instance, partIndex, primitive, b, toWorld, cone);
 #endif
       keep = keep || alphaDraw(instance, partIndex, primitive, b, seed) < opacity;
     }
@@ -443,11 +494,12 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
 
 #if FV_DLSS_FRAME
   // a partly open texel the candidate loop kept as a film's (opaque geometry is committed without
-  // passing through it, so it is asked again here)
-  if(material.alpha != kAlphaOpaque)
+  // passing through it, so it is asked again here; a mask's kept texel is whole)
+  if(material.alpha == kAlphaBlend)
   {
     const uint  primitive = query.CommittedPrimitiveIndex();
-    const float opacity   = opacityAt(frame, partIndex, primitive, b, query.CommittedObjectRayDirection());
+    const float opacity   = opacityAt(frame, partIndex, primitive, b, query.CommittedObjectRayDirection(), toWorld,
+                                      hit.coneWidth * frame.cutoutCells);
     if(opacity < 1.0 && keptAsFilm(frame, query.CommittedInstanceIndex(), partIndex, primitive, b, toWorld, hit.coneWidth))
       hit.cover = opacity;
   }
@@ -472,8 +524,9 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, inout uint seed
 // Whether a shadow ray from `origin` toward `direction` reaches the sky: how much of the light comes
 // through, the ground letting through what its fade leaves of it where it is crossed. A surface that
 // isn't opaque lets through what its opacity leaves, exactly (the old renderer's shadowCrossSurface:
-// a draw made lash and hair-card shadows noisy), rouletted below kShadowRouletteBelow.
-float visibility(PathFrame frame, float3 origin, float3 direction, inout uint seed)
+// a draw made lash and hair-card shadows noisy), rouletted below kShadowRouletteBelow. The ray's cone
+// is `coneWidth` across where it starts, the path's there: a far cut-out's cells (opacityAt).
+float visibility(PathFrame frame, float3 origin, float3 direction, float coneWidth, inout uint seed)
 {
   RayDesc ray   = {};
   ray.Origin    = origin;
@@ -485,8 +538,10 @@ float visibility(PathFrame frame, float3 origin, float3 direction, inout uint se
   float through = 1.0;
   while(query.Proceed())
   {
+    const float cone = coneWidth + frame.pixelAngle * query.CandidateTriangleRayT();
     through *= 1.0 - opacityAt(frame, query.CandidateInstanceID() + query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
-                               query.CandidateTriangleBarycentrics(), query.CandidateObjectRayDirection());
+                               query.CandidateTriangleBarycentrics(), query.CandidateObjectRayDirection(),
+                               query.CandidateObjectToWorld3x4(), cone * frame.cutoutCells);
     if(through < kShadowRouletteBelow)
     {
       through = shadowRoulette(through, rand(seed));
@@ -653,7 +708,7 @@ float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, flo
   }
 
   const float3 origin  = leaveSurface(hit.pos, dot(toLight, hit.Ng) >= 0.0 ? hit.Ng : -hit.Ng);
-  const float  through = visibility(frame, origin, toLight, seed);
+  const float  through = visibility(frame, origin, toLight, hit.coneWidth, seed);
   return through > 0.0 ? light * through : float3(0.0);
 }
 
