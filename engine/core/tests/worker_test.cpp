@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 
 using fv::core::Worker;
@@ -50,4 +51,14 @@ TEST(Worker, StopLetsTheRunningJobFinishAndDropsTheRest) {
   EXPECT_TRUE(finished);
   EXPECT_EQ(laterRan, 0);
   EXPECT_FALSE(worker.post([] {}));
+}
+
+TEST(Worker, AJobThatThrowsLeavesTheWorkerRunningTheNext) {
+  std::atomic<bool> nextRan{false};
+  Worker            worker;
+  worker.post([] { throw std::runtime_error("a job's own failure"); });
+  worker.post([&] { nextRan = true; });
+  for(int i = 0; i < 1000 && !nextRan; ++i)
+    std::this_thread::sleep_for(1ms);
+  EXPECT_TRUE(nextRan);
 }

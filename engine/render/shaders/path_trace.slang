@@ -541,6 +541,19 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
       tangent = mul(linear, (t0 * bary.x + part.tangents[triangle.y] * bary.y + part.tangents[triangle.z] * bary.z).xyz);
       hand    = (t0.w < 0.0 ? -1.0 : 1.0) * (determinant(linear) < 0.0 ? -1.0 : 1.0);
     }
+    else if(part.texCoords != nullptr)
+    {
+      // a part without tangents (a DAZ mesh's, subdivided and posed as it is drawn): its triangle's
+      // own along u, as scene::tangentsOf adds a vertex's up from the triangles round it, here in the
+      // world, so a mirroring placement's turn is in its corners already
+      const float2 uv0 = texCoordOf(part, triangle.x), duv1 = texCoordOf(part, triangle.y) - uv0;
+      const float2 duv2 = texCoordOf(part, triangle.z) - uv0;
+      const float  area = duv1.x * duv2.y - duv2.x * duv1.y;
+      const float  f    = area != 0.0 ? 1.0 / area : 1.0;  // tangentsOf's, for a triangle of no texture area
+      tangent           = f * (duv2.y * (p1 - p0) - duv1.y * (p2 - p0));
+      const float3 bitangent = f * (duv2.x * (p1 - p0) - duv1.x * (p2 - p0));
+      hand                   = dot(cross(tangent, bitangent), hit.N) > 0.0 ? 1.0 : -1.0;
+    }
     const float3 across  = tangent - hit.N * dot(hit.N, tangent);
     const float  across2 = dot(across, across);
     T = across2 > kMinTangentAcross * dot(tangent, tangent) ? across * rsqrt(across2) : makeFastTangent(hit.N).xyz;
@@ -969,7 +982,16 @@ float3 sampleEmitter(PathFrame frame, float3 pos, float3 xi, out float3 toLight,
   pdf             = e.p1.w * d2 / abs(facing);
   tMax            = d * (1.0 - kEmitterShortfall);
   const float2 uv = e.uv0 * bary.x + e.uv1 * bary.y + e.uv2 * bary.z;
-  return material.emissive.rgb * readTexture(material.emissiveTexture, uv, 0.0).rgb;
+  // as much as the point is there: a cut-out's open part gives off nothing, as a ray goes through it
+  // (opacityAt, without a weave's turn with the view, which a light sample has no object frame for)
+  float opacity = 1.0;
+  if(material.alpha != kAlphaOpaque)
+  {
+    opacity = saturate(material.baseColor.a * readTexture(material.baseColorTexture, uv, 0.0).a);
+    if(material.alpha == kAlphaMask)
+      opacity = opacity >= material.alphaCutoff ? 1.0 : 0.0;
+  }
+  return material.emissive.rgb * readTexture(material.emissiveTexture, uv, 0.0).rgb * opacity;
 }
 
 // --- a path

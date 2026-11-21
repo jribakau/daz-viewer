@@ -3,6 +3,8 @@
 #include "engine/core/command_queue.hpp"
 
 #include <chrono>
+#include <cstdio>
+#include <exception>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -42,7 +44,15 @@ private:
       for(auto& job : jobs) {
         if(stop.stop_requested())
           return;
-        job();
+        // a job reports its own failures; one that throws anyway is told of here, and the worker
+        // goes on to the next rather than ending the process
+        try {
+          job();
+        } catch(const std::exception& e) {
+          std::fprintf(stderr, "Worker: a job failed: %s\n", e.what());
+        } catch(...) {
+          std::fprintf(stderr, "Worker: a job failed\n");
+        }
       }
       if(m_jobs.closed())
         return;

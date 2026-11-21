@@ -6,6 +6,7 @@
 #include <chrono>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -77,4 +78,39 @@ TEST(ParallelFor, LateWorkRunsEveryIndexBesideNormalWork) {
   later.join();
   for(size_t i = 0; i < late.size(); ++i)
     ASSERT_TRUE(late[i].load() == 1 && normal[i].load() == 1 && others[i].load() == 1) << i;
+}
+
+TEST(ParallelFor, AJobsExceptionReachesTheCallerAndStopsTheRest) {
+  std::atomic<size_t> ran{0};
+  const auto          throwing = [&] {
+    parallelFor(10000, 8, [&](size_t i) {
+      ran.fetch_add(1);
+      if(i == 10)
+        throw std::runtime_error("job 10");
+      std::this_thread::sleep_for(std::chrono::microseconds(50));
+    });
+  };
+  EXPECT_THROW(throwing(), std::runtime_error);
+  EXPECT_LT(ran.load(), size_t(10000));
+  // and the pool's threads are free for the next
+  std::vector<std::atomic<int>> runs(500);
+  parallelFor(runs.size(), 8, [&](size_t i) { runs[i].fetch_add(1); });
+  for(size_t i = 0; i < runs.size(); ++i)
+    ASSERT_EQ(runs[i].load(), 1) << i;
+}
+
+TEST(ParallelFor, OnesInsideAnothersJobsShareThePoolsThreads) {
+  // every job of every inner call asks for many threads; together they take no more than the pool's
+  // and the outermost caller
+  std::mutex                mutex;
+  std::set<std::thread::id> seen;
+  const size_t              outer = fv::core::backgroundThreads() * 2;
+  parallelFor(outer, 64, [&](size_t) {
+    parallelFor(20, 64, [&](size_t) {
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+      std::lock_guard lock(mutex);
+      seen.insert(std::this_thread::get_id());
+    });
+  });
+  EXPECT_LE(seen.size(), fv::core::backgroundThreads() + 1);
 }
