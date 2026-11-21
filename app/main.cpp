@@ -1,5 +1,6 @@
 // Figure Viewer: the Qt app, with the engine in-process.
 
+#include "app/image_saver.hpp"
 #include "app/main_window.hpp"
 #include "engine/render/device.hpp"
 
@@ -15,6 +16,9 @@
 namespace {
 // What the log saw at error level, from any thread: --smoke fails on it (validation errors among it)
 std::atomic<int> s_loggedErrors{0};
+// How long a --smoke run waits for --save-image's file past its end before it closes anyway: a picture
+// is read back and written in well under a second, so only a viewport that failed first takes this
+constexpr int kSaveImageWaitMs = 30000;
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -34,7 +38,11 @@ int main(int argc, char* argv[]) {
                                      "Open a .gltf, .glb or .fvscene once the window is up. Give it again to open more, in "
                                      "order: a glTF opened after a .fvscene keeps its view.",
                                      "file");
-  parser.addOptions({validation, smoke, sceneFile});
+  const QCommandLineOption saveImage("save-image",
+                                     "With --smoke: at its end, save the picture to <file> (.png, .jpg or .exr) as File > "
+                                     "Save Image does, and close once it is written. Give it again to save more.",
+                                     "file");
+  parser.addOptions({validation, smoke, sceneFile, saveImage});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -74,7 +82,22 @@ int main(int argc, char* argv[]) {
       return stopWith(error, &window);
     for(const QString& file : parser.values(sceneFile))
       window.open(file);
-    if(parser.isSet(smoke))
+    if(parser.isSet(smoke) && parser.isSet(saveImage)) {
+      fv::app::ImageSaver& saver = window.imageSaver();
+      const QStringList    files = parser.values(saveImage);
+      QObject::connect(&saver, &fv::app::ImageSaver::finished, &window, [&window, left = files.size()]() mutable {
+        if(--left == 0)
+          window.close();
+      });
+      QTimer::singleShot(parser.value(smoke).toInt(), &saver, [&saver, files] {
+        for(const QString& file : files)
+          saver.save(file);
+      });
+      QTimer::singleShot(parser.value(smoke).toInt() + kSaveImageWaitMs, &window, [&window] {
+        LOGE("Save Image: the picture wasn't saved in time\n");
+        window.close();
+      });
+    } else if(parser.isSet(smoke))
       QTimer::singleShot(parser.value(smoke).toInt(), &window, &QWidget::close);
     code = QApplication::exec();
   }  // the window, and with it the viewport's render thread, goes before the device

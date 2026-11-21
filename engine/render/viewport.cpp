@@ -85,6 +85,7 @@ std::string Viewport::start(Device& device, void* hwnd) {
     stop();
     return error;
   }
+  m_capture.init(device.allocator());
   LOGI("Viewport: scenes are built %s\n", m_builder.besideFrames() ? "on a queue of their own, beside the frames" :
                                                                      "on the render thread (the GPU has a single graphics queue)");
 
@@ -109,6 +110,7 @@ void Viewport::stop() {
   }
   const VkDevice dev = m_device->context().getDevice();
   m_device->waitIdle();
+  m_capture.deinit();
   m_builder.deinit();
   m_renderer.deinit();
   destroyFrames();
@@ -199,6 +201,12 @@ void Viewport::setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage
 
 void Viewport::setFraming(const scene::Framing& framing) {
   post([this, framing] { m_renderer.setFraming(framing); });
+}
+
+void Viewport::capture(CaptureKind kind, std::function<void(Capture)> done) {
+  if(!running())
+    return;
+  post([this, kind, done = std::move(done)] { m_capture.request(kind, done); });
 }
 
 std::string Viewport::failure() const {
@@ -305,6 +313,7 @@ void Viewport::run(std::stop_token stop) {
         continue;
       }
       m_renderer.releaseRetired(std::numeric_limits<uint64_t>::max());
+      m_capture.poll(std::numeric_limits<uint64_t>::max());  // done too, before a new timeline counts anew
       if(m_swapchain.getFramesInFlight() != m_frames.size()) {
         destroyFrames();
         if(const std::string error = createFrames(); !error.empty()) {
@@ -427,6 +436,7 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
   if(const VkResult r = vkGetSemaphoreCounterValue(dev, m_timeline, &completed); r != VK_SUCCESS)
     return stopped("reading which frames are done", r);
   m_renderer.releaseRetired(completed);
+  m_capture.poll(completed);
 
   const VkResult acquired = m_swapchain.acquireNextImage(dev, kAcquireTimeout);
   if(acquired == VK_ERROR_OUT_OF_DATE_KHR || acquired == VK_TIMEOUT || acquired == VK_NOT_READY)
@@ -447,14 +457,16 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
   if(const VkResult r = vkBeginCommandBuffer(frame.cmd, &beginInfo); r != VK_SUCCESS)
     return stopped("starting a frame's commands", r);
 
-  if(const VkImage picture = m_renderer.record(frame.cmd, m_extent))
+  if(const VkImage picture = m_renderer.record(frame.cmd, m_extent)) {
     recordPresent(frame.cmd, picture);
-  else
+    m_capture.record(frame.cmd, m_renderer.developed());  // a test pattern's frame is no picture: they wait
+  } else
     recordTestPattern(frame.cmd, timeSeconds);
   if(const VkResult r = vkEndCommandBuffer(frame.cmd); r != VK_SUCCESS)
     return stopped("recording a frame", r);
 
   frame.signal += m_frames.size();
+  m_capture.submitted(frame.signal);
   // the swapchain image, and the first time a scene is drawn, its build on the build thread's queue
   VkSemaphoreSubmitInfo waits[2]  = {{
       .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,

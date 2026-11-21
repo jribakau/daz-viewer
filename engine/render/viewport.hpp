@@ -93,6 +93,10 @@ public:
   void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done);
   /// Composes the view for `framing`, drawn as a guide
   void setFraming(const scene::Framing& framing);
+  /// Reads back the next picture drawn as `kind` says, cropped to the frame guide (CaptureReadback):
+  /// copied in that frame's commands, and handed to `done` on the render thread once the GPU is done
+  /// with it, never waited for. A viewport that isn't running, or fails first, never calls it.
+  void capture(CaptureKind kind, std::function<void(Capture)> done);
 
   Stats stats() const;
   /// Why the render thread stopped drawing for good (the GPU lost, a frame that couldn't be made or
@@ -132,6 +136,7 @@ private:
   VkCommandPool      m_transientPool = VK_NULL_HANDLE;  // the swapchain's layout changes
   nvvk::Swapchain    m_swapchain;
   Renderer           m_renderer;
+  CaptureReadback    m_capture;  // capture()'s requests and what is on its way back
   SceneBuilder       m_builder;  // the build thread's, or the render thread's without an upload queue
   VkExtent2D         m_extent{};
   std::vector<Frame> m_frames;

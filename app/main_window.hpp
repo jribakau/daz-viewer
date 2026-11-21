@@ -18,6 +18,7 @@ class Session;
 namespace fv::app {
 
 class CameraPanel;
+class ImageSaver;
 class LightPanel;
 class RenderPanel;
 class Sidebar;
@@ -41,6 +42,8 @@ public:
   /// Shows the window for an unattended run (--smoke): behind the other windows, never taking the
   /// focus. From then on nothing waits on a dialog: a failed open is logged as an error instead.
   void showUnattended();
+  /// File › Save Image's: what saves the picture the viewport shows
+  ImageSaver& imageSaver() { return *m_imageSaver; }
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -60,6 +63,7 @@ private:
   std::unique_ptr<session::Session> m_session;                // draws with m_viewport
   QLabel*                           m_status = nullptr;
   QTimer                            m_statusTimer;
+  ImageSaver*                       m_imageSaver      = nullptr;  // a child: File › Save Image
   bool                              m_unattended      = false;
   bool                              m_reportedFailure = false;  // the viewport's failure() has been shown
 };

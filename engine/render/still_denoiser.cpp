@@ -40,6 +40,8 @@ constexpr VkFormat kMotionFormat  = VK_FORMAT_R16G16_SFLOAT;
 constexpr VkFormat kOutputFormat  = VK_FORMAT_R32G32B32A32_SFLOAT;
 // What the path tracer writes and the network reads, or the network writes and the develop pass reads
 constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+// The output's, which a capture copies too (CaptureReadback)
+constexpr VkImageUsageFlags kOutputUsage = kUsage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
 }  // namespace
 
@@ -98,7 +100,7 @@ bool StillDenoiser::ensure(VkCommandBuffer cmd, RayReconstruction& rr, VkExtent2
                               std::pair{&m_normalRoughness, kGuideFormat}, std::pair{&m_moments, kMomentsFormat},
                               std::pair{&m_depth, kDepthFormat}, std::pair{&m_output, kOutputFormat}})
     if(r == VK_SUCCESS)
-      r = makeImage(*m_alloc, *image, format, kUsage, extent);
+      r = makeImage(*m_alloc, *image, format, image == &m_output ? kOutputUsage : kUsage, extent);
   if(r == VK_SUCCESS)
     r = makeImage(*m_alloc, m_motion, kMotionFormat, kUsage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, extent);
   std::string error = r == VK_SUCCESS ? std::string() : std::format("its images could not be made ({})", string_VkResult(r));

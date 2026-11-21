@@ -84,6 +84,8 @@ public:
   uint32_t denoisedSamples() const { return m_denoised; }
   /// The denoised still, RGBA32F, in VK_IMAGE_LAYOUT_GENERAL
   VkImageView output() const { return m_output.descriptor.imageView; }
+  /// The image output() is a view of, for a capture to copy (CaptureReadback)
+  const nvvk::Image& outputImage() const { return m_output; }
   /// The denoises of this still recorded
   uint32_t count() const { return m_count; }
   /// Their mean GPU time over those read back, ms; 0 before one, or on a queue that keeps no time

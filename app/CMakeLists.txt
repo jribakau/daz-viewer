@@ -4,6 +4,7 @@ qt_add_executable(figure_viewer WIN32
   main.cpp
   controls.cpp controls.hpp
   folders.cpp folders.hpp
+  image_saver.cpp image_saver.hpp
   light_presets.cpp light_presets.hpp
   main_window.cpp main_window.hpp
   render_panel.cpp render_panel.hpp
@@ -12,7 +13,7 @@ qt_add_executable(figure_viewer WIN32
   stage_panels.cpp stage_panels.hpp
   viewport_widget.cpp viewport_widget.hpp)
 fv_target_defaults(figure_viewer)
-target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_render fv_session)
+target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_io fv_render fv_session)
 
 # DLSS Ray Reconstruction's DLL beside the exe, where NGX looks for it
 add_custom_command(TARGET figure_viewer POST_BUILD

@@ -1,6 +1,7 @@
 #include "app/main_window.hpp"
 
 #include "app/folders.hpp"
+#include "app/image_saver.hpp"
 #include "app/render_panel.hpp"
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
@@ -90,6 +91,7 @@ MainWindow::MainWindow(render::Device& device)
     m_cameraPanel->refresh();
   });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
+  m_imageSaver = new ImageSaver(*this, m_viewport->viewport());
   buildMenus();
 
   m_status = new QLabel(this);
@@ -135,6 +137,8 @@ void MainWindow::buildMenus() {
   QMenu* file = menuBar()->addMenu(tr("&File"));
   file->addAction(tr("&Open..."), QKeySequence::Open, this, &MainWindow::openDialog);
   file->addSeparator();
+  file->addAction(tr("Save &Image..."), QKeySequence(Qt::CTRL | Qt::Key_E), m_imageSaver, &ImageSaver::saveDialog);
+  file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
   QMenu* view = menuBar()->addMenu(tr("&View"));
@@ -178,6 +182,7 @@ void MainWindow::open(const QString& path) {
 
 void MainWindow::showUnattended() {
   m_unattended = true;
+  m_imageSaver->setUnattended(true);
   // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
   m_renderPanel->useDefaults();
   m_sidebar->hide();

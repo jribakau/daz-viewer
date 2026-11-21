@@ -6,6 +6,7 @@
 #include "engine/render/gpu_timer.hpp"
 #include "engine/render/path_trace_pass.hpp"
 #include "engine/render/ray_reconstruction.hpp"
+#include "engine/render/readback.hpp"
 #include "engine/render/render_settings.hpp"
 #include "engine/render/still_denoiser.hpp"
 #include "engine/render/still_pace.hpp"
@@ -103,6 +104,9 @@ public:
   /// transfers, for the caller to present or copy; null when there is nothing to show (the pass
   /// didn't start, or its image couldn't be made)
   [[nodiscard]] VkImage record(VkCommandBuffer cmd, VkExtent2D extent);
+  /// What the picture record() last returned was developed from, for a capture to copy after it in the
+  /// same command buffer (CaptureReadback)
+  const DevelopedFrame& developed() const { return m_developed; }
 
 private:
   /// Makes the light and the picture `extent`'s size, when they aren't
@@ -222,6 +226,8 @@ private:
   /// nothing since that motion can't describe (that sets m_rrReset). Stills between don't end it.
   bool m_rrHistory = false;
   bool m_handoff   = false;  ///< the picture still blends from the network's last frame
+
+  DevelopedFrame m_developed;  ///< the last picture's sources (developed)
 };
 
 }  // namespace fv::render

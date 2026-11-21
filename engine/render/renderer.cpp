@@ -28,9 +28,9 @@ namespace {
 // copies what it is given
 constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 // The frame's light: linear and unbounded, at full float precision, as samples are added to its mean;
-// the path tracer writes it, and the still's denoiser reads it
-constexpr VkFormat          kLightFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
-constexpr VkImageUsageFlags kLightUsage  = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+// the path tracer writes it, the still's denoiser reads it, and a capture copies it (CaptureReadback)
+constexpr VkFormat kLightFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+constexpr VkImageUsageFlags kLightUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 // The brightest channel indirect light may add to a DLSS frame's sample, in scene light before the
 // exposure (the still's is a setting, RenderSettings::bounceClamp): the old renderer's moving clamp,
 // four times its still's. One sample can't average an outlier away, and the network smears what it
@@ -438,6 +438,17 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                                     .dstStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                     .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                                     .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT});
+  // what a capture of the picture reads (developed): the images the develop pass read above
+  const nvvk::Image& stillImage = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.outputImage() : m_light;
+  m_developed = {.picture    = {m_output.image, m_output.format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
+                 .light      = {stillImage.image, stillImage.format, VK_IMAGE_LAYOUT_GENERAL},
+                 .denoised   = {m_rrImages.output.image, m_rrImages.output.format, VK_IMAGE_LAYOUT_GENERAL},
+                 .lightShare = lightShare,
+                 .look       = m_stage.look,
+                 .frameRect  = m_framing.rect(m_viewAspect),
+                 .extent     = extent,
+                 .samples    = m_samples,
+                 .maxSamples = m_settings.stillSamples};
   return m_output.image;
 }
 
@@ -625,8 +636,8 @@ bool Renderer::ensureRayReconstruction(VkCommandBuffer cmd, VkExtent2D extent) {
     r = makeImage(*m_alloc, m_rrImages.motion, kRrMotionFormat, kRrUsage, in);
   if(r == VK_SUCCESS)
     r = makeImage(*m_alloc, m_rrImages.depth, kRrDepthFormat, kRrUsage, in);
-  if(r == VK_SUCCESS)
-    r = makeImage(*m_alloc, m_rrImages.output, kRrOutputFormat, kRrUsage, extent);
+  if(r == VK_SUCCESS)  // which a capture may copy too (CaptureReadback)
+    r = makeImage(*m_alloc, m_rrImages.output, kRrOutputFormat, kRrUsage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, extent);
   std::string error = r == VK_SUCCESS ? m_rr.create(RayReconstruction::Network::Moving, cmd, in, extent,
                                                     m_settings.dlssMode, m_settings.dlssPreset) :
                                         std::format("its images could not be made ({})", string_VkResult(r));

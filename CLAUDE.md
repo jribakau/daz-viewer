@@ -54,6 +54,11 @@ sizes and times: bump `kIndexCacheVersion` (`daz/morph.cpp`) or `kBindingCacheVe
 the same files would be indexed or fitted otherwise. A scene file's view
 through its active camera prop is its view, kept upright.
 Tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
+File › Save Image (`app/image_saver.*`) saves the picture shown, cropped to the frame guide: `Viewport::capture` copies it in the
+next frame's commands and hands it back once the frame timeline passes it (`render/readback.*`), the saver's thread encodes
+and writes it (`io/image_write.*`). A PNG or JPEG is the developed picture; an EXR the light the develop pass took, through
+the look's exposure and white balance but not ACES's 1/0.6 (so either tone map saves the same EXR). `--smoke N --save-image f`
+saves at the run's end.
 
 ## Conventions for `engine/` and `app/`
 
