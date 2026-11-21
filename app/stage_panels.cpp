@@ -39,6 +39,16 @@ const Range kFocalLength{.min = 14.0, .max = 200.0, .step = 1.0, .decimals = 0, 
 const Range kExposureStops{.min = -5.0, .max = 5.0, .step = 0.1, .decimals = 1};
 // the least exposure read as stops: a file's 0 shows as the slider's darkest
 constexpr double kLeastExposure = 1e-6;
+// the image's grade, the old app's sliders: white balance from a candle's to a blue sky's, kelvin
+const Range kWhiteBalance{.min = 2000.0, .max = 10000.0, .step = 50.0, .decimals = 0, .unit = QStringLiteral("K")};
+// the tint shown as a share of its reach either way (scene::Look::kMaxTint), as the old app showed it
+constexpr double kTintShown = 100.0;
+const Range      kTint{.min = -kTintShown, .max = kTintShown, .step = 1.0, .decimals = 0};
+const Range      kContrast{.min = 0.5, .max = 1.5, .step = 0.01};
+const Range      kSaturation{.min = 0.0, .max = 2.0, .step = 0.01};
+const Range      kVibrance{.min = -1.0, .max = 1.0, .step = 0.01};
+// past half, the corners go black
+const Range kVignette{.min = 0.0, .max = 0.5, .step = 0.01};
 // the light presets' buttons to a row, as wide as the panel's sliders keep it
 constexpr int kPresetColumns = 3;
 // where the last HDR image was chosen from, for the next (QSettings)
@@ -262,7 +272,33 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
       {tr("Khronos PBR Neutral"), tr("ACES")}, [look] { return int(look().toneMap); },
       setLook([](Look& l, int i) { l.toneMap = Look::ToneMap(i); }));
 
-  addReset(column, this, tr("The lens and the exposure as they start"), [this] {
+  QFormLayout* image = addSection(column, tr("Image"), QStringLiteral("camera.image"));
+  m_controls.slider(
+      image, tr("White balance"),
+      tr("The colour of light the camera takes for white: below the light's own the picture goes cooler, above it "
+         "warmer. 6500 K leaves it as it is; about 4000 K takes some of a sunset's orange out, 2000 K a sodium street "
+         "lamp's."),
+      kWhiteBalance, [look] { return double(look().whiteBalanceK); },
+      setLook([](Look& l, double kelvin) { l.whiteBalanceK = float(kelvin); }));
+  m_controls.slider(
+      image, tr("Tint"), tr("Green (-) to magenta (+), across the white balance"), kTint,
+      [look] { return double(look().tint / Look::kMaxTint) * kTintShown; },
+      setLook([](Look& l, double shown) { l.tint = float(shown / kTintShown) * Look::kMaxTint; }));
+  m_controls.slider(
+      image, tr("Contrast"), tr("About mid grey, after the tone map: 1 as it is"), kContrast,
+      [look] { return double(look().contrast); }, setLook([](Look& l, double v) { l.contrast = float(v); }));
+  m_controls.slider(
+      image, tr("Saturation"), tr("0 is black and white, 1 as it is. Each colour keeps its brightness."), kSaturation,
+      [look] { return double(look().saturation); }, setLook([](Look& l, double v) { l.saturation = float(v); }));
+  m_controls.slider(
+      image, tr("Vibrance"),
+      tr("Saturates muted colours more than ones already strong, so skin doesn't go orange: + more colour, - less"),
+      kVibrance, [look] { return double(look().vibrance); }, setLook([](Look& l, double v) { l.vibrance = float(v); }));
+  m_controls.slider(
+      image, tr("Vignette"), tr("How much the corners darken, as an old lens's do: of the frame, when there is one"),
+      kVignette, [look] { return double(look().vignette); }, setLook([](Look& l, double v) { l.vignette = float(v); }));
+
+  addReset(column, this, tr("The lens, the exposure and the image as they start"), [this] {
     m_session.setLook({});
     m_session.setLens({});
     m_controls.refresh();

@@ -131,14 +131,15 @@ static const uint32_t kToneMapAces    = 1;
 
 /// The develop pass's push constants (develop.slang): how the light becomes the picture
 struct DevelopPush {
-  float4   frameRect;   ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
-  uint2    size;        ///< the picture's
-  float    exposure;    ///< the light's multiplier before the tone map
-  uint32_t toneMap;     ///< the curve after the exposure: kToneMapNeutral or kToneMapAces
-  float    lightShare;  ///< how much of the light is the accumulation's, the rest Ray Reconstruction's
-  float    pad0;
-  float    pad1;
-  float    pad2;
+  float4   frameRect;     ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
+  float4   inputRows[3];  ///< the light's matrix before the tone map, a row each (xyz): its exposure and white balance
+  uint2    size;          ///< the picture's
+  uint32_t toneMap;       ///< the curve after the exposure: kToneMapNeutral or kToneMapAces
+  float    lightShare;    ///< how much of the light is the accumulation's, the rest Ray Reconstruction's
+  float    contrast;      ///< the grade after the curve (scene::Look's): about mid grey, 1 as it is
+  float    saturation;    ///< 1 as it is
+  float    vibrance;      ///< 0 as it is
+  float    vignette;      ///< 0 none
 };
 
 /// The still's Keep detail pass's push constants (still_keep.slang)

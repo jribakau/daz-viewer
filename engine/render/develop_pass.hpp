@@ -5,12 +5,20 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <string>
 
 namespace fv::render {
 
+/// The rows of the matrix the develop pass takes the light through before the tone map: the look's
+/// exposure, as its tone map takes it, and its white balance and tint, as the old renderer's
+/// (nvpro_core2's getColorCorrectionMatrix, CMCCAT2000): a light of the white balance's colour comes out
+/// grey, and at 6500 K with no tint the matrix is the exposure alone.
+std::array<glm::vec3, 3> developInputRows(const scene::Look& look);
+
 /// The develop pass (shaders/develop.slang): the frame's light into its picture, through the look's
-/// exposure and tone map, sRGB's encoding, and the frame guide over it. The light is the
+/// exposure, white balance and tone map, sRGB's encoding, the grade after it (contrast, saturation,
+/// vibrance, a vignette over the frame), and the frame guide over that. The light is the
 /// accumulation's, Ray Reconstruction's, or a blend of the two.
 class DevelopPass {
 public:

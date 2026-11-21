@@ -1,5 +1,6 @@
 // Develops the frame's light into its picture, as the old renderer's output pass does for the tone
-// maps drawn so far: the exposure, the look's tone map (display.h.slang), sRGB's encoding, and the
+// maps drawn so far: the exposure and white balance (a matrix, develop_pass.cpp's developInputRows),
+// the look's tone map (display.h.slang), sRGB's encoding, the grade after it and a vignette, and the
 // frame guide over it. The light is the accumulation's, Ray Reconstruction's, or a blend of the two
 // while the one hands over to the other. The picture holds the encoded colour, dithered across the
 // 8 bits it is shown in, which the blit copies to the (UNORM) swapchain.
@@ -38,6 +39,18 @@ float3 dither(float3 color, uint2 pixel)
   return color + lerp(float3(triangle), float3(noise), atEnds) / kOutputLevelsMinus1;
 }
 
+// What a pixel keeps of its colour under the vignette: less toward the frame's corners (the whole
+// picture's without a frame), which keep 1 - 2 `vignette` of it, as the old renderer's tone mapper
+// darkened the view's; never below none
+float vignetteAt(DevelopPush develop, uint2 pixel)
+{
+  if(develop.vignette == 0.0)
+    return 1.0;
+  const float2 inFrame = ((float2(pixel) + 0.5) / float2(develop.size) - develop.frameRect.xy) / develop.frameRect.zw;
+  const float2 off     = inFrame * 2.0 - 1.0;  // -1 to 1 across the frame
+  return max(1.0 - dot(off, off) * develop.vignette, 0.0);
+}
+
 // The frame guide over a pixel's encoded colour
 float3 frameGuide(DevelopPush develop, float3 color, uint2 pixel)
 {
@@ -64,11 +77,9 @@ void main(uint3 id: SV_DispatchThreadID)
   float3 light = develop.lightShare >= 1.0 ? g_light[id.xy].rgb :
                  develop.lightShare <= 0.0 ? g_denoised[id.xy].rgb :
                                              lerp(g_denoised[id.xy].rgb, g_light[id.xy].rgb, develop.lightShare);
-  float3 color = light * develop.exposure;
-  if(develop.toneMap == kToneMapAces)
-    color = tonemapAces(color);
-  else
-    color = tonemapNeutral(color);
-  color            = toSrgb(color);
+  const float3 seen  = float3(dot(develop.inputRows[0].xyz, light), dot(develop.inputRows[1].xyz, light),
+                             dot(develop.inputRows[2].xyz, light));
+  float3       color = develop.toneMap == kToneMapAces ? tonemapAces(seen) : tonemapNeutral(seen);
+  color = grade(toSrgb(color), develop.contrast, develop.saturation, develop.vibrance) * vignetteAt(develop, id.xy);
   g_picture[id.xy] = float4(dither(frameGuide(develop, color, id.xy), id.xy), 1.0);
 }

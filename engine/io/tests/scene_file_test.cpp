@@ -271,3 +271,21 @@ TEST(SceneFile, AnHdrEnvironmentThatIsntFoundHasTheStudioStandIn) {
   EXPECT_TRUE(environment.image.empty());
   EXPECT_TRUE(hasNote(file, "lost.hdr isn't found")) << notesOf(file);
 }
+
+TEST(SceneFile, ReadsTheImagesGradeWithTheWarmthInTheWhiteBalance) {
+  const auto file = readSceneFile(writeFile("graded.fvscene", R"({"version": 3, "raster": {
+    "whiteBalance": 5000, "tint": 0.01, "contrast": 1.2, "saturation": 0.8, "vignette": 0.25,
+    "grade": {"vibrance": 0.3, "warmth": 50}}})"));
+  const Look look = applied(file.look);
+  EXPECT_NEAR(look.whiteBalanceK, 1e6f / (1e6f / 5000.0f - 50.0f), 0.5f);  // warmer: a higher white balance
+  EXPECT_FLOAT_EQ(look.tint, 0.01f);
+  EXPECT_FLOAT_EQ(look.contrast, 1.2f);
+  EXPECT_FLOAT_EQ(look.saturation, 0.8f);
+  EXPECT_FLOAT_EQ(look.vignette, 0.25f);
+  EXPECT_FLOAT_EQ(look.vibrance, 0.3f);
+
+  // out of range: left as it was
+  const Look kept = applied(
+      readSceneFile(writeFile("wild.fvscene", R"({"version": 3, "raster": {"whiteBalance": 90000, "contrast": 7}})")).look);
+  EXPECT_EQ(kept, Look{});
+}

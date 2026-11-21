@@ -37,7 +37,7 @@ private:
 /// listed in `notes`.
 struct SceneFile {
   std::optional<scene::CameraView> view;          ///< the free view; none when the file has none
-  Changes<scene::Look>             look;          ///< the tone map and the exposure
+  Changes<scene::Look>             look;          ///< the exposure, the tone map and the grade
   Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
   std::vector<std::string>         notes;         ///< what isn't drawn yet, a line each, for the log
   std::string                      error;         ///< empty on success
@@ -46,7 +46,8 @@ struct SceneFile {
 };
 
 /// Reads a .fvscene (the app's src/lib/scene/sceneFile.ts): the view's free camera (`view.free`: its
-/// position, target and lens's focal length), the look (`raster`: the tone map and the exposure) and the lighting
+/// position, target and lens's focal length), the look (`raster`: the exposure, the tone map, the white
+/// balance and the grade, the app's warmth taken into the white balance) and the lighting
 /// (`lighting`: the environment and the sun; `raster.ground`). An HDR environment's file (`lighting.hdri`)
 /// is found where it says, or by its name beside the scene file or in an `hdri` folder there; the
 /// studio stands in for one that isn't. Its props aren't loaded: open a glTF of the scene beside it.

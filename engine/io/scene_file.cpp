@@ -5,6 +5,7 @@
 
 #include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <format>
@@ -32,6 +33,12 @@ constexpr int    kHexBase        = 16;
 // No bound on a number, and an elevation's bound in degrees
 constexpr float kAnyNumber  = std::numeric_limits<float>::max();
 constexpr float kRightAngle = 90.0f;
+// the most contrast and saturation the old renderer took (fv_lighting.cpp's grade): twice as it is
+constexpr float kMostGrade = 2.0f;
+// a colour temperature in mireds is this over its kelvin (micro reciprocal degrees); the app's warmth's
+// reach either way (fv_lighting.cpp): a strong warming filter is 50
+constexpr float kMiredScale = 1e6f;
+constexpr float kMostWarmth = 300.0f;
 // where a scene file's HDRIs are looked for beside it, once moved: the app's samples' folder of them
 constexpr std::string_view kImageFolder = "hdri";
 // The light mix's groups (lightMix.ts's MIX_GROUPS): the app reads no others, and a tint of white
@@ -158,6 +165,28 @@ void readLook(const Json& file, SceneFile& out) {
     out.notes.push_back("physical exposure (shutter, ISO) isn't read yet: the simple exposure stands in");
   if(const auto exposure = numberOf(member(*raster, "exposure")); exposure && *exposure > 0.0f)
     out.look.add([exposure = *exposure](scene::Look& look) { look.exposure = exposure; });
+
+  // the grade: a number in its range changes it; anything else leaves it
+  using Look           = scene::Look;
+  const auto readGrade = [&](const Json& object, std::string_view key, float Look::* field, float min, float max) {
+    if(const auto number = numberOf(member(object, key)); number && *number >= min && *number <= max)
+      out.look.add([field, value = *number](Look& look) { look.*field = value; });
+  };
+  readGrade(*raster, "whiteBalance", &Look::whiteBalanceK, Look::kMinWhiteBalanceK, Look::kMaxWhiteBalanceK);
+  readGrade(*raster, "tint", &Look::tint, -Look::kMaxTint, Look::kMaxTint);
+  readGrade(*raster, "contrast", &Look::contrast, 0.0f, kMostGrade);
+  readGrade(*raster, "saturation", &Look::saturation, 0.0f, kMostGrade);
+  readGrade(*raster, "vignette", &Look::vignette, -1.0f, 1.0f);
+  if(const Json* grade = member(*raster, "grade")) {
+    readGrade(*grade, "vibrance", &Look::vibrance, -1.0f, 1.0f);
+    // warmth, the app's shift of the white balance on top of it in mireds, is in the white balance here
+    if(const auto warmth = numberOf(member(*grade, "warmth")); warmth && *warmth != 0.0f && std::abs(*warmth) <= kMostWarmth)
+      out.look.add([warmth = *warmth](Look& look) {
+        const float mireds = std::clamp(kMiredScale / look.whiteBalanceK - warmth,
+                                        kMiredScale / Look::kMaxWhiteBalanceK, kMiredScale / Look::kMinWhiteBalanceK);
+        look.whiteBalanceK = kMiredScale / mireds;
+      });
+  }
 }
 
 // The HDRI a scene file in `folder` names (`named`, UTF-8): where it says, or by its name beside the

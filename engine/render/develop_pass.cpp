@@ -4,6 +4,8 @@
 
 #include "develop.slang.h"  // the pass's SPIR-V, compiled from Slang at build time
 
+#include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace fv::render {
@@ -15,7 +17,50 @@ constexpr uint32_t kLightBinding    = 0;
 constexpr uint32_t kPictureBinding  = 1;
 constexpr uint32_t kDenoisedBinding = 2;
 
-static_assert(sizeof(shaderio::DevelopPush) == 48);
+static_assert(sizeof(shaderio::DevelopPush) == 96);
+
+// The white balance, nvpro_core2's getColorCorrectionMatrix (tonemap_functions.h.slang) in plain glm:
+// a light is taken into CMCCAT2000 (Süsstrunk, Holm and Finlayson 2001: the best of the sensors they
+// tried at keeping colours under another light), scaled by the neutral white point's colour over the
+// white balance's there, and taken back. Unlike nvpro_core2's, the neutral is the fit's own 6500 K
+// with no tint, not sRGB's white: D65 lies off the Planckian locus, so its 6500 K left the picture
+// about 2% green. Matrices here are as written, a row at a time.
+
+// A 3x3 matrix from its rows
+glm::mat3 rows(glm::vec3 a, glm::vec3 b, glm::vec3 c) {
+  return glm::transpose(glm::mat3(a, b, c));
+}
+
+// CIE 1931 XYZ to CMCCAT2000, linear sRGB (BT.709) to CMCCAT2000, and back
+const glm::mat3 kCmccatFromXyz = rows({0.7982f, 0.3389f, -0.1371f}, {-0.5918f, 1.5512f, 0.0406f}, {0.0008f, 0.0239f, 0.9753f});
+const glm::mat3 kCmccatFromRgb =
+    rows({0.39858179f, 0.51147528f, 0.03823013f}, {0.08651038f, 0.90263008f, 0.04376704f}, {0.02423435f, 0.13363512f, 0.92889263f});
+const glm::mat3 kRgbFromCmccat = rows({2.86209568f, -1.61563711f, -0.04166966f},
+                                      {-0.27259146f, 1.26953249f, -0.04859816f},
+                                      {-0.0354543f, -0.14049009f, 1.0846294f});
+// The CIE 1960 (u, v) of a black body at `kelvin`, `duv` across the Planckian locus: Krystek's fit
+// (1985), as nvpro_core2's cie1960LightColor has it, with its slope taken analytically to step across
+float evaluate(float t, float a, float b, float c) {
+  return (a * t + b) * t + c;
+}
+glm::vec2 blackBodyUv(float t, float duv) {
+  const float     rcpU  = 1.0f / evaluate(t, 7.08145163e-7f, 8.42420235e-4f, 1.0f);
+  const float     rcpV  = 1.0f / evaluate(t, 1.61456053e-7f, -2.89741816e-5f, 1.0f);
+  const glm::vec2 uv    = {evaluate(t, 1.28641212e-7f, 1.54118254e-4f, 0.860117757f) * rcpU,
+                           evaluate(t, 4.20481691e-8f, 4.22806245e-5f, 0.317398726f) * rcpV};
+  const glm::vec2 slope = glm::normalize(
+      glm::vec2(evaluate(t, -7.68136056380576e-13f, -9.60894034459919e-7f, -0.000570462348979613f) * rcpU * rcpU,
+                evaluate(t, -8.04477403759601e-12f, -1.8395552854377e-8f, 5.14769928267326e-5f) * rcpV * rcpV));
+  return uv + duv * glm::vec2(slope.y, -slope.x);
+}
+
+// CIE 1960 (u, v) to CIE 1931 XYZ at a brightness Y of 1; xy pulled in where z would go below 0, as
+// a low temperature far off the locus would have it
+glm::vec3 xyzOfUv(glm::vec2 uv) {
+  glm::vec2 xy = uv * glm::vec2(3.0f, 2.0f) / (2.0f * uv.x - 8.0f * uv.y + 4.0f);
+  xy /= std::max(1.0f, xy.x + xy.y);
+  return {xy.x / xy.y, 1.0f, (1.0f - xy.x) / xy.y - 1.0f};
+}
 
 // A look's tone map as the shader reads it (DevelopPush::toneMap)
 uint32_t toneMapOf(scene::Look::ToneMap toneMap) {
@@ -36,6 +81,19 @@ std::string DevelopPass::init(VkDevice device) {
       {.binding = kDenoisedBinding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1},
   };
   return m_pipeline.init(device, "develop pass", bindings, sizeof(shaderio::DevelopPush), develop_slang);
+}
+
+std::array<glm::vec3, 3> developInputRows(const scene::Look& look) {
+  const float kelvin = std::clamp(look.whiteBalanceK, scene::Look::kMinWhiteBalanceK, scene::Look::kMaxWhiteBalanceK);
+  const float tint   = std::clamp(look.tint, -scene::Look::kMaxTint, scene::Look::kMaxTint);
+  const glm::vec3 whitePoint = kCmccatFromXyz * xyzOfUv(blackBodyUv(kelvin, tint));
+  const glm::vec3 neutral    = kCmccatFromXyz * xyzOfUv(blackBodyUv(scene::Look::kNeutralWhiteBalanceK, 0.0f));
+  const glm::vec3 scale      = look.toneMapExposure() * neutral / whitePoint;
+  // each CMCCAT2000 channel scaled (a diagonal matrix's rows), between the two conversions
+  const glm::mat3 matrix = glm::transpose(
+      kRgbFromCmccat
+      * glm::mat3(glm::vec3(scale.x, 0.0f, 0.0f), glm::vec3(0.0f, scale.y, 0.0f), glm::vec3(0.0f, 0.0f, scale.z)) * kCmccatFromRgb);
+  return {matrix[0], matrix[1], matrix[2]};  // the transpose's columns: the matrix's rows
 }
 
 void DevelopPass::record(VkCommandBuffer cmd, const Inputs& in) const {
@@ -59,15 +117,17 @@ void DevelopPass::record(VkCommandBuffer cmd, const Inputs& in) const {
        .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
        .pImageInfo      = &denoisedInfo},
   };
-  const shaderio::DevelopPush push{
+  const std::array<glm::vec3, 3> rows = developInputRows(in.look);
+  const shaderio::DevelopPush    push{
       .frameRect  = in.frameRect,
+      .inputRows  = {glm::vec4(rows[0], 0.0f), glm::vec4(rows[1], 0.0f), glm::vec4(rows[2], 0.0f)},
       .size       = glm::uvec2(in.extent.width, in.extent.height),
-      .exposure   = in.look.toneMapExposure(),
       .toneMap    = toneMapOf(in.look.toneMap),
       .lightShare = in.lightShare,
-      .pad0       = 0.0f,
-      .pad1       = 0.0f,
-      .pad2       = 0.0f,
+      .contrast   = in.look.contrast,
+      .saturation = in.look.saturation,
+      .vibrance   = in.look.vibrance,
+      .vignette   = in.look.vignette,
   };
   m_pipeline.dispatch(cmd, writes, &push, in.extent, kGroupSize);
 }

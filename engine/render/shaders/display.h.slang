@@ -63,4 +63,42 @@ float3 toSrgb(float3 linear)
   return select(linear > 0.0031308, high, low);
 }
 
+// sRGB's encoding undone, to linear
+float3 fromSrgb(float3 encoded)
+{
+  const float3 low  = encoded / 12.92;
+  const float3 high = pow((max(encoded, 0.0) + 0.055) / 1.055, 2.4);
+  return select(encoded > 0.04045, high, low);
+}
+
+// BT.709's luminance of linear light
+static const float3 kLuminance = float3(0.2126, 0.7152, 0.0722);
+
+// An encoded colour moved away from the grey of its own luminance by `amount` (1 as it is, 0 that
+// grey), in linear light, so its brightness stays: nvpro_core2's adjustSaturation
+float3 adjustSaturation(float3 encoded, float amount)
+{
+  if(amount == 1.0)
+    return encoded;
+  const float3 linear = fromSrgb(encoded);
+  const float  grey   = dot(linear, kLuminance);
+  return toSrgb(max(lerp(float3(grey), linear, amount), 0.0));
+}
+
+// The grade after the tone curve, on the encoded colour, as the old renderer's tone mapper gives it
+// (nvpro_core2's applyTonemap): contrast about the encoded middle, 0.5, clamped to the screen's
+// range; saturation; and vibrance, saturation a colour takes less of the more colourful it already
+// is, so skin doesn't go orange as a muted wall comes alive
+float3 grade(float3 encoded, float contrast, float saturation, float vibrance)
+{
+  float3 color = saturate(lerp(float3(0.5), encoded, contrast));
+  color        = adjustSaturation(color, saturation);
+  if(vibrance != 0.0)
+  {
+    const float colourful = max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b));
+    color                 = lerp(adjustSaturation(color, 1.0 + vibrance), color, saturate(colourful));
+  }
+  return color;
+}
+
 #endif
