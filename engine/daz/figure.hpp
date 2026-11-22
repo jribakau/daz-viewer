@@ -48,6 +48,9 @@ struct LoadedAsset {
   /// What its materials are made from, to make them again with other presets without reading it
   /// again (restyle)
   std::shared_ptr<MaterialSource> materials;
+  /// The colours the request's worn items were put on in, by their items' keys: the choices'
+  /// (scene::MaterialChoices::colors) the model's materials were made with
+  std::vector<std::pair<std::string, std::string>> colors;
 
   /// How long its loading's steps took, milliseconds: what a slow scene's log says it went on
   struct Steps {
@@ -64,6 +67,11 @@ struct LoadedAsset {
 struct WornItem {
   std::string asset;  ///< its .duf's library path; a file of several items is read once
   std::string color;  ///< a material preset over it (a hair's colour, brows' tint); empty for its own
+  /// The key it is worn under (EditableFigure::Item::key: "w3.1", the third file's second piece); empty
+  /// for a new one. Where every item of a file has one, only those pieces of it are put on.
+  std::string key;
+  std::string label;   ///< its node's label: which piece of its file it is, where it has no key
+  int64_t     id = 0;  ///< its number (EditableFigure::Item::id); 0 for a new one
 };
 
 /// A DAZ asset to load: what it is, what it wears, and the material presets over it
@@ -76,8 +84,8 @@ struct AssetRequest {
   std::vector<std::pair<std::string, float>> morphs;
   /// The presets chosen for it (a scene file's), over those (applyChoices)
   scene::MaterialChoices choices;
-  /// A scene file's material edits, by its materials' keys (scene::materialKeys): the maps they swap are
-  /// lowered with them (the rest are the document's to lay over)
+  /// A scene file's material edits, by its materials' keys (scene::materialKeys): the maps they swap and
+  /// a tint are lowered with them (the rest are the document's to lay over)
   std::vector<std::pair<std::string, scene::MaterialEdits>> edits;
 };
 

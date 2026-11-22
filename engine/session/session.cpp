@@ -11,6 +11,8 @@
 #include "engine/session/pose_gizmo.hpp"
 #include "engine/session/session_draw.hpp"
 #include "engine/session/session_materials.hpp"
+#include "engine/session/session_props.hpp"
+#include "engine/session/session_wardrobe.hpp"
 
 #include <nvutils/logger.hpp>
 
@@ -76,20 +78,14 @@ bool isDazAsset(const io::SceneProp& prop) {
   return prop.kind == io::SceneProp::Kind::Daz && prop.shown;
 }
 
-// A light prop's model: one node, its light at it
-std::shared_ptr<const scene::Model> lightModel(const std::string& name, const scene::Light& light) {
-  auto model    = std::make_shared<scene::Model>();
-  model->name   = name;
-  model->nodes  = {{.name = name}};
-  model->lights = {{.light = light, .node = 0}};
-  return model;
-}
-
 // What the DAZ loader is asked for a scene file's DAZ asset: it, what it wears, its presets, its pose and its dials
 daz::AssetRequest requestOf(const io::SceneProp& prop) {
   daz::AssetRequest request{.asset = prop.asset, .morphs = prop.morphs, .choices = prop.choices, .edits = prop.materials};
+  // every item it wears, a hidden one too (hidden once it is on: the Material tab's "#n" keys count it,
+  // as the old app's did), each under its key and number, in its colour
   for(const io::SceneProp::Worn& worn : prop.worn)
-    request.worn.push_back({.asset = worn.asset, .color = worn.color});
+    request.worn.push_back(
+        {.asset = worn.asset, .color = worn.color.value_or(std::string()), .key = worn.key, .label = worn.label, .id = worn.id});
   // the file's kinds of motion are the DAZ channels', in the same order
   using Kind = io::SceneProp::PoseValue::Kind;
   static_assert(int(Kind::Rotation) == int(daz::Motion::Rotation) && int(Kind::Translation) == int(daz::Motion::Translation)
@@ -116,6 +112,8 @@ struct Read {
   std::shared_ptr<daz::MaterialSource>       source;  // what a DAZ asset's materials are made from
   std::shared_ptr<const daz::EditableFigure> figure;
   std::shared_ptr<const daz::Shape>          shape;
+  std::vector<std::string>                   hiddenItems;  // what a figure wears that its file hides
+  std::vector<doc::Unworn>                   unworn;       // and what it couldn't put on
   std::string                                problem;
   std::string                                notice;
 };
@@ -135,32 +133,39 @@ bool behind(const doc::Prop& prop) {
   return prop.figure && prop.shaping && prop.model && (!prop.shape || !(prop.shape->values == *prop.shaping));
 }
 
-// Whether two versions draw the same: the same props, each where it stands, as shown, its model, pose and
-// materials the same (a figure's new dials, its model not reshaped yet, draw nothing new; a material
-// edited does)
+// Whether two versions draw the same: the same props drawing something, each drawing it (its model,
+// pose and materials) where it stands in the world, as shown (a figure's new dials, its model not
+// reshaped yet, draw nothing new; a material edited does). What draws nothing of its own (a camera, a
+// group, one not read yet) counts only through what stands in it: a camera added or moved draws the same.
 bool drawnAlike(const doc::Scene& a, const doc::Scene& b) {
-  if(a.props.size() != b.props.size())
-    return false;
-  for(size_t i = 0; i < a.props.size(); ++i) {
-    const doc::Prop &p = a.props[i], &q = b.props[i];
-    if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || !(p.placement == q.placement) || p.model != q.model
-       || p.pose != q.pose || p.settleHair != q.settleHair || doc::drawnMaterials(p) != doc::drawnMaterials(q))
+  size_t i = 0, j = 0;
+  for(;; ++i, ++j) {
+    while(i < a.props.size() && !a.props[i].model)
+      ++i;
+    while(j < b.props.size() && !b.props[j].model)
+      ++j;
+    if(i == a.props.size() || j == b.props.size())
+      return i == a.props.size() && j == b.props.size();
+    const doc::Prop &p = a.props[i], &q = b.props[j];
+    if(p.id != q.id || p.model != q.model || doc::drawn(a, p) != doc::drawn(b, q) || doc::toWorld(a, p) != doc::toWorld(b, q)
+       || p.pose != q.pose || p.settleHair != q.settleHair || doc::drawnMaterials(p) != doc::drawnMaterials(q)
+       || p.hiddenItems != q.hiddenItems || detail::lampGroup(p) != detail::lampGroup(q))
       return false;
   }
-  return true;
 }
 
 // Whether `b` goes on from `a` as a drag goes: the same props, standing in the same parents and shown as
-// they were, but placed elsewhere, a figure reshaped (another model of the same figure) or a material's
-// value moved. `a` drawn on the way to `b` shows the drag going.
+// they were, but placed elsewhere, a figure reshaped (another model of the same figure), a light's light
+// changed (its model made again of it) or a material's value moved. `a` drawn on the way to `b` shows
+// the drag going.
 bool onTheWay(const doc::Scene& a, const doc::Scene& b) {
   if(a.props.size() != b.props.size())
     return false;
   for(size_t i = 0; i < a.props.size(); ++i) {
     const doc::Prop &p = a.props[i], &q = b.props[i];
-    if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || p.settleHair != q.settleHair)
+    if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || p.settleHair != q.settleHair || p.hiddenItems != q.hiddenItems)
       return false;
-    if(p.model != q.model && !(p.figure && p.figure == q.figure))
+    if(p.model != q.model && !(p.figure && p.figure == q.figure) && !(p.light && q.light))
       return false;
   }
   return true;
@@ -171,8 +176,13 @@ bool onTheWay(const doc::Scene& a, const doc::Scene& b) {
 Read takeAsset(std::expected<daz::LoadedAsset, std::string>& loaded, const io::SceneProp& prop, const std::string& fileName) {
   if(!loaded)
     return {.problem = std::format("{}: {}", fileName, loaded.error())};
-  auto                                      model     = std::make_shared<const scene::Model>(std::move(loaded->model));
-  std::shared_ptr<const doc::PropMaterials> materials = detail::fileMaterials(*model, prop, loaded->notes);
+  auto model = std::make_shared<const scene::Model>(std::move(loaded->model));
+  // its materials as the file has them, its items' colours among its choices
+  io::SceneProp colored                               = prop;
+  colored.choices.colors                              = loaded->colors;
+  std::shared_ptr<const doc::PropMaterials> materials = detail::fileMaterials(*model, colored, loaded->notes);
+  doc::Prop                                 worn;
+  detail::takeWorn(prop, *loaded, worn);
   for(const std::string& note : loaded->notes)
     LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
   // the old app's notice; they stay in its dials, and a save writes them back
@@ -184,13 +194,15 @@ Read takeAsset(std::expected<daz::LoadedAsset, std::string>& loaded, const io::S
       "Session: %s: read in %.0f ms, subdivided and its hair drawn in %.0f ms, shaped and fitted in %.0f ms; its images "
       "decoded beside them in %.0f ms, %.0f ms longer\n",
       prop.name.c_str(), steps.read, steps.drawn, steps.shaped, steps.images, steps.waited);
-  return {.model     = std::move(model),
-          .pose      = std::move(loaded->pose),
-          .materials = std::move(materials),
-          .source    = std::move(loaded->materials),
-          .figure    = std::move(loaded->figure),
-          .shape     = std::move(loaded->shape),
-          .notice    = std::move(notice)};
+  return {.model       = std::move(model),
+          .pose        = std::move(loaded->pose),
+          .materials   = std::move(materials),
+          .source      = std::move(loaded->materials),
+          .figure      = std::move(loaded->figure),
+          .shape       = std::move(loaded->shape),
+          .hiddenItems = std::move(worn.hiddenItems),
+          .unworn      = std::move(worn.unworn),
+          .notice      = std::move(notice)};
 }
 
 // A model file's materials as `prop` of a scene file has them, what it edits that isn't there logged
@@ -330,8 +342,12 @@ void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
   m_restyleStop.request_stop();
   m_restyleStop = std::stop_source();
   pruneMaterialSources();
-  m_file         = std::move(file);
-  m_stageEdited  = false;
+  m_file        = std::move(file);
+  m_stageEdited = false;
+  // the view stays where it is (the file's), and looks through the camera the document does (documentChanged)
+  m_viewCamera      = 0;
+  m_viewCameraAhead = false;
+  m_viewCameraSynced.reset();
   m_frameOnDraw  = !std::exchange(m_keepNextView, false);  // a scene file's view holds
   m_versionSince = Clock::now();
   select(0, std::nullopt);  // a new document: nothing in it is chosen yet
@@ -353,15 +369,16 @@ void Session::editLanded(std::shared_ptr<const doc::Scene> scene, std::string la
 
 void Session::thinHistory() {
   // each figure's stand-in: the farthest version's model of it (its oldest undo, else its farthest
-  // redo), which the others far back share; patchBeyond goes from there inwards
+  // redo), which the others far back share; patchBeyond goes from there inwards. A prop that put
+  // something on or took it off is another figure since: each of its figures has a stand-in of its own.
   struct StandIn {
     std::shared_ptr<const daz::EditableFigure> figure;
     std::shared_ptr<const scene::Model>        model;
     scene::NodePose                            pose;
     std::shared_ptr<const daz::Shape>          shape;
   };
-  std::map<uint32_t, StandIn>                                    standIns;  // by prop id
-  std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>> thinned;   // each version once
+  std::map<std::pair<uint32_t, const daz::EditableFigure*>, StandIn> standIns;  // by prop id and figure
+  std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>>     thinned;   // each version once
   m_history.patchBeyond(kShapedSteps, [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
     if(!version || version == m_doc.scene)
       return version;
@@ -373,8 +390,9 @@ void Session::thinHistory() {
       const doc::Prop& prop = version->props[i];
       if(!prop.figure || !prop.model)
         continue;
-      const auto [standIn, first] = standIns.try_emplace(prop.id, StandIn{prop.figure, prop.model, prop.pose, prop.shape});
-      if(first || standIn->second.figure != prop.figure || standIn->second.model == prop.model)
+      const auto [standIn, first] =
+          standIns.try_emplace({prop.id, prop.figure.get()}, StandIn{prop.figure, prop.model, prop.pose, prop.shape});
+      if(first || standIn->second.model == prop.model)
         continue;
       if(!lighter)
         lighter = std::make_shared<doc::Scene>(*version);
@@ -408,6 +426,12 @@ void Session::setSelected(uint32_t prop) {
 }
 
 void Session::pickAt(glm::vec2 at) {
+  // a camera's or a light's marker near the click picks its prop, on the CPU (the old renderer's helperAt)
+  if(const std::optional<uint32_t> marker = markerAt(at)) {
+    ++m_picks;
+    select(*marker, std::nullopt);
+    return;
+  }
   m_display.pick(at, [this](Display::Pick pick) {
     m_toUi([this, pick] {
       if(pick.held)
@@ -436,8 +460,10 @@ void Session::select(uint32_t prop, std::optional<uint32_t> node, std::optional<
   m_selected     = prop;
   m_selectedNode = node;
   m_selectedPart = part;
-  if(outlined)
+  if(outlined) {
     m_display.setSelection(prop);
+    updateMarkers();  // a selected camera's or light's marker is drawn in the selection's colour
+  }
   if(m_selectionListener)
     m_selectionListener();
   documentChanged();  // the Scene tab shows the selection too
@@ -446,9 +472,11 @@ void Session::select(uint32_t prop, std::optional<uint32_t> node, std::optional<
 void Session::drawScene() {
   readUnread();
   reshapeStale();
-  // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn
-  if(!m_drawing && m_doc.scene != m_sent) {
-    if(drawnAlike(*m_doc.scene, *m_sent))
+  // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn; a
+  // light mix of the lamps or the glow other than the one it was flattened with is drawn again
+  const bool mixed = m_sentMix.sameInScene(m_doc.stage.surroundings.mix) && m_sentIsolated == isolated();
+  if(!m_drawing && (m_doc.scene != m_sent || !mixed)) {
+    if(mixed && drawnAlike(*m_doc.scene, *m_sent))
       m_sent = m_doc.scene;
     else
       startDraw();
@@ -459,20 +487,34 @@ void Session::drawScene() {
 void Session::startDraw() {
   std::shared_ptr<const doc::Scene> version = m_doc.scene;
   m_drawing                                 = version;
-  m_drawer.post([this, version, since = m_versionSince, jumps = m_jumps] {
+  m_drawer.post([this, version, since = m_versionSince, jumps = m_jumps, mix = m_doc.stage.surroundings.mix, solo = isolated()] {
     // the version is never changed: it reads here as the UI thread made it; each prop shares with its
-    // last flatten what didn't change, and each set's bounds are kept while it is placed alike
-    const auto                          started = Clock::now();
-    detail::DrawStats                   stats;
-    std::shared_ptr<scene::RenderScene> flattened = m_drawCache->flatten(*version, stats);
-    const scene::Bounds                 bounds    = m_drawCache->boundsOf(*flattened);
-    stats.flattenMs                               = msSince(started);
-    m_toUi([this, version, flattened, bounds, stats, since, jumps] {
+    // last flatten what didn't change (its worn items hidden kept apart), its lights at the mix's level,
+    // and each set's bounds are kept while it is placed alike: each prop's, which frames and aims at one
+    const auto        started = Clock::now();
+    detail::DrawStats stats;
+    std::shared_ptr<scene::RenderScene> flattened = m_drawCache->flatten(*version, stats, {.isolated = solo, .mix = mix});
+    auto perProp = std::make_shared<const std::map<uint32_t, scene::Bounds>>(m_drawCache->boundsByProp(*flattened));
+    scene::Bounds bounds;
+    for(const auto& [id, drawn] : *perProp) {
+      bounds.add(drawn.min);
+      bounds.add(drawn.max);
+    }
+    stats.flattenMs = msSince(started);
+    m_toUi([this, version, flattened, bounds, perProp, mix, solo, stats, since, jumps] {
       // the document has moved on: a version that draws as this one does takes it as its own (a
       // figure's new dials, not reshaped yet); one edits went on to from it (a drag's) has it drawn on
       // the way, the newest after it, so a drag shows even while its versions come faster than they
       // draw; anything else (an undo, an open) goes in place of it
       std::shared_ptr<const doc::Scene> sent = version;
+      if(solo != isolated()) {
+        // what is isolated changed meanwhile: drawn again with it
+        m_drawing.reset();
+        drawScene();
+        return;
+      }
+      // a light mix changed meanwhile (a slider dragged) is drawn after this, as a version edited since
+      // is: this shows on the way (m_sentMix says it was drawn with the mix before)
       if(version != m_doc.scene) {
         if(drawnAlike(*version, *m_doc.scene))
           sent = m_doc.scene;
@@ -482,7 +524,10 @@ void Session::startDraw() {
           return;
         }
       }
-      m_sent = sent;
+      m_sent         = sent;
+      m_sentMix      = mix;
+      m_sentIsolated = solo;
+      m_propBounds   = *perProp;
       m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since](Display::Built built) {
         m_toUi([this, sent, built = std::move(built), bounds, stats, since] {
           sceneDrawn(sent, bounds, stats, since, built);
@@ -591,7 +636,7 @@ void Session::readUnread() {
         if(read.source)
           keepMaterialSource(id, read.model, read.figure, std::move(read.source));
         takeModel(id, std::move(read.model), std::move(read.pose), std::move(read.materials), std::move(read.figure),
-                  std::move(read.shape));
+                  std::move(read.shape), std::move(read.hiddenItems), std::move(read.unworn));
       });
     });
   }
@@ -602,7 +647,9 @@ void Session::takeModel(uint32_t                                   id,
                         scene::NodePose                            pose,
                         std::shared_ptr<const doc::PropMaterials>  materials,
                         std::shared_ptr<const daz::EditableFigure> figure,
-                        std::shared_ptr<const daz::Shape>          shape) {
+                        std::shared_ptr<const daz::Shape>          shape,
+                        std::vector<std::string>                   hiddenItems,
+                        std::vector<doc::Unworn>                   unworn) {
   doc::Prop figured;  // its figure's, the same in every version
   takeFigure(figured, std::move(figure), std::move(shape));
   // each version once, so the versions that were one (the saved one and a step back) stay one
@@ -614,14 +661,16 @@ void Session::takeModel(uint32_t                                   id,
     if(!added)
       return at->second;
     if(const doc::Prop* prop = version->find(id); prop && !prop->model) {
-      doc::Prop with = *prop;
-      with.model     = model;
-      with.pose      = pose;
-      with.materials = materials;
-      with.figure    = figured.figure;
-      with.shaping   = figured.shaping;
-      with.shape     = figured.shape;
-      at->second     = doc::withProp(*version, with);
+      doc::Prop with   = *prop;
+      with.model       = model;
+      with.pose        = pose;
+      with.materials   = materials;
+      with.figure      = figured.figure;
+      with.shaping     = figured.shaping;
+      with.shape       = figured.shape;
+      with.hiddenItems = hiddenItems;
+      with.unworn      = unworn;
+      at->second       = doc::withProp(*version, with);
     }
     return at->second;
   };
@@ -642,6 +691,8 @@ void Session::updateLoading() {
 }
 
 void Session::documentChanged() {
+  followViewCamera();  // the camera looked through may have moved, or gone
+  updateMarkers();
   updateGizmo();  // its bone may have moved, or gone
   if(m_selected != 0 && !hasProp(m_selected))
     select(0, std::nullopt);  // its prop is gone (an undo); select tells the listener
@@ -713,26 +764,35 @@ void Session::openSceneFile(const std::filesystem::path& path) {
                                                                .fileId     = prop.id});
       const bool           read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
       if(read && !prop.shown) {
+        if(prop.kind == io::SceneProp::Kind::Daz)
+          out.kindName = detail::dazKindName(prop.kindName, prop.asset, nullptr);  // by its place alone, not read
         unread[i] = std::make_shared<const Unread>(Unread{.prop = prop, .subdivision = file.subdivision, .fileName = name});
         continue;
       }
-      if(prop.kind == io::SceneProp::Kind::Light && prop.light)
-        out.model = lightModel(prop.name, *prop.light);
-      else if(prop.kind == io::SceneProp::Kind::Daz) {
+      if(prop.kind == io::SceneProp::Kind::Camera && prop.camera)
+        out.camera = doc::PropCamera{
+            .lens = prop.camera->lens, .targetDistance = prop.camera->targetDistance, .locked = prop.camera->locked};
+      if(prop.kind == io::SceneProp::Kind::Light && prop.light) {
+        out.light = doc::PropLight{.light = *prop.light, .group = prop.lightGroup};
+        out.model = detail::lightModel(prop.name, *prop.light);
+      } else if(prop.kind == io::SceneProp::Kind::Daz) {
         if(!daz) {
           problems.push_back(std::format("{}: {} is a DAZ asset, and there is no DAZ content library to read it from",
                                          name, prop.name));
           continue;
         }
-        Read loaded = takeAsset(loadedAssets[nextAsset++], prop, name);
+        Read loaded  = takeAsset(loadedAssets[nextAsset++], prop, name);
+        out.kindName = detail::dazKindName(prop.kindName, prop.asset, loaded.figure.get());
         if(!loaded.problem.empty())
           problems.push_back(std::move(loaded.problem));
         if(!loaded.notice.empty())
           notices.push_back(std::move(loaded.notice));
-        out.model     = std::move(loaded.model);
-        out.pose      = std::move(loaded.pose);
-        out.materials = std::move(loaded.materials);
-        sources[i]    = std::move(loaded.source);
+        out.model       = std::move(loaded.model);
+        out.pose        = std::move(loaded.pose);
+        out.materials   = std::move(loaded.materials);
+        out.hiddenItems = std::move(loaded.hiddenItems);
+        out.unworn      = std::move(loaded.unworn);
+        sources[i]      = std::move(loaded.source);
         takeFigure(out, std::move(loaded.figure), std::move(loaded.shape));
       } else if(prop.kind == io::SceneProp::Kind::Model) {
         if(prop.file.empty()) {
@@ -765,11 +825,21 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       }
       for(std::string& notice : notices)
         m_notices.push_back({.about = Notice::About::Open, .text = std::move(notice)});
+      writeViewCamera();  // a gesture's move of the camera looked through, before the view goes elsewhere
       File opened{.path = path, .opened = path, .json = file.json};
+      for(const io::SceneProp& prop : file.props)
+        opened.ids.taken.insert(prop.id);
       takeSceneFile(file, opened);
       // a file that lists props is the document; one that lists none sets the stage alone (and what
       // the open stopped of the document goes on)
       if(file.props.empty()) {
+        // looking through a camera, its view is the free view's to go back to: the camera stays looked
+        // through, where it stands
+        if(file.view && m_viewCamera != 0) {
+          m_freeView = m_doc.stage.view;
+          m_viewCameraSynced.reset();
+          followViewCamera();
+        }
         stageEdited();
         drawScene();
         return;
@@ -794,7 +864,21 @@ void Session::openSceneFile(const std::filesystem::path& path) {
         scene->props.push_back(std::move(prop));
       }
       m_info.importMs = importMs;
+      // the view through the camera it looks through, which a save keeps; its free view to go back to
+      const auto active = file.activeCamera.empty() ? byFileId.end() : byFileId.find(file.activeCamera);
+      std::optional<scene::CameraView> free;
+      if(active != byFileId.end()) {
+        scene->viewCamera = active->second;
+        if(file.freeView) {
+          OrbitCamera upright;
+          upright.setView(*file.freeView);
+          free        = upright.view();
+          opened.view = free;  // the free view as the file gives it, which a save writes over
+        }
+      }
       takeOpened(std::move(scene), std::move(opened));
+      if(free && m_viewCamera != 0)
+        m_freeView = *free;
     });
   });
 }
@@ -845,7 +929,7 @@ void Session::addDazAsset(const std::string& file, const std::string& kindName) 
         keepMaterialSource(id, model, figure, std::move(source));
       scene->props.push_back({.id       = id,
                               .kind     = doc::Prop::Kind::Daz,
-                              .kindName = kindName,
+                              .kindName = detail::dazKindName({}, file, figure.get(), kindName),
                               .name     = name,
                               .source   = std::filesystem::path(std::u8string(file.begin(), file.end())),
                               .model    = std::move(model),
@@ -887,35 +971,35 @@ bool Session::modified() const {
 }
 
 std::string Session::save(const std::filesystem::path& path) {
+  writeViewCamera();  // a gesture's move of the camera looked through, saved with it
   io::SceneSave save{.original        = m_file.json,
                      .stage           = m_doc.stage,
                      .wasLook         = m_file.look,
                      .wasSurroundings = m_file.surroundings,
                      .wasView         = m_file.view};
+  // looking through a camera, the file's free view is where the free view was left
+  if(m_viewCamera != 0)
+    save.stage.view = m_freeView;
   // while an environment image is on its way, the light asked for is what was asked last
   if(!m_imageLoading.empty()) {
     scene::Environment& environment = save.stage.surroundings.environment;
     environment.image               = m_environmentWanted.image;
     environment.source              = m_environmentWanted.source;
   }
-  // each prop by its id in the file; one no file has yet takes one of its own the others haven't
+  // each prop by its id in the file; one no file has yet takes one of its own no record has had
   const std::vector<doc::Prop>&   props = m_doc.scene->props;
-  std::set<std::string>           taken;
+  RecordIds                       ids   = m_file.ids;
   std::map<uint32_t, std::string> fileIds;
   for(const doc::Prop& prop : props)
     if(!prop.fileId.empty())
-      taken.insert(prop.fileId);
-  for(const doc::Prop& prop : props) {
-    std::string id = prop.fileId;
-    for(uint32_t n = prop.id; id.empty() || (prop.fileId.empty() && taken.contains(id)); ++n)
-      id = std::format("p:{}", n);
-    taken.insert(id);
-    fileIds[prop.id] = id;
-  }
+      ids.taken.insert(prop.fileId);
+  for(const doc::Prop& prop : props)
+    fileIds[prop.id] = ids.of(prop);
   for(const doc::Prop& prop : props) {
     const auto     parent = fileIds.find(prop.parent);
     io::SceneProp& saved  = save.props.emplace_back(
         io::SceneProp{.id        = fileIds[prop.id],
+                      .copyOf    = prop.copyOf,
                       .parent    = parent == fileIds.end() ? std::string() : parent->second,
                       .kind      = io::SceneProp::Kind(prop.kind),
                       .kindName  = prop.kindName,
@@ -925,6 +1009,14 @@ std::string Session::save(const std::filesystem::path& path) {
                       .file      = prop.kind == doc::Prop::Kind::Daz ? std::filesystem::path() : prop.source,
                       .asset     = prop.kind == doc::Prop::Kind::Daz ? libraryPathOf(prop.source) : std::string()});
     detail::saveMaterials(prop, saved);
+    detail::saveWorn(prop, m_saved->find(prop.id), saved);
+    if(prop.light) {
+      saved.light      = prop.light->light;
+      saved.lightGroup = prop.light->group;
+    }
+    if(prop.camera)
+      saved.camera = io::SceneProp::Camera{
+          .lens = prop.camera->lens, .targetDistance = prop.camera->targetDistance, .locked = prop.camera->locked};
     // a figure's dials as the old app saved them, those off where its file stands them, and those it
     // hasn't as they came (a product not installed here); its bones' channels the scene or a shape
     // preset set, as its pose. Each over the record's only where it changed since it was opened or saved.
@@ -943,6 +1035,8 @@ std::string Session::save(const std::filesystem::path& path) {
     }
   }
 
+  if(const auto camera = fileIds.find(m_viewCamera); m_viewCamera != 0 && camera != fileIds.end())
+    save.activeCamera = camera->second;
   std::expected<std::shared_ptr<const io::SceneJson>, std::string> written = io::writeSceneFile(path, save);
   if(!written) {
     LOGW("Session: %s\n", written.error().c_str());
@@ -954,7 +1048,8 @@ std::string Session::save(const std::filesystem::path& path) {
                    .json         = *written,
                    .look         = save.stage.look,
                    .surroundings = save.stage.surroundings,
-                   .view         = save.stage.view};
+                   .view         = save.stage.view,
+                   .ids          = std::move(ids)};
   m_saved       = m_doc.scene;
   m_stageEdited = false;
   documentChanged();
@@ -971,6 +1066,7 @@ void Session::setShown(uint32_t id, bool shown) {
 }
 
 void Session::setPlacement(uint32_t id, const scene::Transform& placement) {
+  writeViewCamera();  // the camera looked through, where the view took it, first
   const doc::Prop* prop = m_doc.scene->find(id);
   if(!prop || prop->placement == placement)
     return;
@@ -1075,33 +1171,64 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
       for(daz::PoseValue& value : preset->pose)
         if(value.bone.empty())
           value.bone = figure->rootBone();
-      // its dials as the figure names them, its values for the figure's own bone on its root, its bones'
-      // channels the figure poses within their limits (the old app's applyPosePreset): on `shaping`,
-      // what of it the figure has counted
+      // its dials as the figure names them (one it hasn't, the first worn item's own of that name:
+      // a hair's style), its values for the figure's own bone on its root, its bones' channels the
+      // figure poses within their limits (the old app's applyPosePreset); a worn item's dial by its
+      // node, and the worn items it shows or hides (a geograft's Apply and Remove): on `shaping` and
+      // `hidden`, what of it the figure has counted
       struct Put {
         std::shared_ptr<daz::ShapeValues> values;
+        std::vector<std::string>          hidden;
         size_t                            matched = 0, missed = 0;
       };
-      const auto put = [&](const daz::ShapeValues& shaping) {
-        Put out{.values = std::make_shared<daz::ShapeValues>(shaping)};
+      // the worn item a node's name or label is
+      const auto itemNamed = [&](const std::string& node) -> std::optional<uint32_t> {
+        for(uint32_t i = 0; i < figure->items().size(); ++i)
+          if(figure->items()[i].node == node || figure->items()[i].label == node)
+            return i;
+        return std::nullopt;
+      };
+      const auto setDial = [&](Put& out, const std::string& dial, float value) {
+        ++out.matched;
+        if(figure->loadedValue(dial) == value)
+          out.values->dials.erase(dial);
+        else
+          out.values->dials[dial] = value;
+      };
+      const auto put = [&](const daz::ShapeValues& shaping, const std::vector<std::string>& hidden) {
+        Put out{.values = std::make_shared<daz::ShapeValues>(shaping), .hidden = hidden};
         for(const auto& [modifier, value] : preset->dials) {
-          const std::string dial = figure->nameOf(modifier);
-          if(dial.empty()) {
+          std::string dial = figure->nameOf(modifier);
+          for(size_t i = 0; i < figure->items().size() && dial.empty(); ++i)
+            dial = figure->nameOf(std::format("{}@{}", modifier, figure->items()[i].key));
+          if(dial.empty())
             ++out.missed;
-            continue;
-          }
-          ++out.matched;
-          if(figure->loadedValue(dial) == value)
-            out.values->dials.erase(dial);
           else
-            out.values->dials[dial] = value;
+            setDial(out, dial, value);
         }
+        for(const daz::ShapePreset::NodeDial& nodeDial : preset->nodeDials) {
+          const auto        item = itemNamed(nodeDial.node);
+          const std::string dial =
+              item ? figure->nameOf(std::format("{}@{}", nodeDial.modifier, figure->items()[*item].key)) : std::string();
+          if(dial.empty())
+            ++out.missed;
+          else
+            setDial(out, dial, nodeDial.value);
+        }
+        for(const auto& [node, shown] : preset->shown)
+          if(const auto item = itemNamed(node)) {
+            const std::string& key = figure->items()[*item].key;
+            std::erase(out.hidden, key);
+            if(!shown)
+              out.hidden.push_back(key);
+            ++out.matched;
+          }
         const daz::PoseApplied posed = daz::applyPose(*out.values, figure->poseRig(), preset->pose);
         out.matched += posed.applied;
         out.missed += posed.skipped;
         return out;
       };
-      Put          now     = put(*prop->shaping);
+      Put          now     = put(*prop->shaping, prop->hiddenItems);
       const size_t matched = now.matched, missed = preset->unread + now.missed;
       // said as the old app said it
       const std::string at = preset->animated ? " at its last frame" : "";
@@ -1111,21 +1238,23 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
                        std::format("Applied {} to {}{}", name, prop->name, at);
       LOGI("Session: %s\n", said.c_str());
       m_notices.push_back({.about = about, .text = std::move(said)});
-      if(*now.values == *prop->shaping)
+      if(*now.values == *prop->shaping && now.hidden == prop->hiddenItems)
         return;
-      doc::Prop next = *prop;
-      next.shaping   = std::move(now.values);
+      doc::Prop next   = *prop;
+      next.shaping     = std::move(now.values);
+      next.hiddenItems = std::move(now.hidden);
       // a drag begun since it was asked for stays one step, this one beneath it: put on the version before it
       editLanded(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, next.name), asked,
                  [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
                    const doc::Prop* was = version->find(id);
                    if(!was || was->figure != figure || !was->shaping)
                      return nullptr;
-                   Put on = put(*was->shaping);
-                   if(*on.values == *was->shaping)
+                   Put on = put(*was->shaping, was->hiddenItems);
+                   if(*on.values == *was->shaping && on.hidden == was->hiddenItems)
                      return nullptr;
-                   doc::Prop with = *was;
-                   with.shaping   = std::move(on.values);
+                   doc::Prop with   = *was;
+                   with.shaping     = std::move(on.values);
+                   with.hiddenItems = std::move(on.hidden);
                    return doc::withProp(*version, with);
                  });
     });
@@ -1244,6 +1373,7 @@ void Session::reshaped(uint32_t                                   id,
 }
 
 void Session::undo() {
+  writeViewCamera();  // a gesture's move of the camera looked through is the step undone
   if(std::shared_ptr<const doc::Scene> before = m_history.undo(m_doc.scene)) {
     ++m_jumps;
     setScene(std::move(before));
@@ -1252,6 +1382,7 @@ void Session::undo() {
 }
 
 void Session::redo() {
+  writeViewCamera();
   if(std::shared_ptr<const doc::Scene> after = m_history.redo(m_doc.scene)) {
     ++m_jumps;
     setScene(std::move(after));
@@ -1260,23 +1391,35 @@ void Session::redo() {
 }
 
 void Session::orbit(float dx, float dy) {
+  if(viewLocked())
+    return;
   m_camera.orbit(dx, dy);
   viewMoved();
+  moveViewCamera(ViewMove::Gesture);
 }
 
 void Session::pan(float dx, float dy) {
+  if(viewLocked())
+    return;
   m_camera.pan(dx, dy, m_viewSize.x, m_viewSize.y, m_framing);
   viewMoved();
+  moveViewCamera(ViewMove::Gesture);
 }
 
 void Session::dolly(float steps) {
+  if(viewLocked())
+    return;
   m_camera.dolly(steps);
   viewMoved();
+  moveViewCamera(ViewMove::Gesture);
 }
 
 void Session::setView(const scene::CameraView& view) {
+  if(viewLocked())
+    return;
   m_camera.setView(view);
   viewMoved();
+  moveViewCamera(ViewMove::Jump);
 }
 
 void Session::frameScene() {
@@ -1286,20 +1429,25 @@ void Session::frameScene() {
     return;
   }
   m_fitPending = false;
+  if(viewLocked())
+    return;
   m_camera.fit(m_drawn, m_framing, m_viewSize.x / m_viewSize.y);
   viewMoved();
+  moveViewCamera(ViewMove::Jump);
 }
 
 void Session::setViewSize(float width, float height) {
   m_viewSize = {width, height};
   if(m_fitPending)
     frameScene();
-  updateGizmo();  // its size is the view's share
+  updateGizmo();    // its size is the view's share
+  updateMarkers();  // a camera's is the view's shape
 }
 
 void Session::setFraming(const scene::Framing& framing) {
   m_framing = framing;
   m_display.setFraming(framing);
+  updateMarkers();  // a camera's is the frame's shape
 }
 
 void Session::setContentLibrary(std::vector<std::filesystem::path> folders, std::filesystem::path cacheFolder) {
@@ -1316,6 +1464,7 @@ void Session::setSurroundings(const scene::Surroundings& surroundings) {
   takeSurroundings(surroundings);
   m_display.setStage(m_doc.stage);
   stageEdited();
+  drawScene();  // a light mix of the lamps or the glow is the scene's to draw again
 }
 
 void Session::stageEdited() {
@@ -1389,6 +1538,8 @@ void Session::imageDrawn(const std::filesystem::path& path, const std::string& e
 }
 
 void Session::setLens(const scene::Lens& lens) {
+  if(setViewCameraLens(lens))
+    return;  // the camera looked through's, an edit of it
   scene::CameraView view = m_camera.view();
   view.lens              = lens;
   m_camera.setView(view);

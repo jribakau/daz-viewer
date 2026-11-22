@@ -2,8 +2,14 @@
 
 #include "app/folders.hpp"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QObject>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <string_view>
 #include <vector>
 
@@ -27,6 +33,55 @@ constexpr std::string_view kSampleImages    = "hdri";
 constexpr std::string_view kPhotoStudio     = "brown_photostudio_02_2k.hdr";
 constexpr std::string_view kOvercast        = "kloofendal_48d_partly_cloudy_puresky_2k.hdr";
 constexpr float            kPhotoStudioBlur = 0.3f;
+// the old app's groups of presets
+const QString kOutdoor = QObject::tr("Outdoor");
+const QString kStudio  = QObject::tr("Studio");
+const QString kChecks  = QObject::tr("Checks");
+// Two numbers are one setting within this, plus this share of the preset's (the old app's near): what a
+// file's or the settings' saving leaves of a float, and far under any step of the Light tab's sliders
+constexpr float kNearAbsolute = 1e-3f;
+constexpr float kNearShare    = 1e-4f;
+// Two sun azimuths are one within this, degrees, the turn taken round (the old app's)
+constexpr float kSameAzimuthDeg = 0.05f;
+constexpr float kFullTurnDeg    = 360.0f;
+// How many folders below the samples their HDRIs are looked for in (the old app's discoverSamples)
+constexpr int kSampleDepth = 3;
+// an HDR image's extension, lower case
+constexpr std::string_view kHdrExtension = ".hdr";
+// a saved preset's keys in the settings' JSON
+constexpr char kName[]            = "name";
+constexpr char kEnvironment[]     = "environment";
+constexpr char kSun[]             = "sun";
+constexpr char kSource[]          = "source";
+constexpr char kImage[]           = "image";
+constexpr char kIntensity[]       = "intensity";
+constexpr char kRotation[]        = "rotation";
+constexpr char kPlainColor[]      = "plainColor";
+constexpr char kBackground[]      = "background";
+constexpr char kBlur[]            = "blur";
+constexpr char kBackgroundColor[] = "backgroundColor";
+constexpr char kOn[]              = "on";
+constexpr char kAzimuth[]         = "azimuth";
+constexpr char kElevation[]       = "elevation";
+constexpr char kColor[]           = "color";
+constexpr char kSoftness[]        = "softness";
+
+QJsonArray colorJson(const glm::vec3& c) {
+  return {double(c.x), double(c.y), double(c.z)};
+}
+glm::vec3 colorOf(const QJsonValue& value, glm::vec3 otherwise) {
+  const QJsonArray c = value.toArray();
+  return c.size() == 3 ? glm::vec3(float(c[0].toDouble()), float(c[1].toDouble()), float(c[2].toDouble())) : otherwise;
+}
+float numberOf(const QJsonObject& object, const char* key, float otherwise) {
+  return object.contains(QLatin1String(key)) ? float(object[QLatin1String(key)].toDouble()) : otherwise;
+}
+// An enum's value the settings keep, within its values
+template <class E>
+E enumOf(const QJsonObject& object, const char* key, E last, E otherwise) {
+  const int value = object[QLatin1String(key)].toInt(int(otherwise));
+  return value >= 0 && value <= int(last) ? E(value) : otherwise;
+}
 
 // The sun as a key light: `intensity`, at `azimuthDeg` round the figure and `elevationDeg` up, a disk
 // `diskDeg` across
@@ -70,35 +125,60 @@ Environment hdri(const std::filesystem::path& images, std::string_view name, flo
     environment.blur = blur;
   return environment;
 }
+bool near(float now, float want) {
+  return std::abs(now - want) <= kNearAbsolute + kNearShare * std::abs(want);
+}
+
+// One colour, as a colour picker shows it: 8-bit sRGB (the old app's hex strings)
+bool sameColour(const glm::vec3& a, const glm::vec3& b) {
+  return scene::srgbFromLinear(a) == scene::srgbFromLinear(b);
+}
+
+// `path` lower case with forward slashes, to compare as Windows does
+std::string comparable(const std::filesystem::path& path) {
+  std::string text = path.generic_string();
+  std::ranges::transform(text, text.begin(), [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
+  return text;
+}
+
+// Whether `have` is the image `want` names: a built-in's by its file's name, a saved one's by its path
+bool sameImage(const std::filesystem::path& want, const std::filesystem::path& have, bool byName) {
+  if(want.empty() || have.empty())
+    return false;
+  return byName ? comparable(want.filename()) == comparable(have.filename()) : comparable(want) == comparable(have);
+}
 }  // namespace
 
 std::vector<LightPreset> lightPresets(const std::filesystem::path& images) {
   Sun none;
   none.on = false;
-  // the old app's set-ups, as it had them
+  // the old app's set-ups, as it had them, in its groups (its physical sky's need a sky the renderer
+  // hasn't yet: Clear noon, Morning, Golden hour, Sunset, Blue hour, Broken cloud and Open shade)
   std::vector<LightPreset> presets = {
-      {QObject::tr("Studio"), QObject::tr("The built-in studio and a softbox key from the front right: how the light starts"), {}, {}},
-      {QObject::tr("Photo studio"), QObject::tr("A real studio with softboxes, blurred behind: an everyday portrait"),
-       hdri(images, kPhotoStudio, kPhotoStudioBlur), none},
-      {QObject::tr("Overcast"), QObject::tr("Soft daylight from a cloudy sky, no sun: skin tone and diffuse colour"),
+      {QObject::tr("Overcast"), kOutdoor, QObject::tr("Soft daylight from a cloudy sky, no sun: skin tone and diffuse colour"),
        hdri(images, kOvercast, 0.0f), none},
-      {QObject::tr("Rembrandt"), QObject::tr("The key 45° to the side and 40° up, a dim fill: a lit triangle on the shadowed cheek"),
-       studioFill(0.35f, 0x1b1d21), keyLight(kPortraitKey, -45.0f, 40.0f, kSoftboxDeg)},
-      {QObject::tr("Loop"), QObject::tr("The key 30° to the side and a little up: the nose's shadow loops down toward the cheek"),
-       studioFill(0.5f, 0x202226), keyLight(kPortraitKey, -30.0f, 30.0f, kSoftboxDeg)},
-
-      {QObject::tr("Split"), QObject::tr("The key straight to the side: one half of the face lit, the other in shadow"),
-       studioFill(0.15f, 0x121315), keyLight(kPortraitKey, -90.0f, 10.0f, kNarrowSoftboxDeg)},
-      {QObject::tr("Butterfly"), QObject::tr("The key high in front: a small shadow under the nose, the cheekbones drawn out"),
-       studioFill(0.5f, 0x202226), keyLight(kPortraitKey, 0.0f, 50.0f, kSoftboxDeg)},
-      {QObject::tr("Moonlight"), QObject::tr("A stylised night: a dim, cold key from the moon and a dark blue fill"),
+      {QObject::tr("Moonlight"), kOutdoor, QObject::tr("A stylised night: a dim, cold key from the moon and a dark blue fill"),
        room(0x141c2e, 0x05070c), keyLight(0.6f, -50.0f, 35.0f, 0.15f, scene::linearFromSrgb(0xa9bdff))},
 
-      {QObject::tr("Key light"), QObject::tr("One hard sun from the front left in a near-black room: highlights, coats and gloss maps"),
+      {QObject::tr("Studio"), kStudio, QObject::tr("The built-in studio and a softbox key from the front right: how the light starts"), {}, {}},
+      {QObject::tr("Photo studio"), kStudio, QObject::tr("A real studio with softboxes, blurred behind: an everyday portrait"),
+       hdri(images, kPhotoStudio, kPhotoStudioBlur), none},
+      {QObject::tr("Rembrandt"), kStudio,
+       QObject::tr("The key 45° to the side and 40° up, a dim fill: a lit triangle on the shadowed cheek"),
+       studioFill(0.35f, 0x1b1d21), keyLight(kPortraitKey, -45.0f, 40.0f, kSoftboxDeg)},
+      {QObject::tr("Loop"), kStudio, QObject::tr("The key 30° to the side and a little up: the nose's shadow loops down toward the cheek"),
+       studioFill(0.5f, 0x202226), keyLight(kPortraitKey, -30.0f, 30.0f, kSoftboxDeg)},
+      {QObject::tr("Split"), kStudio, QObject::tr("The key straight to the side: one half of the face lit, the other in shadow"),
+       studioFill(0.15f, 0x121315), keyLight(kPortraitKey, -90.0f, 10.0f, kNarrowSoftboxDeg)},
+      {QObject::tr("Butterfly"), kStudio, QObject::tr("The key high in front: a small shadow under the nose, the cheekbones drawn out"),
+       studioFill(0.5f, 0x202226), keyLight(kPortraitKey, 0.0f, 50.0f, kSoftboxDeg)},
+
+      {QObject::tr("Key light, dark"), kChecks,
+       QObject::tr("One hard sun from the front left in a near-black room: highlights, coats and gloss maps"),
        room(0x101010, 0x0b0c0e), keyLight(4.0f, -40.0f, 25.0f, 0.225f)},
-      {QObject::tr("Backlit"), QObject::tr("The sun low behind the figure: light through ears, fingers and thin cloth"),
+      {QObject::tr("Backlit"), kChecks, QObject::tr("The sun low behind the figure: light through ears, fingers and thin cloth"),
        room(0x1c1e22, 0x16181c), keyLight(5.0f, 180.0f, 12.0f, 0.3f)},
-      {QObject::tr("White furnace"),
+      {QObject::tr("White furnace"), kChecks,
        QObject::tr("Even white light from every side, no sun: a surface that neither gains nor loses energy fades into "
                    "the background"),
        room(0xffffff, 0xffffff), none},
@@ -108,7 +188,36 @@ std::vector<LightPreset> lightPresets(const std::filesystem::path& images) {
   std::erase_if(presets, [&](const LightPreset& preset) {
     return !preset.environment.image.empty() && !std::filesystem::is_regular_file(preset.environment.image, unreadable);
   });
+  for(LightPreset& preset : presets)
+    preset.builtIn = true;
   return presets;
+}
+
+bool LightPreset::lights(const Surroundings& now) const {
+  using Source            = Environment::Source;
+  using Background        = Environment::Background;
+  const Environment& want = environment;
+  const Environment& have = now.environment;
+  const bool         lit  = want.source == Source::Studio || want.source == Source::Image;  // what turns with it
+  if(want.source != have.source || want.background != have.background || sun.on != now.sun.on)
+    return false;
+  if(want.source != Source::None && !near(have.intensity, want.intensity))
+    return false;
+  if(want.source == Source::Image && !sameImage(want.image, have.image, builtIn))
+    return false;
+  if(want.source == Source::Plain && !sameColour(want.plainColor, have.plainColor))
+    return false;
+  if(lit && !near(have.rotationDeg, want.rotationDeg))
+    return false;
+  if(want.background == Background::Color && !sameColour(want.backgroundColor, have.backgroundColor))
+    return false;
+  if(want.background == Background::Blurred && !near(have.blur, want.blur))
+    return false;
+  if(!sun.on)
+    return true;  // its colour, size and place don't show
+  return std::abs(std::remainder(now.sun.azimuthDeg - sun.azimuthDeg, kFullTurnDeg)) <= kSameAzimuthDeg
+         && near(now.sun.elevationDeg, sun.elevationDeg) && near(now.sun.intensity, sun.intensity)
+         && sameColour(now.sun.color, sun.color) && near(now.sun.softness, sun.softness);
 }
 
 Surroundings LightPreset::on(Surroundings surroundings) const {
@@ -122,6 +231,90 @@ Surroundings LightPreset::on(Surroundings surroundings) const {
 
 std::filesystem::path findSampleImages(const std::filesystem::path& from) {
   return findFolderAbove(from, std::filesystem::path(kSamples) / kSampleImages);
+}
+
+std::vector<std::filesystem::path> sampleImagesIn(const std::filesystem::path& samples) {
+  std::vector<std::filesystem::path> found;
+  std::error_code                    unreadable;  // a folder that can't be read is passed over
+  if(samples.empty() || !std::filesystem::is_directory(samples, unreadable))
+    return found;
+  for(auto entry = std::filesystem::recursive_directory_iterator(samples, std::filesystem::directory_options::skip_permission_denied, unreadable);
+      !unreadable && entry != std::filesystem::recursive_directory_iterator(); entry.increment(unreadable)) {
+    if(entry->is_directory(unreadable) && entry.depth() >= kSampleDepth)
+      entry.disable_recursion_pending();
+    else if(entry->is_regular_file(unreadable) && comparable(entry->path().extension()) == kHdrExtension)
+      found.push_back(entry->path());
+  }
+  std::ranges::sort(found);
+  return found;
+}
+
+std::vector<SavedLightPreset> readSavedPresets(const QByteArray& kept) {
+  std::vector<SavedLightPreset> out;
+  for(const QJsonValue& entry : QJsonDocument::fromJson(kept).array()) {
+    const QJsonObject preset = entry.toObject();
+    const QString     name   = preset[QLatin1String(kName)].toString().trimmed();
+    if(name.isEmpty())
+      continue;
+    const QJsonObject env = preset[QLatin1String(kEnvironment)].toObject();
+    const QJsonObject sun = preset[QLatin1String(kSun)].toObject();
+    SavedLightPreset  saved{.name = name};
+    Environment&      e = saved.environment;
+    const Environment was;
+    e.source          = enumOf(env, kSource, Environment::Source::Image, was.source);
+    e.image           = std::filesystem::path(env[QLatin1String(kImage)].toString().toStdWString());
+    e.intensity       = numberOf(env, kIntensity, was.intensity);
+    e.rotationDeg     = numberOf(env, kRotation, was.rotationDeg);
+    e.plainColor      = colorOf(env[QLatin1String(kPlainColor)], was.plainColor);
+    e.background      = enumOf(env, kBackground, Environment::Background::Color, was.background);
+    e.blur            = numberOf(env, kBlur, was.blur);
+    e.backgroundColor = colorOf(env[QLatin1String(kBackgroundColor)], was.backgroundColor);
+    Sun&      s       = saved.sun;
+    const Sun before;
+    s.on           = sun[QLatin1String(kOn)].toBool(before.on);
+    s.intensity    = numberOf(sun, kIntensity, before.intensity);
+    s.azimuthDeg   = numberOf(sun, kAzimuth, before.azimuthDeg);
+    s.elevationDeg = numberOf(sun, kElevation, before.elevationDeg);
+    s.color        = colorOf(sun[QLatin1String(kColor)], before.color);
+    s.softness     = numberOf(sun, kSoftness, before.softness);
+    out.push_back(std::move(saved));
+  }
+  return out;
+}
+
+QByteArray writeSavedPresets(const std::vector<SavedLightPreset>& presets) {
+  QJsonArray all;
+  for(const SavedLightPreset& preset : presets) {
+    const Environment& e = preset.environment;
+    const Sun&         s = preset.sun;
+    QJsonObject        env{{kSource, int(e.source)},
+                           {kImage, QString::fromStdWString(e.image.wstring())},
+                           {kIntensity, double(e.intensity)},
+                           {kRotation, double(e.rotationDeg)},
+                           {kPlainColor, colorJson(e.plainColor)},
+                           {kBackground, int(e.background)},
+                           {kBlur, double(e.blur)},
+                           {kBackgroundColor, colorJson(e.backgroundColor)}};
+    QJsonObject        sun{{kOn, s.on},
+                           {kIntensity, double(s.intensity)},
+                           {kAzimuth, double(s.azimuthDeg)},
+                           {kElevation, double(s.elevationDeg)},
+                           {kColor, colorJson(s.color)},
+                           {kSoftness, double(s.softness)}};
+    all.append(QJsonObject{{kName, preset.name}, {kEnvironment, env}, {kSun, sun}});
+  }
+  return QJsonDocument(all).toJson(QJsonDocument::Compact);
+}
+
+std::vector<SavedLightPreset> withSaved(std::vector<SavedLightPreset> presets, SavedLightPreset saved) {
+  const auto same = std::ranges::find_if(presets, [&](const SavedLightPreset& p) {
+    return p.name.trimmed().compare(saved.name.trimmed(), Qt::CaseInsensitive) == 0;
+  });
+  if(same != presets.end())
+    *same = std::move(saved);
+  else
+    presets.push_back(std::move(saved));
+  return presets;
 }
 
 }  // namespace fv::app

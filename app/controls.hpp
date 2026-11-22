@@ -37,6 +37,14 @@ struct Count {
   int least = 0;
 };
 
+/// What a slider's row shows of an edit (Controls::slider): a mark on its label while `edited()`, and a
+/// button beside its box that takes the edit off (`unset`), so the value is as it came again, not one set
+/// to it. None of either: neither.
+struct Unset {
+  std::function<bool()> edited;  ///< the value is an edit of the user's
+  std::function<void()> unset;   ///< takes the edit off
+};
+
 /// The rows of a sidebar panel's form that edit the parts of one value: each control shows its part
 /// (`get`) and changes it (`set`), and refresh() shows the value again in every control, and which
 /// apply (`enabled`: always when none). A panel calls refresh() after each change, so a control that
@@ -66,14 +74,16 @@ public:
               std::function<int()>     get,
               std::function<void(int)> set,
               std::function<bool()>    enabled = {});
-  /// A slider beside a box the value can be typed into
+  /// A slider beside a box the value can be typed into; with an `unset`, its label marked while it is
+  /// edited and a button to take the edit off
   void slider(QFormLayout*                form,
               const QString&              label,
               const QString&              tip,
               const Range&                range,
               std::function<double()>     get,
               std::function<void(double)> set,
-              std::function<bool()>       enabled = {});
+              std::function<bool()>       enabled = {},
+              Unset                       unset   = {});
   /// A box a number is typed into, `range`'s, without a slider
   void decimal(QFormLayout*                form,
                const QString&              label,
@@ -113,6 +123,10 @@ public:
              std::function<glm::vec3()>     get,
              std::function<void(glm::vec3)> set,
              std::function<bool()>          enabled = {});
+
+  /// Calls `refresh` with the controls' own each time they are shown again: what else a panel shows of
+  /// the value (a row shown for one kind of it alone, a list of what it may be)
+  void onRefresh(std::function<void()> refresh) { m_refresh.push_back(std::move(refresh)); }
 
   void refresh() const;
 

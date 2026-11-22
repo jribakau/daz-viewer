@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/scene/color.hpp"
+#include "engine/scene/light_mix.hpp"
 
 #include <glm/glm.hpp>
 
@@ -94,12 +95,14 @@ struct Ground {
   bool operator==(const Ground&) const = default;
 };
 
-/// What a scene stands in: the environment round it, the sun, and the ground under it. A scene
-/// file's `lighting` block gives the first two, its `raster.ground` the third.
+/// What a scene stands in: the environment round it, the sun, and the ground under it, and how the
+/// light mix balances them and the scene's own lights. A scene file's `lighting` block gives the
+/// environment, the sun and the mix, its `raster.ground` the ground.
 struct Surroundings {
   Environment environment;
   Sun         sun;
   Ground      ground;
+  LightMix    mix;
 
   bool operator==(const Surroundings&) const = default;
 };

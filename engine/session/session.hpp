@@ -4,6 +4,7 @@
 #include "engine/doc/document.hpp"
 #include "engine/doc/history.hpp"
 #include "engine/scene/gizmo.hpp"
+#include "engine/scene/markers.hpp"
 #include "engine/scene/material_edits.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/transform.hpp"
@@ -104,6 +105,8 @@ public:
   virtual void setSelection(uint32_t /*prop*/) {}
   /// Draws `gizmo` over the picture from the next frame on (not into a capture of it); one not shown: none
   virtual void setGizmo(const scene::Gizmo& /*gizmo*/) {}
+  /// Draws `markers` (the cameras and lights) over the picture from the next frame on (not into a capture of it)
+  virtual void setMarkers(std::vector<scene::Marker> /*markers*/) {}
 };
 
 /// The document being worked on and what it is drawn with, on the UI thread: the window opens, edits
@@ -146,6 +149,8 @@ public:
       Open,         ///< a scene file opened, or a prop of it read
       ShapePreset,  ///< a shape preset put on a figure (applyShapePreset)
       PosePreset,   ///< a pose preset put on a figure (applyPosePreset)
+      Wardrobe,     ///< something put on a figure or taken off (putOn)
+      View,         ///< what the view did, or wouldn't (a locked camera looked through)
     };
     About       about = About::Open;  ///< what it is about
     std::string text;                 ///< what to say, a sentence
@@ -190,9 +195,10 @@ public:
   /// content library (setContentLibrary) as a scene file's DAZ props are, then a new version of the
   /// document's scene with it at the end. A scene that held nothing is framed once it is drawn; one that
   /// did keeps its view. If it can't be read, takeErrors says why and the scene stays as it was. The add
-  /// is an undo step, and the prop is saved as a scene file's DAZ prop of kind `kindName` ("character",
-  /// "set", "prop": io::SceneProp's), by its library path.
-  void addDazAsset(const std::string& file, const std::string& kindName = "prop");
+  /// is an undo step, and the prop is saved as a scene file's DAZ prop of the kind the old renderer took
+  /// it as by its place and its rig (detail::dazKindName: "character", "set", "prop"...), `kindName` (the
+  /// Library's reading of it) making a prop more exact, by its library path.
+  void addDazAsset(const std::string& file, const std::string& kindName = {});
 
   /// The scene file the document was opened from or last saved to; empty for one that has none (a
   /// glTF opened, nothing opened yet), which a save must be told where to put
@@ -389,6 +395,128 @@ public:
   /// Whether prop `id`'s materials are being made again
   bool restyling(uint32_t id) const;
 
+  // ---- what a DAZ figure wears (session_wardrobe.cpp)
+  /// Puts the DAZ file at library path `file` (UTF-8: clothing, shoes, a hair, an accessory) on figure
+  /// `id` without reading the figure again (daz::wearItems: read on the restyler, fitted to its shape and
+  /// pose), then a new version, an undo step; what it wore of the same garment goes off with it. A file
+  /// it wears already is taken off instead (a second click took it off in the old app). What it did is
+  /// a notice; why it couldn't, an error. With a `colour` (a material preset's library path), it goes on in
+  /// that colour (MaterialChoices::colors), one step with it; else a 3Delight-era item takes the one of
+  /// `iray` (its product's material presets) that keeps its look in Iray (daz::chooseIrayPreset).
+  void putOn(uint32_t id, const std::string& file, std::string colour = {}, std::vector<std::string> iray = {});
+  /// Takes figure `id`'s items `keys` (daz::EditableFigure::Item::key) off, their own dials, colours and
+  /// surfaces' edits going with them: an undo step, made on the restyler
+  void takeOffItems(uint32_t id, std::vector<std::string> keys);
+  /// Shows or hides figure `id`'s items `keys`, which it keeps on: an undo step
+  void setItemsShown(uint32_t id, const std::vector<std::string>& keys, bool shown);
+  /// Puts the material preset `file` (a library path: a hair's colour, a garment's) on figure `id`'s items
+  /// `keys` as their colour, over each as it came; "" their own. Its materials are made again (restyle),
+  /// then an undo step.
+  void setItemColor(uint32_t id, std::vector<std::string> keys, std::string file);
+  /// The keys of the items of figure `id` the file at library path `file` put on; none when it wears none
+  std::vector<std::string> itemsFrom(uint32_t id, const std::string& file) const;
+  /// Whether something is being put on or taken off figure `id`
+  bool dressing(uint32_t id) const;
+  /// Whether figure `id`'s item `key` wears `colour` because it was picked as it went on: its installed
+  /// Iray material, the item being 3Delight's (putOn's `iray`)
+  bool colourPicked(uint32_t id, const std::string& key, const std::string& colour) const;
+  /// What tells which material presets land on figure `id`'s items `keys` as their colour
+  /// (daz::presetsOnItems): a function to call off the UI thread, as it reads them; none when it can't
+  /// be told (the figure wasn't read from the content library)
+  std::function<std::vector<uint8_t>(std::span<const std::string> files)> presetsOnItems(uint32_t id,
+                                                                                         std::vector<std::string> keys) const;
+
+  // ---- what is in the scene (session_props.cpp)
+  /// Takes every prop out of the document (the old app's File › New, "Clear the scene"): an undo step,
+  /// which brings them back. The stage (the look, the light, the lens) stays; the free view is looked
+  /// through, nothing is isolated, what was being read stops, and the document has no file any more, so
+  /// a save asks where.
+  void newDocument();
+  /// Adds the model file at `path` (.gltf, .glb) to the scene as a new prop at the origin, beside what is
+  /// there: imported on the loader, then an undo step, selected. If it can't be read, takeErrors says why.
+  void addModel(const std::filesystem::path& path);
+  /// Adds a camera where the view is, through its lens, orbiting what the view orbits (the old app's
+  /// Camera from view): an undo step, selected
+  /// @return its id
+  uint32_t addCamera();
+  /// Adds a light of `type` a metre and a half above the view's target and a metre toward the eye, aimed
+  /// at the target, at the old app's strength (20 cd, a directional light 3 lux): an undo step, selected
+  /// @return its id
+  uint32_t addLight(scene::Light::Type type);
+  /// Adds a group at the bottom middle of what `members` draw (else the view's target) and moves each
+  /// member that doesn't stand in another of them into it, where it stands in the world: one undo step,
+  /// the group selected
+  /// @return its id
+  uint32_t addGroup(std::vector<uint32_t> members = {});
+  /// Takes group `id` away, what stood in it standing in what the group stood in, where it is in the
+  /// world: an undo step, the first of them selected
+  void ungroup(uint32_t id);
+  /// Removes the props `ids` from the scene: one undo step, which brings them back as they were. What
+  /// stood in one and isn't removed stays where it is in the world, standing in the world (the old
+  /// app's). The camera looked through going, the view goes back to the free view, in the same step.
+  void removeProps(std::vector<uint32_t> ids);
+  /// A copy of each of `ids` where it stands, named anew ("Lamp 2"): sharing its model and what reshapes
+  /// it, its edits and dials its own from then on; a group's holding a copy of what stands in it (each
+  /// once, through a loop of parents too). Saved over a copy of its original's record (Prop::copyOf), so
+  /// a copy of one not read yet keeps what its file had. One undo step, the first copy selected.
+  /// @return the copies' ids, in the order of `ids`
+  std::vector<uint32_t> duplicateProps(std::vector<uint32_t> ids);
+  /// Names prop `id` `name` (one of nothing but spaces isn't taken): an undo step
+  void renameProp(uint32_t id, std::string name);
+  /// Has `ids` stand in `parent` (doc::kNoParent: in the world), each where it stands in the world; one
+  /// that `parent` stands in (or is) stays where it stands, and one that stands in another of them goes
+  /// with it: one undo step
+  void setParent(std::vector<uint32_t> ids, uint32_t parent);
+  /// Shows or hides the props `ids`: one undo step
+  void setShown(std::vector<uint32_t> ids, bool shown);
+  /// What DAZ prop `id` is treated as, as a scene file names its kind ("character", "creature",
+  /// "vehicle", "set", "prop"): an undo step
+  void setKindName(uint32_t id, std::string kindName);
+  /// Turns prop `id` (a camera, a light) where it stands to look at the middle of what `target` draws:
+  /// an undo step
+  void aimAt(uint32_t id, uint32_t target);
+  /// Light prop `id`'s light and mix group: an undo step, which edits of the same light within
+  /// doc::History::kMergeWindow join (a slider dragged); its model made again
+  void setLight(uint32_t id, const doc::PropLight& light);
+  /// Camera prop `id`'s lens, orbit and lock: an undo step, which edits of the same camera's within
+  /// doc::History::kMergeWindow join. The camera looked through takes the view with it.
+  void setCamera(uint32_t id, const doc::PropCamera& camera);
+  /// What prop `id` and what stands in it drew, in the world, as the scene was last sent to be drawn;
+  /// none for what draws nothing
+  std::optional<scene::Bounds> propBounds(uint32_t id) const;
+  /// The props that drew something, or hold one that did, as the scene was last sent to be drawn: those
+  /// propBounds has bounds of
+  std::set<uint32_t> propsDrawn() const;
+  /// Frames what prop `id` and what stands in it draw, as F frames the scene
+  void frameProp(uint32_t id) { frameProps({id}); }
+  /// Frames what the props `ids` and what stands in them draw together (the old app's F with a
+  /// selection); nothing when they draw nothing
+  void frameProps(const std::vector<uint32_t>& ids);
+  /// Draws only the props `ids` and what stands in them (the old app's Isolate), the rest kept but not
+  /// drawn, nor their markers: not an edit, nor saved. None, or none of them left, draws every prop again.
+  void setIsolated(std::vector<uint32_t> ids);
+  /// The props isolated; none while every prop is drawn
+  std::vector<uint32_t> isolated() const;
+
+  // ---- cameras (session_cameras.cpp)
+  /// Looks through camera prop `id`, its lens the view's: from then on the view's moves move it, unless it
+  /// is locked, when they don't move the view either. 0 goes back to the free view where it was left.
+  /// An undo step ("Look through Wide", "Free view": the old app's), saved (a scene file's `view.active`).
+  void lookThrough(uint32_t id);
+  /// The camera prop looked through; 0 for the free view
+  uint32_t viewCamera() const { return m_viewCamera; }
+  /// A drag of the view, or a turn of the wheel, has ended: the camera looked through goes where the view
+  /// went, one undo step. Until then it moves with the view alone, the document as it was.
+  void endViewGesture();
+  /// Stands the view where `view` says, upright, without moving the camera looked through, locked or not:
+  /// a turntable's frame, which is put back after
+  void showView(const scene::CameraView& view);
+  /// Whether the cameras and lights show over the picture as markers a click selects (the old app's
+  /// line helpers); the camera looked through never does
+  void setMarkersShown(bool shown);
+  /// Whether the markers show (setMarkersShown)
+  bool markersShown() const { return m_markersShown; }
+
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
   std::vector<std::string> takeErrors() { return std::exchange(m_errors, {}); }
@@ -397,6 +525,16 @@ public:
 
 private:
   struct Unread;  // a prop not read yet, and what reads it
+
+  /// The record ids a scene file's props go by (save): every one the file held as read and every one
+  /// given since, none given twice, and those given to props that had none
+  struct RecordIds {
+    std::set<std::string>           taken;
+    std::map<uint32_t, std::string> given;  // by prop id
+    /// Prop `prop`'s: its file's (doc::Prop::fileId), else the one it was given, else a new one
+    /// ("p:<n>", n from its id on) none has had (session_props.cpp)
+    std::string of(const doc::Prop& prop);
+  };
 
   /// The file the document is saved to, and what it held as it was read or last written
   struct File {
@@ -407,6 +545,7 @@ private:
     std::optional<scene::Look>         look;
     std::optional<scene::Surroundings> surroundings;
     std::optional<scene::CameraView>   view;
+    RecordIds                          ids;  // its records' ids, and those given since
   };
 
   void openModel(const std::filesystem::path& path);
@@ -447,13 +586,16 @@ private:
   /// Reads, on the loader, each prop the document draws that wasn't read when it was opened
   void readUnread();
   /// Prop `id` is read: its model (and pose; its materials as its file has them; a DAZ figure's editable
-  /// figure and shape) into every version that has it without one
+  /// figure and shape, what it wears that its file hides and what it couldn't put on) into every
+  /// version that has it without one
   void takeModel(uint32_t                                   id,
                  std::shared_ptr<const scene::Model>        model,
                  scene::NodePose                            pose,
                  std::shared_ptr<const doc::PropMaterials>  materials,
-                 std::shared_ptr<const daz::EditableFigure> figure = {},
-                 std::shared_ptr<const daz::Shape>          shape  = {});
+                 std::shared_ptr<const daz::EditableFigure> figure      = {},
+                 std::shared_ptr<const daz::Shape>          shape       = {},
+                 std::vector<std::string>                   hiddenItems = {},
+                 std::vector<doc::Unworn>                   unworn      = {});
   /// Reshapes, on the shaper, each DAZ figure the document draws whose model is behind its dials,
   /// unless one is on its way already
   void reshapeStale();
@@ -534,6 +676,31 @@ private:
   void updateGizmo();
   /// The camera's frame for the view's size, which the gizmo is hit and dragged through
   scene::RayFrame viewRay() const;
+  /// The view moves while looking through a locked camera: said once a look through, and refused
+  /// @return whether the move is refused (session_cameras.cpp)
+  bool viewLocked();
+  /// How the view moved, which says when the camera looked through goes with it
+  enum class ViewMove : uint8_t {
+    Gesture,  ///< a drag or the wheel: once it ends (endViewGesture)
+    Jump,     ///< a standard view, a fit: at once, a step of its own
+  };
+  /// The view has moved: the camera looked through, if any, goes where it is as `move` says, an undo step
+  void moveViewCamera(ViewMove move);
+  /// The camera looked through goes where the view went since its last move was written: an undo step
+  void writeViewCamera();
+  /// The lens of the camera looked through set to `lens`: an undo step
+  /// @return false when the free view is looked through
+  bool setViewCameraLens(const scene::Lens& lens);
+  /// The camera the document looks through (doc::Scene::viewCamera) is another (an undo, an open), or
+  /// has moved or changed (an edit, its parent moved): the view goes with it; gone, back to the free view
+  void followViewCamera();
+  /// The markers of the document's cameras and lights, sent to the display when they changed
+  void updateMarkers();
+  /// The marker a click at `at` (the view's 0 to 1) picks, its prop; none
+  std::optional<uint32_t> markerAt(glm::vec2 at) const;
+  /// `next` as the document's version, an edit named `label` that selects `select` (0 leaves the
+  /// selection)
+  void editSelecting(std::shared_ptr<const doc::Scene> next, std::string label, uint32_t select);
 
   Display&                 m_display;
   ToUi                     m_toUi;
@@ -551,13 +718,30 @@ private:
   std::filesystem::path    m_imageLoading;          // the one last sent to be read and drawn, until it is
   scene::Environment       m_environmentWanted;  // the environment last asked for, which an image drawn late answers to
   SceneInfo                m_info;
-  std::vector<std::string> m_errors;                            // failed opens not yet taken
-  std::vector<Notice>      m_notices;                           // what to tell, not yet taken
-  std::function<void()>    m_stageListener;                     // setStageListener's
-  std::function<void()>    m_viewListener;                      // setViewListener's
-  std::function<void()>    m_documentListener;                  // setDocumentListener's
-  std::function<void()>    m_selectionListener;                 // setSelectionListener's
-  uint32_t                 m_importsUnderWay = 0;               // files asked for and not yet in the document
+  std::vector<std::string> m_errors;  // failed opens not yet taken
+  // the cameras (session_cameras.cpp): the camera prop the view follows (the document's, 0: the free
+  // view), where the free view was left, the camera as the view last followed it (its world and its own),
+  // the view's drags begun, whether the view has moved through it since it was last written, whether a
+  // locked camera's refusal was said this look through, and the markers
+  uint32_t                              m_viewCamera = 0;
+  scene::CameraView                     m_freeView;
+  glm::mat4                             m_viewCameraWorld{1.0f};
+  std::optional<doc::PropCamera>        m_viewCameraSynced;
+  uint64_t                              m_viewGesture     = 0;
+  bool                                  m_viewCameraAhead = false;  // the view moved through it, not yet written
+  bool                                  m_lockedNoticed   = false;
+  bool                                  m_markersShown    = true;
+  std::vector<scene::Marker>            m_markersSent;
+  std::map<uint32_t, scene::Bounds>     m_propBounds;           // what each prop drew, as the scene was last sent
+  scene::LightMix                       m_sentMix;              // what the scene last sent was flattened with
+  std::vector<uint32_t>                 m_isolated;             // the props isolated (setIsolated); none: every one
+  std::vector<uint32_t>                 m_sentIsolated;         // and those the scene last sent was flattened with
+  std::vector<Notice>                   m_notices;              // what to tell, not yet taken
+  std::function<void()>                 m_stageListener;        // setStageListener's
+  std::function<void()>                 m_viewListener;         // setViewListener's
+  std::function<void()>                 m_documentListener;     // setDocumentListener's
+  std::function<void()>                 m_selectionListener;    // setSelectionListener's
+  uint32_t                              m_importsUnderWay = 0;  // files asked for and not yet in the document
   std::shared_ptr<const doc::Scene>     m_saved;                // the version as it was opened or saved
   bool                                  m_stageEdited = false;  // the stage set since then
   uint32_t                              m_selected    = 0;      // the prop selected, 0 for none
@@ -602,6 +786,9 @@ private:
     // change, the step's name it may tell better (the eyes), or why it can't go on
     std::function<MaterialChange(daz::AssetStore&, const daz::MaterialSource&, const scene::MaterialChoices&, std::string& error, std::string& label)> resolve;
     uint64_t asked = 0;  // the history's mark as it was asked for: a drag begun since stays one step (editLanded)
+    // what a drag's values are of (a tint dragged): one waiting is replaced by the next of its kind, and
+    // each that lands joins the step of the one before it (History::record's kind); empty: neither
+    std::string kind;
   };
   // what a prop's materials are made from, and what it was read as: its model, and a figure's editable
   // figure, whose reshaped models share its materials (a reshape changes the geometry alone)
@@ -610,11 +797,19 @@ private:
     std::weak_ptr<const daz::EditableFigure> figure;
     std::shared_ptr<daz::MaterialSource>     source;
   };
-  std::map<uint32_t, Source> m_materialSources;
-  std::deque<Restyle>        m_restyles;
-  bool                       m_restyleUnderWay = false;
+  std::map<uint32_t, std::vector<Source>> m_materialSources;  // each figure a prop has been (a wear makes another)
+  std::deque<Restyle>                     m_restyles;
+  bool                                    m_restyleUnderWay = false;
   // stops the restyles of a document left: once another is in its place, not when an open starts
   std::stop_source m_restyleStop;
+  // what is put on a figure or taken off (session_wardrobe.cpp), one at a time on the restyler
+  struct Dressing;
+  std::deque<std::shared_ptr<Dressing>> m_dressings;
+  bool                                  m_dressingUnderWay = false;
+  // the colours picked as an item went on (its Iray material), by prop and item key
+  std::map<std::pair<uint32_t, std::string>, std::string> m_pickedColours;
+  /// Makes the next wear or take-off asked for, unless one is under way
+  void startDressing();
   // what the draw worker keeps from one draw to the next (each prop's last flatten): read and written there alone
   std::unique_ptr<detail::DrawCache> m_drawCache;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of

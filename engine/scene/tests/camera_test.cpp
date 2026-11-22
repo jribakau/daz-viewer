@@ -1,5 +1,6 @@
 #include "engine/scene/camera.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -52,4 +53,31 @@ TEST(RayFrame, ItLooksAtTheTargetAndSpansTheFieldOfViewAndTheAspect) {
   const auto down = fv::scene::rayFrame({.eye = {0, 5, 0}, .target = {0, 0, 0}}, {}, 100, 100);
   EXPECT_GT(down.right.x, 0.0f);
   EXPECT_NEAR(glm::dot(down.forward, down.up), 0.0f, 1e-5f);
+}
+
+TEST(RayFrame, ARollTurnsItsRightUpAboutTheLineOfSight) {
+  const CameraView level{.eye = {0, 1, 5}, .target = {0, 1, 0}};
+  CameraView       rolled = level;
+  rolled.rollDeg          = 90.0f;
+  const auto flat = fv::scene::rayFrame(level, {}, 100, 100), turned = fv::scene::rayFrame(rolled, {}, 100, 100);
+  EXPECT_EQ(turned.forward, flat.forward);
+  EXPECT_NEAR(glm::distance(turned.right, flat.up), 0.0f, 1e-5f);   // its right where its up was
+  EXPECT_NEAR(glm::distance(turned.up, -flat.right), 0.0f, 1e-5f);  // its up where its left was
+}
+
+TEST(CameraView, AViewThroughACameraAndTheCameraOfAViewAreOneAnother) {
+  // a camera 15 degrees about its own Z, then turned to look down and to the side
+  const glm::mat4  world = glm::translate(glm::mat4(1.0f), glm::vec3(1, 2, 3))
+                           * glm::rotate(glm::mat4(1.0f), 0.6f, glm::vec3(0, 1, 0))
+                           * glm::rotate(glm::mat4(1.0f), -0.3f, glm::vec3(1, 0, 0))
+                           * glm::rotate(glm::mat4(1.0f), glm::radians(15.0f), glm::vec3(0, 0, 1));
+  const CameraView view  = fv::scene::viewThrough(world, 4.0f, Lens{.focalLengthMm = 85.0f});
+  EXPECT_NEAR(view.rollDeg, 15.0f, 1e-3f);
+  EXPECT_NEAR(glm::distance(view.target, glm::vec3(world[3]) - 4.0f * glm::vec3(world[2])), 0.0f, 1e-5f);
+  EXPECT_FLOAT_EQ(view.lens.focalLengthMm, 85.0f);
+  const glm::mat4 back = fv::scene::cameraToWorld(view);
+  for(int column = 0; column < 4; ++column)
+    EXPECT_NEAR(glm::distance(back[column], world[column]), 0.0f, 1e-5f) << column;
+  // a level one reads level
+  EXPECT_FLOAT_EQ(fv::scene::viewThrough(glm::mat4(1.0f), 1.0f, {}).rollDeg, 0.0f);
 }

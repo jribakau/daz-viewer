@@ -535,37 +535,57 @@ private:
       addMaterial(material, drawn);
     result.stats.materials += drawn.materials.size();
 
-    // the parts: an unskinned one at the nodes it is placed at, a skinned one once for its skin
-    std::map<uint32_t, std::vector<uint32_t>> unskinnedAt;  // by node
-    std::map<uint32_t, std::vector<uint32_t>> skinnedBy;    // by skin
+    // the parts: an unskinned one at the nodes it is placed at, a skinned one once for its skin; those of
+    // a worn item hidden apart, on nodes of their own written hidden
+    const auto hiddenSet = [&](uint32_t part) {
+      return std::ranges::binary_search(prop.hiddenSets, model.parts[part].vertices);
+    };
+    std::map<std::pair<uint32_t, bool>, std::vector<uint32_t>> unskinnedAt;  // by node, and hidden
+    std::map<std::pair<uint32_t, bool>, std::vector<uint32_t>> skinnedBy;    // by skin, and hidden
     for(const scene::NodePlacement& placement : model.placements) {
-      const std::optional<uint32_t> skin = model.vertices[model.parts[placement.part].vertices].skin;
-      std::vector<uint32_t>&        into = skin ? skinnedBy[*skin] : unskinnedAt[placement.node];
+      const std::optional<uint32_t> skin   = model.vertices[model.parts[placement.part].vertices].skin;
+      const bool                    hidden = hiddenSet(placement.part);
+      std::vector<uint32_t>&        into   = skin ? skinnedBy[{*skin, hidden}] : unskinnedAt[{placement.node, hidden}];
       if(std::ranges::find(into, placement.part) == into.end())
         into.push_back(placement.part);
       result.stats.triangles += model.parts[placement.part].triangleCount();
     }
+    const auto hide = [](Json& hidden) { hidden["extensions"][kNodeVisibility] = {{"visible", false}}; };
     std::map<std::vector<uint32_t>, int> meshOf;
     for(const auto& [at, parts] : unskinnedAt) {
-      auto [found, added] = meshOf.try_emplace(parts, 0);
+      const auto [placedAt, hidden] = at;
+      auto [found, added]           = meshOf.try_emplace(parts, 0);
       if(added)
-        found->second = addMesh(index, parts, materialBase, std::format("{} {}", prop.name, model.nodes[at].name));
-      nodes[size_t(base) + at]["mesh"] = found->second;
+        found->second = addMesh(index, parts, materialBase, std::format("{} {}", prop.name, model.nodes[placedAt].name));
+      if(!hidden) {
+        nodes[size_t(base) + placedAt]["mesh"] = found->second;
+        continue;
+      }
+      // what the scene hides of it: under its node, hidden
+      Json held = {{"name", std::format("{} (hidden)", model.nodes[placedAt].name)}, {"mesh", found->second}};
+      hide(held);
+      nodes.push_back(std::move(held));
+      nodes[size_t(base) + placedAt]["children"].push_back(int(nodes.size()) - 1);
     }
-    for(const auto& [skin, parts] : skinnedBy) {
-      const int mesh     = addMesh(index, parts, materialBase, std::format("{} skin {}", prop.name, skin));
-      const int gltfSkin = addSkin(model.skins[skin], rest, base, std::format("{} skin {}", prop.name, skin));
+    for(const auto& [by, parts] : skinnedBy) {
+      const auto [skin, hidden] = by;
+      const int mesh            = addMesh(index, parts, materialBase, std::format("{} skin {}", prop.name, skin));
+      const int gltfSkin        = addSkin(model.skins[skin], rest, base, std::format("{} skin {}", prop.name, skin));
       // at the scene's root, where its joints alone place it (glTF's rule): hidden with its prop
-      Json skinned = {{"name", std::format("{} (skinned)", prop.name)}, {"mesh", mesh}, {"skin", gltfSkin}};
-      if(prop.hidden)
-        skinned["extensions"][kNodeVisibility] = {{"visible", false}};
+      Json skinned = {{"name", std::format("{} (skinned{})", prop.name, hidden ? ", hidden" : "")}, {"mesh", mesh}, {"skin", gltfSkin}};
+      if(prop.hidden || hidden)
+        hide(skinned);
       nodes.push_back(std::move(skinned));
       m_gltf["scenes"][0]["nodes"].push_back(int(nodes.size()) - 1);
     }
 
-    // its lights, each on a node of its own under its node, shining down its -Z
-    for(const scene::NodeLight& light : model.lights) {
-      Json lit = {{"name", std::format("{} light", model.nodes[light.node].name)}};
+    // its lights, each on a node of its own under its node, shining down its -Z; a worn item's hidden
+    // with it
+    for(uint32_t l = 0; l < model.lights.size(); ++l) {
+      const scene::NodeLight& light = model.lights[l];
+      Json                    lit   = {{"name", std::format("{} light", model.nodes[light.node].name)}};
+      if(std::ranges::binary_search(prop.hiddenLights, l))
+        hide(lit);
       addLight(light.light, lit);
       nodes.push_back(std::move(lit));
       nodes[size_t(base) + light.node]["children"].push_back(int(nodes.size()) - 1);

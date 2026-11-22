@@ -55,7 +55,7 @@ library's files (a Morphs folder's index, what an item's vertices are fitted by)
 cache folder (`daz/disk_cache.*`; `%LOCALAPPDATA%/Figure Viewer/Figure Viewer/cache/daz`), checked against the files'
 sizes and times: bump `kIndexCacheVersion` (`daz/morph.cpp`) or `kBindingCacheVersion` (`daz/editable.cpp`) whenever
 the same files would be indexed or fitted otherwise. A scene file's view
-through its active camera prop is its view, kept upright.
+through its active camera prop is its view, leaning as the camera leans (`scene::CameraView::rollDeg`, `scene::viewThrough`).
 Tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
 File › Save Image (`app/image_saver.*`) saves the picture shown, cropped to the frame guide: `Viewport::capture` copies it in the
 next frame's commands and hands it back once the frame timeline passes it (`render/readback.*`), the saver's thread encodes
@@ -108,7 +108,12 @@ update makes (`need`) and frees only what it doesn't share (`markShared`); one t
 lets go of what the props hidden kept, then is built whole. What a hidden prop drew (`RenderScene::hidden`, from the
 draw's kept flatten) is kept by the builder (`GpuScene::Hidden`: vertex sets, BLASes, images), so showing it again
 shares them. Settled hair's BLASes are compacted and its scratch let go once its last frame is done (`compactSettled`,
-`render/after_frame.hpp`, tried again while the sizes aren't in), made again by what settles it anew.
+`render/after_frame.hpp`, tried again while the sizes aren't in), made again by what settles it anew. A flatten finds
+the last one's sets by their objects, not their places, so an item put on or taken off (whose sets after it move down)
+shares the rest; a worn item hidden (`FlattenOptions::hidden`, `FlatProp::Set::hidden`) is never made, and what was made
+of it is kept as a hidden prop's is (`RenderScene::hidden`), so showing it again draws it as it was. The light mix's
+lamps and glow and the props isolated are the draw's `DrawOptions` (a prop not isolated kept as a hidden one), and
+each prop's bounds, which frame and aim at it, are the cache's (`BoundsCache::boundsByProp`).
 `--drag-steps n` drags a dial, a bone, the bone again once its polish is due, a material value and the figure, then
 hides and shows it, each step waiting for the last to be drawn, and logs how soon each was drawn (`app/drag_steps.*`).
 
@@ -193,6 +198,46 @@ from two workers without losing each other: a reshape makes the geometry alone (
 figure as well as the model it was read as (`Session::materialSource`); a version whose drawn materials changed is never
 drawn alike (`drawnAlike`).
 
+What a figure wears is its `EditableFigure`'s items (`EditableFigure::Item`: each node of a worn file that hangs from
+none of that file's others, keyed `w<n>` for the n-th file and `.<k>` for its k-th piece as the old app keyed them, with
+its share of the model: vertex sets, parts, materials, lights; its surfaces know its key, `daz::Surface::worn`). An item's
+own dials (a garment's Loosen Neck, a hair's style: `EditableFigure::itemDials`, its Morphs folder's dials that aren't
+copies of the body's) are named `<stem>@<key>` in the prop's shaping, as `figure.morphs` names them. The Library's
+wardrobe and hair go on through `Session::putOn` (a file worn already comes off), on the restyler: `daz::wearItems`
+(`daz/wardrobe.*`, in `figure.cpp` for its builder) reads only the item's files against the figure's rig, merges it into
+the model and makes a new figure of the same body (`EditableFigure(store, body, parts)`: the body's index, deltas read,
+formulas and fitting surface shared, `EditableFigure::Body`), then reshapes with the shape before so only the item is
+fitted; the same garment (a node definition in common) comes off first; a key or number a scene file's unworn entry
+holds isn't given again (`Wearer::takenKeys`). A heel's file poses the feet (its foot bones' turns, a G9 foot dial),
+kept by the item to put back as it comes off where nothing moved them (`Item::feet`, `FootChange`, `putFeet`); an
+item's own joint correctives (hidden morphs of its Morphs folder the figure has no dial for) fire as the bones drive
+them; a 3Delight-era item takes its product's installed Iray preset that keeps its look (`chooseIrayPreset`, the
+Library's candidates). `takeOffItems` takes an item's sets, parts, materials, images and lights out (its bones and
+skins stay, the pose of bones only it was skinned to dropped: `bonesGone`), nothing reshaped. A figure's meshes at rest
+are shared by every figure of the body that wears them (`OwnMesh::mesh`, `WornMesh::mesh`), and `thinHistory` keeps a
+stand-in for each figure a prop has been. Each lands as an undo step on the version it was made for (else it is made
+again, as a restyle that lands on a figure it wasn't made for is), the Material tab's edits moved with their materials
+and the prop's `MaterialSource` one more of its list; materials a restyle made are made again for it. A hidden item is
+the prop's `hiddenItems` (flatten leaves its sets out whole, not posed or put on the GPU, and its lights dark:
+`FlattenOptions::hidden`, `hiddenLights`; an export writes them hidden); a colour is `MaterialChoices::colors` (laid
+over the item as it came, after the presets and tattoos, before the shaders: the old app's order). A tint (recolor,
+recolorStrength) is baked into the surface's colour map as its materials are made (`daz/recolour.*`: the old app's
+Oklab shift; a strand hair's colours, a flat colour), so it is a restyle like a map swap (`remadeEditKeys`), a drag's
+restyles coalescing into one step.
+A scene file's `figure.worn` (`io/scene_worn.*`) is read whole, hidden items too (put on and hidden, so the "#n" material
+keys count them as the old app did), and written over the entries it was read from, what this app doesn't read of one
+kept (its cloth, tight, fit), those it couldn't put on (`Prop::unworn`) kept as they were. A pose preset's node
+visibility (a geograft's Apply and Remove) and a worn item's dial by its node go through `applyPosePreset`. The Wardrobe
+tab (`app/wardrobe_panel.*`, its shelves `app/wardrobe_list.*`) lists them under Hair, Clothing, Props and Body for the
+figure the Morphs tab edits (by what its file and label say it is, `wornKindOf`), with a row's colours (its product's
+material presets that land on it, told off the UI thread, an Iray file over its 3Delight twin: `colourChoices`), tint
+(hair colours offered), fit dials (also the Morphs tab's Fit, under the item), parts, and but for a hair its surfaces'
+maps (their size read off the UI thread), tiling and fabric (`scene/fabric.*`: the old app's fabrics.rs weaves, made in
+memory for the tiles; the fabric isn't drawn yet); brows and lashes have their colour there too, and Its values in
+Material hands the row's surfaces over as one group. A Library colour of a worn piece goes on as its colour, a piece of
+a one-piece product not worn goes on in it, and Shift adds a wearable as a prop of its own. `--wear <library path>`
+puts one on a smoke run's first figure, hides it, takes it off and undoes each.
+
 File › Export glTF (`app/model_exporter.*`) writes the scene, or the selected prop and what stands in it (at the
 origin), as a .glb (`io/gltf_export.*`, round-tripped through `io::importGltf` in its tests) from the document's
 version the dialog showed, on a thread of its own: each prop placed under a node of its own, a hidden one hidden
@@ -251,6 +296,42 @@ waits for its denoiser to start draws nothing meanwhile (`Renderer::waiting`, `S
 the denoiser's pipelines come in long before NGX), one of display values keeps nothing back for it (`denoiserMayStart`),
 and a hand-off longer than the still ends with it (`handoffEndFor`); the log says how many frames before a rest traced
 nothing, and why. `--display mode` draws a smoke run in a mode and logs its legend.
+A camera prop carries its lens, its orbit (`targetDistance`) and its lock (`doc::PropCamera`), a light prop its light and its
+light-mix group (`doc::PropLight`, its model made of it: `session/session_props.*`'s `lightModel`), read and written over a
+scene file's records field by field as the old app wrote them (`io/scene_props.*`; what this app doesn't read, a light's
+linking, a camera's flash, kept). The camera the view looks through is the document's (`doc::Scene::viewCamera`):
+`Session::lookThrough` (`session/session_cameras.cpp`) is an undo step ("Look through Wide", "Free view", the old app's),
+and the view follows the version it is (`followViewCamera`, the free view kept where it was left). The view's moves then
+move it, leaning as it leans (`scene::cameraToWorld`), unless it is locked (the moves refused, said once): a drag or the
+wheel's turns until they rest (the viewport's release, its `m_wheelEnd`) move the view alone and are written once it
+ends (`endViewGesture`, `writeViewCamera`: one version, one undo step), and anything that reads or edits the camera
+first (an undo, a save, its lens, a lock) writes them first. The document changing it (an undo, a parent moved) moves
+the view after it, and a turntable's frames go through `showView`, which moves no camera. A scene file's `view.active`
+is looked through as it opens and saved back, its free view kept apart; a file that only sets the stage, opened through
+a camera, is the free view to go back to. Cameras and lights show as the old renderer's line
+helpers (`scene/markers.*`: a frustum, a star, a cone, an arrow, a size held on the screen), drawn by the gizmo pass after
+the capture's copy (`GizmoPass::setMarkers`, a dispatch over each marker's pixels); a click within 14 px of one's anchor
+picks its prop on the CPU before the GPU's pick (View › Camera and light markers). What has no model counts in
+`drawnAlike` only through what stands in it, so a camera moved draws no new scene. The Scene tab (`app/scene_panel.*`,
+its list `app/prop_tree.*`) adds (several model files at once, a .duf of the content library as the Library does),
+copies (sharing the model and what reshapes it; a loop of parents copied once), removes (what stood in one into the
+world, as the old app's removeProp), groups, renames, re-parents by drag (each where it stands in the world, what stands
+in another of them going with it: `Session::setParent`), aims, isolates (`Session::setIsolated`: drawn alone, not an
+edit nor saved), lists the props chosen (a click chooses one alone) and treats props as another DAZ kind; a DAZ prop a
+file names no DAZ kind of (a version 2 file's "figure"), or one added, is taken as the old renderer's classifyDaz took
+it (`detail::dazKindName`: its library folder, a Genesis rig; the Library's reading making a prop more exact). A save
+gives a prop no file had a record id none of the file's records has had (`Session::RecordIds`, kept with the file), so it
+never lands on a removed prop's record, and a copy's record starts from a copy of its original's (`doc::Prop::copyOf`,
+`io::SceneProp::copyOf`), so a copy of one not read yet keeps its wardrobe, dials and what else its file had. The Light
+tab's Lights section and the Scene tab's Light share `app/light_fields.*`. The light mix (`scene::LightMix`, in
+`Surroundings`, a file's `lighting.mix`) scales the sky and the sun in the renderer's path frame (an image's tint in
+`envColor`), and the lamps by group and the glow as the session flattens (`detail::mixLights`, `mixGlow`: a change of
+those draws the scene again, a drag's steps drawn on the way as a light's are, `onTheWay`). A preset lights the scene
+judged on what shows, within a float's saving (`LightPreset::lights`, the old app's lookMatches); the user's are kept in
+the settings (`light/presets`, `SavedLightPreset`). File › New (`Session::newDocument`) takes every prop out, an undo
+step, the stage as it was, the document of no file. View › Frame (F) frames the props chosen, else the scene (Shift+F),
+Numpad 5 is the free view, Ctrl+A chooses every prop. `--cameras` adds a camera and a light in a smoke run, looks
+through and orbits the camera, locks it, mixes the light and undoes it all.
 
 ## Conventions for `engine/` and `app/`
 

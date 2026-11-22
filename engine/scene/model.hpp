@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,12 @@ struct FlattenOptions {
   /// Its materials as the document has them (doc::PropMaterials: edited, or made again with other
   /// presets), in place of its own, with the images they read; none: its own
   const MaterialSet* materials = nullptr;
+  /// Its vertex sets not drawn (a worn item hidden), in order: they aren't posed, refined or drawn as
+  /// ribbons, and neither they nor their parts go into the scene (flattenProp keeps one made before, as
+  /// RenderScene::hidden, for when it shows again)
+  std::span<const uint32_t> hidden;
+  /// Its lights not drawn (a worn item's hidden), in order
+  std::span<const uint32_t> hiddenLights;
   /// Its skinned vertex sets posed in the model's own space and placed by `toWorld` as its other parts
   /// are, so a move of it moves none of its vertices (a settling strand set stays posed in the world,
   /// where it settles); otherwise posed into the world, placed where they are

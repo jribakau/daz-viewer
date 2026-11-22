@@ -70,6 +70,11 @@ int main(int argc, char* argv[]) {
                                           "<file> on its first DAZ figure as the Library does (where it lands), then set a "
                                           "value of its first surface and undo it, each said in the log.",
                                           "file");
+  const QCommandLineOption wear("wear",
+                                "Once the scene opened is drawn, show the Wardrobe tab and put the DAZ content library's "
+                                "file at library path <file> (clothing, shoes, a hair) on its first DAZ figure as the "
+                                "Library does, then hide it, undo that, take it off and undo that, each said in the log.",
+                                "file");
   const QCommandLineOption library("library",
                                    "Show the Library, in an unattended run too (which hides it): it indexes the content "
                                    "library and draws its cards.");
@@ -114,8 +119,14 @@ int main(int argc, char* argv[]) {
                                    "material, object, density, facing, time or samples), not kept in the settings; the log "
                                    "says once it is drawn, and what its legend says as the window closes.",
                                    "mode");
-  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial, pose,
-                     materialPreset, exportGlb, stats, grid, readout, turntable, dragSteps, display});
+  const QCommandLineOption cameras("cameras",
+                                   "Once the scene opened is drawn, add a camera from the view and a spot light, look through "
+                                   "the camera and orbit it (moving it), lift the lamps by the light mix, lock the camera and "
+                                   "orbit again (holding it), go back to the free view and undo it all, each said in the log; "
+                                   "the markers are drawn meanwhile.");
+  parser.addOptions({validation, smoke,   sceneFile, saveImage,      timeEdit, pickAt,    addDaz,
+                     library,    dial,    pose,      materialPreset, wear,     exportGlb, stats,
+                     grid,       readout, turntable, dragSteps,      display,  cameras});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -130,6 +141,9 @@ int main(int argc, char* argv[]) {
   const bool validate = true;
 #endif
   const bool unattended = parser.isSet(smoke);
+  // an unattended run's log file is written line by line: a run that crashes keeps what it said up to there
+  if(unattended)
+    nvutils::Logger::getInstance().setFileFlush(true);
   // what stops the app before it can run: a dialog, or the log on an unattended run, with no one to
   // close the dialog
   auto stopWith = [&](const QString& error, QWidget* parent) {
@@ -215,6 +229,10 @@ int main(int argc, char* argv[]) {
       window.turntable().startWhenDrawn(parser.value(turntable), kSmokeTurntableFrames);
     if(parser.isSet(materialPreset))
       window.putMaterialPresetWhenDrawn(parser.value(materialPreset));
+    if(parser.isSet(wear))
+      window.wearWhenDrawn(parser.value(wear));
+    if(parser.isSet(cameras))
+      window.camerasWhenDrawn();
     for(const QString& file : parser.values(addDaz))
       window.addDazAsset(file);
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {

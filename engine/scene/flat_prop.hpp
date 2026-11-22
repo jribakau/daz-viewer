@@ -23,6 +23,12 @@ struct FlatProp {
     std::shared_ptr<const std::vector<uint16_t>> joints;  ///< jointsUsed's; none for a set without a skin
     std::vector<glm::mat4>                       stood;   ///< `joints`' matrices, in the space it was posed in
     bool settles = false;  ///< its strands settle: posed in the world, and kept only where the prop stood
+    /// A worn item's hidden (FlattenOptions::hidden): kept as it was made, for when it shows again, but
+    /// not placed (placeProp says it is kept: RenderScene::hidden)
+    bool hidden = false;
+    /// Hidden and not made (nothing made before stood as it stands): its scene's set an empty stand-in,
+    /// never shared
+    bool unmade = false;
   };
 
   /// The prop flattened: in its model's own space when it was flattened skinInPlace (placeProp puts it in the
@@ -42,9 +48,12 @@ struct FlatProp {
 /// Flattens `model` as flatten() does at `toWorld` (FlattenOptions: its materials, its prop, its settling
 /// strands; skinInPlace: its skinned sets in its own space, placed as the rest), into a scene of its own,
 /// sharing with `last`, its prop's flatten before (none: nothing), each vertex set the model shares with the
-/// one `last` was made of and whose joints stand as they stood (a settling set's in the same world): a pose
-/// of an arm leaves the hair, and a reshape what it kept, as they were. A set drawn as it is (no skin, no
-/// subdivision, no strands) is its model's own, not copied. `model` must be fit (firstProblem).
+/// one `last` was made of, wherever it is among them (an item taken off moves those after it down), and
+/// whose joints stand as they stood (a settling set's in the same world): a pose of an arm leaves the hair,
+/// and a reshape what it kept, as they were. A set drawn as it is (no skin, no subdivision, no strands) is
+/// its model's own, not copied. A hidden set (FlattenOptions::hidden) is never made: kept from `last` where
+/// it would come out the same, else an empty stand-in; a hidden light is left out. `model` must be fit
+/// (firstProblem).
 std::shared_ptr<const FlatProp> flattenProp(const Model&          model,
                                             const NodePose&       pose,
                                             const glm::mat4&      toWorld,
@@ -52,7 +61,8 @@ std::shared_ptr<const FlatProp> flattenProp(const Model&          model,
                                             const FlatProp*       last = nullptr);
 
 /// Appends `prop` to `into`, as flatten() appends a model: placed by `toWorld` (but what is in the world
-/// already), its vertex sets shared, not copied, its parts, materials and placements numbered on
+/// already), its vertex sets shared, not copied, its parts, materials and placements numbered on; its hidden
+/// sets left out (those made, kept in `into`'s RenderScene::hidden), with their parts and placements
 void placeProp(const FlatProp& prop, const glm::mat4& toWorld, RenderScene& into);
 
 /// A scene's bounds in the world (RenderScene::bounds), each vertex set's under each transform it is placed
@@ -62,6 +72,9 @@ class BoundsCache {
 public:
   /// `scene`'s bounds; what it no longer places is forgotten
   Bounds boundsOf(const RenderScene& scene);
+  /// What each prop placed in `scene` draws (Placement::prop's), by prop id: boundsOf() a prop at a time,
+  /// a part's vertices counted once for each place it stands; what it no longer places is forgotten
+  std::map<uint32_t, Bounds> boundsByProp(const RenderScene& scene);
 
 private:
   /// A set's vertices under a transform's linear part, its translation added after (a move costs nothing)

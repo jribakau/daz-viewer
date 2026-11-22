@@ -3,6 +3,7 @@
 #include "engine/core/cancel.hpp"
 #include "engine/doc/document.hpp"
 #include "engine/session/session.hpp"
+#include "engine/session/session_wardrobe.hpp"
 
 #include <nvutils/logger.hpp>
 
@@ -96,7 +97,10 @@ std::vector<io::ExportProp> exportedProps(const doc::Scene& scene, ExportScope s
                    .toWorld    = fromWorld * doc::toWorld(scene, prop),
                    .materials  = prop.materials ? prop.materials->drawn : nullptr,
                    .settleHair = prop.settleHair,
-                   .hidden     = hidden});
+                   .hidden     = hidden,
+                   // what a figure wears that the scene hides: written, hidden too (the old app's export)
+                   .hiddenSets   = session::hiddenSets(prop),
+                   .hiddenLights = session::hiddenLights(prop)});
   }
   return out;
 }

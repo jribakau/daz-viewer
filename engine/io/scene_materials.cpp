@@ -236,20 +236,41 @@ void writeChoices(const scene::MaterialChoices& choices, Json& figure) {
   writeChoice(figure, kSkin, choices.skin);
   writeChoice(figure, kEyes, choices.eyes);
   writeChoice(figure, kMakeup, choices.makeup);
+  // each tattoo and shader over its entry of before (a tattoo's of its preset, a shader's of its
+  // surface), so what this app doesn't read of one stays
   if(choices.tattoos.empty())
     figure.erase(kTattoos);
   else {
-    Json tattoos = Json::array();
-    for(const scene::MaterialChoices::Tattoo& tattoo : choices.tattoos)
-      tattoos.push_back({{kRel, tattoo.rel}, {kOn, tattoo.on}, {kOpacity, numberJson(tattoo.opacity)}});
+    const Json*       had = member(figure, kTattoos);
+    std::vector<bool> taken(had && had->is_array() ? had->size() : 0, false);
+    Json              tattoos = Json::array();
+    for(const scene::MaterialChoices::Tattoo& tattoo : choices.tattoos) {
+      Json entry = Json::object();
+      for(size_t e = 0; e < taken.size(); ++e)
+        if(!taken[e] && (*had)[e].is_object() && stringOf(member((*had)[e], kRel)) == tattoo.rel) {
+          entry    = (*had)[e];
+          taken[e] = true;
+          break;
+        }
+      entry[kRel]     = tattoo.rel;
+      entry[kOn]      = tattoo.on;
+      entry[kOpacity] = numberJson(tattoo.opacity);
+      tattoos.push_back(std::move(entry));
+    }
     figure[kTattoos] = std::move(tattoos);
   }
   if(choices.shaders.empty())
     figure.erase(kShaders);
   else {
-    Json shaders = Json::object();
-    for(const auto& [key, shader] : choices.shaders)
-      shaders[key] = {{kRel, shader.rel}, {kOptions, shader.options}};
+    const Json* had     = member(figure, kShaders);
+    Json        shaders = Json::object();
+    for(const auto& [key, shader] : choices.shaders) {
+      const Json* was   = had ? member(*had, key) : nullptr;
+      Json        entry = was && was->is_object() ? *was : Json::object();
+      entry[kRel]       = shader.rel;
+      entry[kOptions]   = shader.options;
+      shaders[key]      = std::move(entry);
+    }
     figure[kShaders] = std::move(shaders);
   }
 }
@@ -277,8 +298,11 @@ void write(const SceneProp& prop, Json& record) {
   SceneProp                was{.kind = prop.kind};
   std::vector<std::string> unread;
   read(record, was, unread);
-  const bool editsChanged   = byKey(was.materials) != byKey(prop.materials);
-  const bool choicesChanged = daz && was.choices != prop.choices;
+  const bool editsChanged = byKey(was.materials) != byKey(prop.materials);
+  // a worn item's colour is its `worn` entry's (scene_worn.cpp), never read here
+  scene::MaterialChoices now = prop.choices;
+  now.colors.clear();
+  const bool choicesChanged = daz && was.choices != now;
   if(!editsChanged && !choicesChanged)
     return;
   if(!record.is_object())
@@ -289,7 +313,7 @@ void write(const SceneProp& prop, Json& record) {
   if(editsChanged)
     writeList(prop.materials, holder[kMaterials]);
   if(choicesChanged)
-    writeChoices(prop.choices, holder);
+    writeChoices(now, holder);
 }
 
 }  // namespace fv::io::materials

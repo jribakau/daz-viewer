@@ -41,7 +41,7 @@ constexpr size_t kNotesTold = 3;
 std::vector<scene::MaterialEdits> mapsOf(const std::vector<scene::MaterialEdits>& edits) {
   std::vector<scene::MaterialEdits> out;
   for(const scene::MaterialEdits& e : edits)
-    out.push_back(e.only(scene::mapEditKeys()));
+    out.push_back(e.only(scene::remadeEditKeys()));
   return out;
 }
 
@@ -178,9 +178,10 @@ void Session::keepMaterialSource(uint32_t                                       
                                  const std::shared_ptr<const daz::EditableFigure>& figure,
                                  std::shared_ptr<daz::MaterialSource>              source) {
   // what no version reads any more: neither the model it was read as nor, a figure's, what reshapes it
-  std::erase_if(m_materialSources,
-                [](const auto& kept) { return kept.second.model.expired() && kept.second.figure.expired(); });
-  m_materialSources[id] = {.model = model, .figure = figure, .source = std::move(source)};
+  for(auto& [prop, sources] : m_materialSources)
+    std::erase_if(sources, [](const Source& kept) { return kept.model.expired() && kept.figure.expired(); });
+  std::erase_if(m_materialSources, [](const auto& kept) { return kept.second.empty(); });
+  m_materialSources[id].push_back({.model = model, .figure = figure, .source = std::move(source)});
 }
 
 void Session::pruneMaterialSources() {
@@ -193,9 +194,9 @@ std::shared_ptr<daz::MaterialSource> Session::materialSource(const doc::Prop& pr
   if(found == m_materialSources.end() || !prop.model)
     return nullptr;
   // the model it was read as, or one its figure reshaped since: the same materials on other geometry
-  const Source& kept = found->second;
-  if(kept.model.lock() == prop.model || (prop.figure && kept.figure.lock() == prop.figure))
-    return kept.source;
+  for(const Source& kept : found->second)
+    if(kept.model.lock() == prop.model || (prop.figure && kept.figure.lock() == prop.figure))
+      return kept.source;
   return nullptr;
 }
 
@@ -556,7 +557,16 @@ void Session::changeMaterials(uint32_t id, MaterialChange change, std::string la
     return;
   // new presets, or maps swapped: a DAZ figure's materials are made again
   if(prop->kind == doc::Prop::Kind::Daz && (nextChoices != choices || mapsOf(nextEdits) != mapsOf(edits))) {
-    m_restyles.push_back({.prop = id, .change = std::move(change), .label = std::move(label), .asked = m_history.mark()});
+    // a drag's value waiting behind another restyle goes in place of the one of its kind before it,
+    // which no one will see (each sets its values whole)
+    const bool waiting = m_restyles.size() > (m_restyleUnderWay ? 1u : 0u);
+    if(!kind.empty() && waiting && m_restyles.back().prop == id && m_restyles.back().kind == kind) {
+      m_restyles.back().change = std::move(change);
+      m_restyles.back().label  = std::move(label);
+      return;
+    }
+    m_restyles.push_back(
+        {.prop = id, .change = std::move(change), .label = std::move(label), .asked = m_history.mark(), .kind = std::move(kind)});
     startRestyle();
     documentChanged();
     return;
@@ -660,20 +670,34 @@ void Session::startRestyle() {
               m_errors.push_back(toldNotes(next.label, notes));
             doc::Prop changed = *prop;
             changed.materials = std::move(materials);
-            // a drag begun since it was asked for stays one step, this one beneath it: made on the
-            // version before it too
-            editLanded(doc::withProp(*m_doc.scene, changed), next.label, next.asked,
-                       [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
-                         const doc::Prop* was = version->find(next.prop);
-                         std::shared_ptr<const doc::PropMaterials> made = was && madeFor(*was) ? landedOn(*was) : nullptr;
-                         if(!made)
-                           return nullptr;
-                         doc::Prop with = *was;
-                         with.materials = std::move(made);
-                         return doc::withProp(*version, with);
-                       });
+            // a drag's: one step with the drag's others before it
+            if(!next.kind.empty())
+              edit(doc::withProp(*m_doc.scene, changed), next.label, next.kind);
+            else
+              // a drag begun since it was asked for stays one step, this one beneath it: made on the
+              // version before it too
+              editLanded(doc::withProp(*m_doc.scene, changed), next.label, next.asked,
+                         [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+                           const doc::Prop* was = version->find(next.prop);
+                           std::shared_ptr<const doc::PropMaterials> made = was && madeFor(*was) ? landedOn(*was) : nullptr;
+                           if(!made)
+                             return nullptr;
+                           doc::Prop with = *was;
+                           with.materials = std::move(made);
+                           return doc::withProp(*version, with);
+                         });
           } else
-            m_restyles.push_front({.prop = next.prop, .change = change, .label = next.label, .asked = next.asked});
+            m_restyles.push_front({.prop = next.prop, .change = change, .label = next.label, .asked = next.asked, .kind = next.kind});
+        } else if(change && prop && prop->model && figure && prop->figure && prop->figure != figure) {
+          // made for a figure the prop no longer is (something was put on or taken off meanwhile, on the
+          // same worker): made again for the one it is where its materials are still where they were (a
+          // change names them by their place), else the user is told it wasn't made
+          const std::vector<std::string> was = scene::materialKeys(model->materials);
+          const std::vector<std::string> now = scene::materialKeys(prop->model->materials);
+          if(now.size() >= was.size() && std::equal(was.begin(), was.end(), now.begin()))
+            m_restyles.push_front({.prop = next.prop, .change = change, .label = next.label, .asked = next.asked, .kind = next.kind});
+          else
+            m_errors.push_back(std::format("{}: not made: what {} wears changed meanwhile; do it again", next.label, prop->name));
         }
         startRestyle();
         documentChanged();

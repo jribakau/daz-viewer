@@ -1,4 +1,5 @@
 #include "engine/session/session_draw.hpp"
+#include "engine/session/session_props.hpp"
 
 #include <gtest/gtest.h>
 
@@ -108,6 +109,61 @@ TEST(DrawCache, APoseRemakesTheSetsItMovesAndAHiddenPropIsKeptForWhenItShows) {
   for(size_t set = 3; set < 6; ++set)
     EXPECT_EQ(again->vertices.item(set), drawn->vertices.item(set)) << "set " << set;
   EXPECT_TRUE(again->hidden.vertices.empty());
+}
+
+TEST(DrawCache, ALightPropIsLitAtItsLampGroupsLevelAndWhatSurfacesGiveOffAtTheGlows) {
+  auto glowing                   = std::make_shared<fv::scene::Model>(*figure());
+  glowing->materials[2].emissive = glm::vec3(1.0f);
+  auto first                     = std::make_shared<Scene>();
+  first->props.push_back({.id = 1, .name = "her", .model = glowing});
+  const fv::scene::Light light{.intensity = 3.0f};
+  first->props.push_back({.id    = 2,
+                          .kind  = Prop::Kind::Light,
+                          .name  = "lamp",
+                          .model = fv::session::detail::lightModel("lamp", light),
+                          .light = fv::doc::PropLight{.light = light, .group = 1}});
+  fv::scene::LightMix mix;
+  mix[fv::scene::LightMix::Group::Lamps2].stops = 1.0f;   // its group: twice the light
+  mix[fv::scene::LightMix::Group::Lamps].on     = false;  // another's: none of it
+  mix[fv::scene::LightMix::Group::Glow].tint    = glm::vec3(0.5f, 1.0f, 1.0f);
+  DrawCache  cache;
+  DrawStats  stats;
+  const auto drawn = cache.flatten(*first, stats, {.mix = mix});
+  ASSERT_EQ(drawn->lights.size(), 1u);
+  EXPECT_FLOAT_EQ(drawn->lights[0].light.intensity, 6.0f);
+  EXPECT_FLOAT_EQ(drawn->materials[2].emissive.x, 0.5f);
+  EXPECT_FLOAT_EQ(drawn->materials[2].emissive.y, 1.0f);
+
+  // the mix moved back: drawn as it is, its flattens shared
+  DrawStats  plainStats;
+  const auto plain = cache.flatten(*first, plainStats);
+  EXPECT_EQ(plainStats.setsMade, 0u);
+  EXPECT_FLOAT_EQ(plain->lights[0].light.intensity, 3.0f);
+  EXPECT_FLOAT_EQ(plain->materials[2].emissive.x, 1.0f);
+}
+
+TEST(DrawCache, APropNotIsolatedIsKeptAsAHiddenOneIs) {
+  const auto model = figure();
+  auto       first = std::make_shared<Scene>();
+  first->props.push_back({.id = 1, .name = "her", .model = model});
+  first->props.push_back({.id = 2, .name = "chair", .model = model, .placement = {.translation = {3, 0, 0}}});
+  DrawCache  cache;
+  DrawStats  stats;
+  const auto drawn = cache.flatten(*first, stats);
+
+  DrawStats  soloStats;
+  const auto solo = cache.flatten(*first, soloStats, {.isolated = {1}});
+  EXPECT_EQ(solo->vertices.size(), 3u);
+  EXPECT_EQ(solo->hidden.vertices.size(), 3u);  // the chair's, kept
+  const std::map<uint32_t, fv::scene::Bounds> byProp = cache.boundsByProp(*solo);
+  EXPECT_EQ(byProp.size(), 1u);
+  EXPECT_TRUE(byProp.contains(1));
+
+  DrawStats  backStats;
+  const auto back = cache.flatten(*first, backStats);
+  EXPECT_EQ(backStats.setsMade, 0u);
+  for(size_t set = 0; set < 6; ++set)
+    EXPECT_EQ(back->vertices.item(set), drawn->vertices.item(set)) << "set " << set;
 }
 
 TEST(DrawCache, ItsMaterialsAreTheDocumentsAndAnEditOfThemRemakesNoGeometry) {

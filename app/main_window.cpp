@@ -13,8 +13,10 @@
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
 #include "app/turntable.hpp"
+#include "app/view_cameras.hpp"
 #include "app/viewport_overlays.hpp"
 #include "app/viewport_widget.hpp"
+#include "app/wardrobe_panel.hpp"
 #include "engine/daz/editable.hpp"
 #include "engine/daz/pose.hpp"
 #include "engine/io/pose_names.hpp"
@@ -31,6 +33,7 @@
 #include <QMessageBox>
 #include <QLabel>
 #include <QMenuBar>
+#include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
 
@@ -80,6 +83,13 @@ constexpr int   kTimingPollMs = 100;
 constexpr char kSmokeValueStep[] = "Roughness";
 constexpr int  kLibraryWidth     = 560;   // px, the Library's before it is ever resized: four cards across
 constexpr int  kNoticeMs         = 6000;  // how long a notice (what a shape preset did) stays in the status bar
+// --cameras: how far it drags the view, pixels (a fifth of a turn); the light mix it sets, the lamps a
+// stop up and the sky a warm tint; and the steps it undoes after: the free view, the lock, the move, the
+// look through, the light and the camera
+constexpr float     kCameraSmokeOrbit = 240.0f;
+constexpr float     kCameraSmokeStops = 1.0f;
+constexpr glm::vec3 kCameraSmokeTint  = glm::vec3(1.0f, 0.8f, 0.6f);
+constexpr int       kCameraSmokeSteps = 6;
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -101,7 +111,7 @@ MainWindow::MainWindow(render::Device& device)
   m_viewport->setSession(m_session.get());
   m_session->setContentLibrary(contentLibrary(), contentCache());
   m_sidebar    = new Sidebar(this);
-  m_scenePanel = new ScenePanel(*m_session);
+  m_scenePanel = new ScenePanel(*m_session, [this] { showLibrary(); });
   m_renderPanel =
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
   m_lightPanel  = new LightPanel(*m_session);
@@ -110,6 +120,14 @@ MainWindow::MainWindow(render::Device& device)
       new MaterialPanel(*m_session, [this](const QString& text) { m_library->showMaterials(text); }, contentLibrary());
   m_morphsPanel = new MorphsPanel(*m_session);
   m_posePanel   = new PosePanel(*m_session);
+  // what a figure wears: put on from the Library; a surface's values in the Material tab
+  m_wardrobePanel = new WardrobePanel(
+      *m_session, contentLibrary(), [this] { showLibrary(); },
+      [this](uint32_t prop, uint32_t material, std::vector<uint32_t> group, std::string groupName) {
+        m_session->setSelected(prop);
+        m_sidebar->showTab("material");
+        m_materialPanel->pick(material, std::move(group), std::move(groupName));
+      });
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("morphs", tr("Morphs"),
                     tr("The selected DAZ figure's dials: its shape, its face, its expressions and the rest"), m_morphsPanel);
@@ -117,8 +135,17 @@ MainWindow::MainWindow(render::Device& device)
                     tr("The selected DAZ figure's bones: pick one in the list or on the figure, and turn it by its "
                        "sliders or the gizmo"),
                     m_posePanel);
-  // a click in the view picks a bone, and the gizmo is drawn, while the Pose tab shows
-  m_sidebar->setTabListener([this](const QString& tab) { m_posePanel->setShown(tab == "pose"); });
+  m_sidebar->addTab("wardrobe", tr("Wardrobe"),
+                    tr("What the DAZ figure wears: put on from the Library, shown or hidden, its colour, fit, maps, tiling "
+                       "and fabric"),
+                    m_wardrobePanel);
+  // a click in the view picks a bone, and the gizmo is drawn, while the Pose tab shows; the Wardrobe tab
+  // lists a row's colours from the Library's index, which is read once it shows
+  m_sidebar->setTabListener([this](const QString& tab) {
+    m_posePanel->setShown(tab == "pose");
+    if(tab == "wardrobe" && m_library)
+      m_library->requestIndex();
+  });
   m_sidebar->addTab("light", tr("Light"),
                     tr("What lights the scene: the environment, the sun, the background and ground"), m_lightPanel);
   m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
@@ -139,7 +166,7 @@ MainWindow::MainWindow(render::Device& device)
     QMetaObject::invokeMethod(this, &MainWindow::updateStatus, Qt::QueuedConnection);
   });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
-  m_library = new LibraryDock(this, [this](const std::string& file, library::Kind kind) {
+  m_library = new LibraryDock(this, [this](const std::string& file, library::Kind kind, bool alone) {
     // a shape preset goes on the figure the Morphs tab edits: the one selected, else the last, else
     // the only one
     if(kind == library::Kind::Shape) {
@@ -153,13 +180,39 @@ MainWindow::MainWindow(render::Device& device)
       updateStatus();
       return;
     }
+    // clothing, shoes and hair on it too: on, or off when it wears it already; with Shift, a prop of its own
+    if((kind == library::Kind::Wardrobe || kind == library::Kind::Hair) && !alone) {
+      // a 3Delight-era item takes its product's installed Iray material that keeps its look
+      m_session->putOn(m_morphsPanel->figure() != 0 ? m_morphsPanel->figure() : m_wardrobePanel->figure(), file, {},
+                       m_wardrobePanel->irayCandidates(file));
+      updateStatus();
+      return;
+    }
     // what a scene file names it: a figure a character, a set a set, anything else a DAZ prop
     addDazAsset(QString::fromStdString(file), kind == library::Kind::Figure ? "character" :
                                               kind == library::Kind::Set    ? "set" :
                                                                               "prop");
   });
   m_library->setLibrary(contentLibrary(), contentCache());
-  m_library->setPutOn([this](const library::File& file) { return m_materialPanel->putOn(file.path, file.type); });
+  // a material preset of a piece's product is that piece's colour (the old Library's swatches), on the
+  // figure selected, else the one the Wardrobe shows; else it goes on as the Material tab puts one on
+  m_library->setPutOn([this](const library::File& file) {
+    const doc::Prop* selected = m_session->document().scene->find(m_session->selected());
+    const uint32_t   figure   = selected && selected->figure ? selected->id : m_wardrobePanel->figure();
+    if(const QString said = m_wardrobePanel->putOnAsColour(file, figure,
+                                                           [this, path = file.path, type = file.type] {
+                                                             m_library->showNote(m_materialPanel->putOn(path, type));
+                                                           });
+       !said.isEmpty())
+      return said;
+    return m_materialPanel->putOn(file.path, file.type);
+  });
+  m_library->setWornCheck([this](const std::string& file) {
+    const uint32_t figure = m_morphsPanel->figure() != 0 ? m_morphsPanel->figure() : m_wardrobePanel->figure();
+    return !m_session->itemsFrom(figure, file).empty();
+  });
+  m_library->setIndexListener(
+      [this](std::shared_ptr<const library::Index> index) { m_wardrobePanel->setIndex(std::move(index)); });
   addDockWidget(Qt::LeftDockWidgetArea, m_library);
   resizeDocks({m_library}, {kLibraryWidth}, Qt::Horizontal);
   m_imageSaver    = new ImageSaver(*this, m_viewport->viewport());
@@ -218,6 +271,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::buildMenus() {
   QMenu* file = menuBar()->addMenu(tr("&File"));
+  file->addAction(tr("&New"), QKeySequence::New, this, &MainWindow::newDocument);
   file->addAction(tr("&Open..."), QKeySequence::Open, this, &MainWindow::openDialog);
   file->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
   // Windows has no key of its own for Save As
@@ -232,10 +286,13 @@ void MainWindow::buildMenus() {
   buildEditMenu(menuBar()->addMenu(tr("&Edit")));
 
   QMenu* view = menuBar()->addMenu(tr("&View"));
-  view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_session->frameScene(); });
+  // the selection, else everything (the old app's F); everything (Shift+F)
+  view->addAction(tr("&Frame the selection, or everything"), QKeySequence(Qt::Key_F), this, [this] { frameChosen(); });
+  view->addAction(tr("Frame &all"), QKeySequence(Qt::SHIFT | Qt::Key_F), this, [this] { m_session->frameScene(); });
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
   m_displayMenu->addToMenu(view);
   m_overlays->addToMenu(view);
+  addCameraActions(view, *m_session, [this](const QString& said) { statusBar()->showMessage(said, kNoticeMs); });
   view->addSeparator();
   QAction* sidebar = m_sidebar->toggleViewAction();
   sidebar->setText(tr("&Sidebar"));
@@ -255,6 +312,31 @@ void MainWindow::buildEditMenu(QMenu* menu) {
   m_undo = menu->addAction(tr("&Undo"), QKeySequence::Undo, this, [this] { m_session->undo(); });
   m_redo = menu->addAction(tr("&Redo"), this, [this] { m_session->redo(); });
   m_redo->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)});
+  m_scenePanel->addToEditMenu(menu);
+}
+
+void MainWindow::frameChosen() {
+  const std::vector<uint32_t> chosen = m_scenePanel->chosen();
+  if(chosen.empty())
+    m_session->frameScene();
+  else
+    m_session->frameProps(chosen);
+}
+
+void MainWindow::newDocument() {
+  // everything out of the scene, an undo step: asked first, as the old app asked
+  if(!m_unattended && !m_session->document().scene->props.empty()) {
+    const QString unsaved = m_session->modified() ? tr(" It has changes that weren't saved.") : QString();
+    QMessageBox   ask(QMessageBox::Warning, tr("New scene"), tr("Remove everything from the scene?%1").arg(unsaved),
+                      QMessageBox::Cancel, this);
+    QPushButton*  clear = ask.addButton(tr("Clear"), QMessageBox::AcceptRole);
+    ask.setDefaultButton(clear);
+    ask.exec();
+    if(ask.clickedButton() != clear)
+      return;
+  }
+  m_session->newDocument();
+  updateStatus();
 }
 
 void MainWindow::documentChanged() {
@@ -270,11 +352,17 @@ void MainWindow::documentChanged() {
     m_redo->setText(history.canRedo() ? tr("&Redo %1").arg(QString::fromStdString(history.redoLabel())) : tr("&Redo"));
   }
   m_scenePanel->refresh();
+  m_lightPanel->refresh();   // its lights
+  m_cameraPanel->refresh();  // its cameras, and the lens of the one looked through
   m_materialPanel->refresh();
   if(m_morphsPanel)
     m_morphsPanel->refresh();
   if(m_posePanel)
     m_posePanel->refresh();
+  if(m_wardrobePanel)
+    m_wardrobePanel->refresh();
+  if(m_library)
+    m_library->refreshSelection();  // Put on figure, or Take off once it is worn
 }
 
 bool MainWindow::save() {
@@ -406,6 +494,155 @@ void MainWindow::putMaterialPresetWhenDrawn(const QString& file) {
         LOGI("Material value: %s, undone\n", history.undoLabel().c_str());
         m_session->undo();
         break;
+      default:
+        timer->stop();
+        timer->deleteLater();
+    }
+  });
+  timer->start(kTimingPollMs);
+}
+
+void MainWindow::wearWhenDrawn(const QString& file) {
+  auto* timer = new QTimer(this);
+  auto  step  = std::make_shared<int>(0);
+  auto  keys  = std::make_shared<std::vector<std::string>>();
+  auto  since = std::make_shared<std::chrono::steady_clock::time_point>();
+  connect(timer, &QTimer::timeout, this, [this, timer, step, keys, since, file = file.toStdString()] {
+    const session::Session::SceneInfo& scene = m_session->sceneInfo();
+    if(scene.loading || scene.triangles == 0)
+      return;  // the scene, or what was put on or taken off, is still on its way
+    // after the run's dial and pose (--dial, --pose), set and drawn: they make steps of their own
+    if(m_dialWhenDrawn || m_poseWhenDrawn)
+      return;
+    const doc::Scene& document = *m_session->document().scene;
+    const auto figure = std::ranges::find_if(document.props, [](const doc::Prop& prop) { return prop.figure != nullptr; });
+    if(figure == document.props.end()) {
+      LOGE("Wardrobe: the scene has no DAZ figure to put %s on\n", file.c_str());
+      timer->stop();
+      return;
+    }
+    const uint32_t id = figure->id;
+    if(m_session->dressing(id) || m_session->restyling(id))
+      return;
+    const auto& history = m_session->history();
+    const auto  ms      = [&] {
+      return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - *since).count();
+    };
+    switch((*step)++) {
+      case 0:
+        m_session->setSelected(id);  // the Wardrobe tab shows it
+        m_sidebar->showTab("wardrobe");
+        *since = std::chrono::steady_clock::now();
+        m_session->putOn(id, file);
+        break;
+      case 1:
+        *keys = m_session->itemsFrom(id, file);
+        if(keys->empty()) {
+          LOGE("Wardrobe: %s didn't go on %s\n", file.c_str(), figure->name.c_str());
+          *step = -1;
+          break;
+        }
+        LOGI("Wardrobe: %s, %zu items, %zu vertex sets, %zu materials, put on and drawn in %.0f ms\n",
+             history.undoLabel().c_str(), keys->size(), figure->model->vertices.size(), figure->model->materials.size(), ms());
+        m_session->setItemsShown(id, *keys, false);
+        break;
+      case 2:
+        LOGI("Wardrobe: %s, %zu of its items hidden\n", history.undoLabel().c_str(), figure->hiddenItems.size());
+        m_session->undo();
+        break;
+      case 3:
+        if(!figure->hiddenItems.empty())
+          LOGE("Wardrobe: the hiding wasn't undone\n");
+        *since = std::chrono::steady_clock::now();
+        m_session->takeOffItems(id, *keys);
+        break;
+      case 4:
+        if(!m_session->itemsFrom(id, file).empty())
+          LOGE("Wardrobe: %s didn't come off\n", file.c_str());
+        LOGI("Wardrobe: %s, taken off and drawn in %.0f ms; undone\n", history.undoLabel().c_str(), ms());
+        m_session->undo();
+        break;
+      case 5:
+        if(m_session->itemsFrom(id, file).empty())
+          LOGE("Wardrobe: undoing the take-off didn't put %s back on\n", file.c_str());
+        [[fallthrough]];
+      default:
+        timer->stop();
+        timer->deleteLater();
+    }
+  });
+  timer->start(kTimingPollMs);
+}
+
+void MainWindow::camerasWhenDrawn() {
+  auto* timer  = new QTimer(this);
+  auto  step   = std::make_shared<int>(0);
+  auto  camera = std::make_shared<uint32_t>(0);
+  connect(timer, &QTimer::timeout, this, [this, timer, step, camera] {
+    const session::Session::SceneInfo& scene = m_session->sceneInfo();
+    if(scene.loading || scene.triangles == 0)
+      return;  // the scene, or what was done to it, is still on its way
+    // after the run's dial and pose (--dial, --pose), set and drawn: they make steps of their own
+    if(m_dialWhenDrawn || m_poseWhenDrawn)
+      return;
+    const auto& history = m_session->history();
+    const auto  where   = [this, camera] {
+      const doc::Scene& document = *m_session->document().scene;
+      const doc::Prop*  prop     = document.find(*camera);
+      return prop ? glm::vec3(doc::toWorld(document, *prop)[3]) : glm::vec3(0.0f);
+    };
+    using Group = scene::LightMix::Group;
+    switch((*step)++) {
+      case 0: {
+        *camera = m_session->addCamera();
+        m_session->addLight(scene::Light::Type::Spot);
+        LOGI("Cameras: %s\n", history.undoLabel().c_str());
+        // looking through it, the view's drag moves it once it ends
+        m_session->lookThrough(*camera);
+        LOGI("Cameras: %s\n", history.undoLabel().c_str());
+        const glm::vec3 before = where();
+        m_session->orbit(kCameraSmokeOrbit, 0.0f);
+        if(where() != before)
+          LOGE("Cameras: the camera looked through moved before the drag ended\n");
+        m_session->endViewGesture();
+        const float moved = glm::distance(where(), before);
+        if(moved > 0.0f)
+          LOGI("Cameras: %s: the camera looked through moved %.2f m with the view\n", history.undoLabel().c_str(), double(moved));
+        else
+          LOGE("Cameras: the camera looked through didn't move with the view\n");
+        // the light mix: the lamps a stop up, the sky tinted
+        scene::Surroundings mixed     = m_session->document().stage.surroundings;
+        mixed.mix[Group::Lamps].stops = kCameraSmokeStops;
+        mixed.mix[Group::Sky].tint    = kCameraSmokeTint;
+        m_session->setSurroundings(mixed);
+        break;
+      }
+      case 1: {
+        // locked, it holds the view still; then back to the free view, both markers drawn
+        doc::PropCamera locked = *m_session->document().scene->find(*camera)->camera;
+        locked.locked          = true;
+        m_session->setCamera(*camera, locked);
+        const glm::vec3 before = where();
+        m_session->orbit(kCameraSmokeOrbit, 0.0f);
+        m_session->endViewGesture();
+        if(where() != before)
+          LOGE("Cameras: the locked camera moved with the view\n");
+        else
+          LOGI("Cameras: %s: the view held still\n", history.undoLabel().c_str());
+        m_session->lookThrough(0);
+        break;
+      }
+      case 2: {
+        m_session->setSurroundings({});
+        // the free view, the lock, the move, the look through, the light and the camera taken back
+        for(int i = 0; i < kCameraSmokeSteps && history.canUndo(); ++i) {
+          LOGI("Cameras: undo %s\n", history.undoLabel().c_str());
+          m_session->undo();
+        }
+        if(m_session->document().scene->find(*camera))
+          LOGE("Cameras: undoing didn't take the camera away\n");
+        break;
+      }
       default:
         timer->stop();
         timer->deleteLater();
@@ -563,7 +800,7 @@ void MainWindow::updateStatus() {
     LOGI("Notice: %s\n", notice.text.c_str());
     statusBar()->showMessage(text, kNoticeMs);
     using About = session::Session::Notice::About;
-    if(notice.about == About::ShapePreset || notice.about == About::PosePreset)
+    if(notice.about == About::ShapePreset || notice.about == About::PosePreset || notice.about == About::Wardrobe)
       m_library->showNote(text);
   }
   for(const std::string& error : errors) {

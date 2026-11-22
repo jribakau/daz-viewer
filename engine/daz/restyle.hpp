@@ -3,8 +3,10 @@
 #include "engine/daz/library.hpp"
 #include "engine/daz/material.hpp"
 #include "engine/daz/preset.hpp"
+#include "engine/daz/recolour.hpp"
 #include "engine/scene/material_edits.hpp"
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <map>
@@ -27,8 +29,10 @@ inline constexpr uint32_t kHairGradientTexels = 64;
 struct ImageKey {
   std::string path;     ///< a library path; empty: a white image under `opacity`
   std::string opacity;  ///< empty: none
-  bool        srgb                               = true;
-  auto        operator<=>(const ImageKey&) const = default;
+  bool        srgb = true;
+  /// A tint baked into it (recolourImage): its colour, linear, then its strength; a strength of 0: none
+  std::array<float, 4> tint{};
+  auto                 operator<=>(const ImageKey&) const = default;
 };
 
 /// Reads the images a DAZ asset's materials read from the content library, each at most `maxSize`
@@ -66,6 +70,7 @@ struct LoweredSurface {
   /// A strand hair's colours, which its ribbons read along them (hairImage) in place of its maps,
   /// which weren't made for the ribbons' UVs
   std::optional<HairBlend>           hairGradient;
+  Recolour                           tint;  ///< the tint its strand hair's colours take (tintSurface); none: their own
   scene::SurfaceMaps                 maps;  ///< the maps its channels name, by the slots the Material tab swaps them in
   std::vector<scene::SurfaceTexture> listed;  ///< every map its channels read, as the Material tab lists them
 };
@@ -74,8 +79,13 @@ LoweredSurface lowerSurface(const Surface& surface);
 /// What `lowered` tells of its surface's maps, into `facts`: the slots the Material tab swaps, and every map
 void describeMaps(scene::SurfaceFacts& facts, const LoweredSurface& lowered);
 
-/// A hair's colours root to tip as an RGBA8 image a texel wide, the root's at the top, with its levels
-scene::Image hairImage(const HairBlend& hair);
+/// The tint `edits` set (recolor and recolorStrength, the Wardrobe's), on `lowered`: baked into its
+/// base colour's image as it is decoded (ImageKey::tint), else its flat colour moved to it; a strand
+/// hair's colours tinted as they are drawn (LoweredSurface::tint, hairImage)
+void tintSurface(LoweredSurface& lowered, const scene::MaterialEdits& edits);
+/// A hair's colours root to tip as an RGBA8 image a texel wide, the root's at the top, with its levels,
+/// tinted by `tint` (none: their own)
+scene::Image hairImage(const HairBlend& hair, const Recolour& tint = {});
 /// How a strand's ribbons read `image`, a hairImage(), along them: the root's texel's middle to the tip's
 scene::TextureRef hairTexture(uint32_t image);
 /// The texture of `material` that `slot` is
@@ -113,6 +123,9 @@ public:
   /// Of `notes` (what a load or a restyle couldn't make), those it hasn't been given before, each
   /// remembered now: what a change brought, not what was so before it
   std::vector<std::string> unheard(std::span<const std::string> notes);
+  /// What a figure's materials are made from once it wears other things (`base` and `areas` its
+  /// surfaces and theirs now): the images this one and `also` hold, and the notes they were given, kept
+  std::shared_ptr<MaterialSource> with(std::vector<Surface> base, std::vector<double> areas, const MaterialSource* also = nullptr) const;
 
 private:
   std::vector<Surface>                                  m_base;
@@ -126,11 +139,13 @@ private:
 /// Each surface's key as its material's is: scene::nameKeys of their names
 std::vector<std::string> surfaceKeys(std::span<const Surface> surfaces);
 
-/// Lays a figure's choices over `surfaces`, which are as it came (MaterialSource::base): its presets in
-/// order, then the skin chosen on its skin and the eyes on its eyes (each first back to `surfaces`' own,
-/// so nothing of what was chosen before stays; "" the character's own), the makeup on its skin, the
-/// presets laid over them, the tattoos shown on its skin, and each surface's shader preset and its
-/// options, whatever shader it is; then the maps `edits` (one a surface, or none) swap (isMapEdit).
+/// Lays a figure's choices over `surfaces`, which are as it came (MaterialSource::base), in the old app's
+/// order: its presets in order, then the skin chosen on its skin and the eyes on its eyes (each first
+/// back to `surfaces`' own, so nothing of what was chosen before stays; "" the character's own), the
+/// makeup on its skin, the presets laid over them, the tattoos shown on its skin, each worn item's
+/// colour on that item's surfaces (Surface::worn; first back to their own, the item selected), and each
+/// surface's shader preset and its options, whatever shader it is; then the maps `edits` (one a
+/// surface, or none) swap (isMapEdit).
 /// @param setBy filled, when given, with each surface's preset that set it last ("" as it came:
 ///   scene::SurfaceFacts::preset)
 /// @return what couldn't be: a preset that isn't there or lands on none of them, a line each
@@ -151,6 +166,28 @@ struct PresetReach {
   bool         whole    = false;               ///< a whole material of a surface (kWholeMaterial values), not an option
   ShaderPreset shader   = ShaderPreset::None;  ///< what it is as a shader preset on the surfaces picked
 };
+/// Which of the material presets at library paths `files` land on the surfaces of the worn items `keys`
+/// (Surface::worn) of `source`'s figure, put on them as their colour is (applyChoices: the item
+/// selected): one a file, 1 for one that does. A shader preset this renderer can't show
+/// (ShaderPreset::NoValues, OtherShader) doesn't; one that can't be read doesn't.
+std::vector<uint8_t> presetsOnItems(AssetStore&                  store,
+                                    const MaterialSource&        source,
+                                    std::span<const std::string> keys,
+                                    std::span<const std::string> files);
+
+/// Which of the material presets `candidates` (library paths: an item's product's colours) a 3Delight-era
+/// item `keys` of `source`'s figure takes as it goes on, so it looks as its Iray version does (the old
+/// app's chooseIrayPreset): one that keeps its look, put on it as its colour is (the item selected): an
+/// Iray material on each surface it reaches, a whole one (kWholeMaterial values), on at least half its
+/// 3Delight surfaces, and any base colour or normal map it sets the one the surface has (the same colour
+/// of a garment in Iray, not another). Of those, the one that keeps most maps, then sets most values,
+/// then comes first.
+/// @return its library path; none for an item none fits, or one that is Iray's already
+std::optional<std::string> chooseIrayPreset(AssetStore&                  store,
+                                            const MaterialSource&        source,
+                                            std::span<const std::string> keys,
+                                            std::span<const std::string> candidates);
+
 /// Where the preset at library path `file` lands on `source`'s figure
 /// @return where, or why it can't be read
 std::expected<PresetReach, std::string> presetReach(AssetStore& store, const MaterialSource& source, const std::string& file);

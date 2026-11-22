@@ -3,6 +3,8 @@
 #include "engine/core/mapped_file.hpp"
 #include "engine/io/pose_names.hpp"
 #include "engine/io/scene_materials.hpp"
+#include "engine/io/scene_props.hpp"
+#include "engine/io/scene_worn.hpp"
 #include "engine/scene/color.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -44,11 +46,6 @@ constexpr int kMostSubdivision = 2;
 // A free view's up this close to +Y (the distance between unit vectors) is upright, as is a camera's
 // right this close to level: a saved float's noise isn't a lean, and a lean this small wouldn't show
 constexpr float kUprightTolerance = 1e-4f;
-// How far ahead of a camera prop that doesn't say the point it orbits is, metres: a figure across a
-// room (the app's fixed focus)
-constexpr float kDefaultCameraTarget = 3.0f;
-// The widest a spot's cone may be, radians from its axis: a quarter turn (glTF's bound)
-constexpr float kWidestCone = 1.57079633f;
 // "#rrggbb": the hash, then two hex digits a channel
 constexpr size_t kHexColorLength = 7;
 constexpr int    kHexBase        = 16;
@@ -67,10 +64,6 @@ constexpr float kMiredScale = 1e6f;
 constexpr float kMostWarmth = 300.0f;
 // a percent-escape's hex digits (sceneFile.ts writes a name as encodeURIComponent has it)
 constexpr size_t kEscapeDigits = 2;
-// The light mix's groups (lightMix.ts's MIX_GROUPS): the app reads no others, and a tint of white
-// leaves a group's colour as it is
-constexpr std::string_view kMixGroups[] = {"sky", "sun", "glow", "lamps", "lamps2", "lamps3"};
-constexpr uint32_t         kWhite       = 0xffffff;
 
 const Json* member(const Json& object, std::string_view key) {
   if(!object.is_object())
@@ -147,24 +140,6 @@ void readColor(Changes<Surroundings>& changes, const Json& object, std::string_v
     change(changes, part, field, scene::linearFromSrgb(*rgb));
 }
 
-// The lens's depth of field (the app's CameraLens): a number in range changes it, anything else
-// leaves it
-void readLens(const Json& lens, scene::Lens& to) {
-  using Lens = scene::Lens;
-  if(const Json* on = member(lens, "dof"); on && on->is_boolean())
-    to.depthOfField = on->get<bool>();
-  if(const auto fStop = numberOf(member(lens, "fStop")); fStop && *fStop > 0.0f)
-    to.fStop = *fStop;
-  if(const std::string mode = stringOf(member(lens, "focusMode")); mode == "target" || mode == "manual")
-    to.focus = mode == "target" ? Lens::Focus::Target : Lens::Focus::Distance;
-  if(const auto distance = numberOf(member(lens, "focusDistance")); distance && *distance >= Lens::kNearestFocusM)
-    to.focusDistanceM = *distance;
-  if(const auto blades = numberOf(member(lens, "blades")); blades && *blades >= 0.0f && *blades <= float(Lens::kMostBlades))
-    to.blades = int(*blades);
-  if(const auto rotation = numberOf(member(lens, "bladeRotation")))
-    to.bladeRotationDeg = *rotation;
-}
-
 void readView(const Json& file, SceneFile& out) {
   const Json* view = member(file, "view");
   if(!view)
@@ -185,9 +160,10 @@ void readView(const Json& file, SceneFile& out) {
   if(const Json* lens = member(*free, "lens")) {
     if(const auto focalLength = numberOf(member(*lens, "focalLength")); focalLength && *focalLength > 0.0f)
       camera.lens.focalLengthMm = *focalLength;
-    readLens(*lens, camera.lens);
+    props::readLens(*lens, camera.lens);
   }
-  out.view = camera;
+  out.view     = camera;
+  out.freeView = camera;
 }
 
 void readLook(const Json& file, SceneFile& out) {
@@ -282,31 +258,8 @@ void readSun(const Json& lighting, SceneFile& out) {
   readNumber(out.surroundings, lighting, "sunShadowSoftness", &Surroundings::sun, &Sun::softness, 0.0f, Sun::kMaxSoftness);
 }
 
-// The light mix scales the sky, the sun, the glow and the lamps by stops and tints: it does nothing
-// with every group on, at 0 stops, white. What the app wouldn't take (another group, a tint that
-// isn't "#rrggbb") it leaves as nothing too.
-bool mixDoesNothing(const Json& lighting) {
-  const Json* mix = member(lighting, "mix");
-  if(!mix)
-    return true;
-  for(const std::string_view group : kMixGroups) {
-    const Json* level = member(*mix, group);
-    if(!level)
-      continue;
-    if(const Json* on = member(*level, "on"); on && on->is_boolean() && !on->get<bool>())
-      return false;
-    if(numberOf(member(*level, "stops")).value_or(0.0f) != 0.0f)
-      return false;
-    if(hexColorOf(member(*level, "tint")).value_or(kWhite) != kWhite)
-      return false;
-  }
-  return true;
-}
-
 // What the renderer doesn't draw yet of what the file lights the scene with
 void noteLightNotDrawn(const Json& lighting, const Json* raster, SceneFile& out) {
-  if(!mixDoesNothing(lighting))
-    out.notes.push_back("the light mix (stops and tints by group) isn't applied yet");
   if(isTrue(member(lighting, "hazeEnabled")))
     out.notes.push_back("its haze isn't drawn yet");
   if(isTrue(member(lighting, "rainEnabled")))
@@ -320,6 +273,7 @@ void readSurroundings(const Json& file, const std::filesystem::path& folder, Sce
   if(const Json* lighting = member(file, "lighting"); lighting && lighting->is_object()) {
     readEnvironment(*lighting, folder, out);
     readSun(*lighting, out);
+    props::readMix(*lighting, out.surroundings);
     noteLightNotDrawn(*lighting, raster, out);
   }
 
@@ -446,22 +400,9 @@ std::optional<scene::Light> readLight(const Json* record, const std::string& nam
     notes.push_back(std::format("its light {} says nothing of its light: it is left out", name));
     return std::nullopt;
   }
-  using Type = scene::Light::Type;
-  scene::Light      light;
-  const std::string type = stringOf(member(*record, "type"));
-  light.type             = type == "spot" ? Type::Spot : type == "directional" ? Type::Directional : Type::Point;
-  if(type != "point" && type != "spot" && type != "directional")
+  const scene::Light light = props::lightOf(record);
+  if(const std::string type = stringOf(member(*record, "type")); type != "point" && type != "spot" && type != "directional")
     notes.push_back(std::format("its light {} is of a kind this app doesn't know ({}): a point light stands in", name, type));
-  if(const auto rgb = hexColorOf(member(*record, "color")))
-    light.color = scene::linearFromSrgb(*rgb);
-  if(const auto intensity = numberOf(member(*record, "intensity")); intensity && *intensity >= 0.0f)
-    light.intensity = *intensity;
-  const float radius = std::max(numberOf(member(*record, "radius")).value_or(0.0f), 0.0f);
-  light.size         = light.type == Type::Directional ? scene::Light::directionalSize(radius) : radius;
-  if(const auto outer = numberOf(member(*record, "outer")); outer && *outer >= 0.0f)
-    light.outerCone = std::min(*outer, kWidestCone);
-  if(const auto inner = numberOf(member(*record, "inner")); inner && *inner >= 0.0f)
-    light.innerCone = std::min(*inner, light.outerCone);
   // light linking (protocol 77): "only" with any list, or "except" with props in it, lights or
   // shadows less than everything
   const auto linked = [&](std::string_view mode, std::string_view props) {
@@ -478,22 +419,14 @@ std::optional<scene::Light> readLight(const Json* record, const std::string& nam
 // A camera prop's lens and target (the app's PropCamera): what it doesn't give stays as scene::Lens
 // has it
 SceneProp::Camera readCamera(const Json* record, const std::string& name, std::vector<std::string>& notes) {
-  SceneProp::Camera camera{.targetDistance = kDefaultCameraTarget};
-  if(!record || !record->is_object())
-    return camera;
-  if(const auto focalLength = numberOf(member(*record, "focalLength")); focalLength && *focalLength > 0.0f)
-    camera.lens.focalLengthMm = *focalLength;
-  readLens(*record, camera.lens);
-  if(const auto target = numberOf(member(*record, "targetDistance")); target && *target > 0.0f)
-    camera.targetDistance = *target;
-  if(const auto flash = numberOf(member(*record, "flash")); flash && *flash > 0.0f)
+  if(const auto flash = record ? numberOf(member(*record, "flash")) : std::nullopt; flash && *flash > 0.0f)
     notes.push_back(std::format("its camera {}'s flash isn't drawn yet", name));
-  return camera;
+  return props::cameraOf(record);
 }
 
 // The view through the camera prop the file's view looks through (`view.active`), in place of its
 // free view: where the camera stands, looking down its -Z at the point its target distance ahead,
-// through its lens. One that leans is kept upright.
+// through its lens, leaning as it leans (the old renderer's viewFromCamera)
 void readActiveCamera(const Json& file, SceneFile& out) {
   const Json* view   = member(file, "view");
   const Json* active = view ? member(*view, "active") : nullptr;
@@ -507,14 +440,8 @@ void readActiveCamera(const Json& file, SceneFile& out) {
                                     out.view ? "the free view stands in" : "the view stays as it was"));
     return;
   }
-  const glm::vec3 eye(found->toWorld[3]);
-  const glm::vec3 forward = glm::normalize(ahead);
-  out.view =
-      scene::CameraView{.eye = eye, .target = eye + forward * found->camera->targetDistance, .lens = found->camera->lens};
-  // its right, across its view, should be level
-  if(const glm::vec3 right = glm::cross(forward, glm::vec3(found->toWorld[1]));
-     glm::length(right) > 0.0f && std::abs(glm::normalize(right).y) > kUprightTolerance)
-    out.notes.push_back(std::format("the camera {} it looks through leans: it is kept upright", found->name));
+  out.view         = scene::viewThrough(found->toWorld, found->camera->targetDistance, found->camera->lens);
+  out.activeCamera = id;
 }
 
 void readProps(const Json& file, const std::filesystem::path& folder, SceneFile& out) {
@@ -544,16 +471,10 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
           out.notes.push_back(std::format("its model {} isn't found at {}", prop.name, path.empty() ? rel : path));
       }
     }
-    // what a figure wears: its items shown, each by its path in the library, with its colour; then
+    // what a figure wears, shown or not, each by its path in the library with its key and colour; then
     // the presets over it, as the app put them back on (fv_host_scene.cpp's restore)
     if(const Json* figure = member(record, "figure"); figure && prop.kind == Kind::Daz) {
-      if(const Json* worn = member(*figure, "worn"); worn && worn->is_array())
-        for(const Json& item : *worn) {
-          const Json* shown = member(item, "visible");
-          if(const std::string rel = stringOf(member(item, "rel"));
-             !rel.empty() && (!shown || !shown->is_boolean() || shown->get<bool>()))
-            prop.worn.push_back({.asset = rel, .color = stringOf(member(item, "color"))});
-        }
+      worn::read(record, prop);
       readPose(member(*figure, "pose"), prop, out.notes);
       if(const Json* morphs = member(*figure, "morphs"); morphs && morphs->is_object())
         for(const auto& [name, value] : morphs->items())
@@ -563,8 +484,10 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
       prop.dforce        = dforce && dforce->is_boolean() && dforce->get<bool>();
     }
     materials::read(record, prop, out.notes);  // its material edits, and a figure's presets
-    if(prop.kind == Kind::Light)
-      prop.light = readLight(member(record, "light"), prop.name, out.notes);
+    if(prop.kind == Kind::Light) {
+      prop.light      = readLight(member(record, "light"), prop.name, out.notes);
+      prop.lightGroup = props::groupOf(member(record, "light"));
+    }
     if(prop.kind == Kind::Camera)
       prop.camera = readCamera(member(record, "camera"), prop.name, out.notes);
     prop.transform = transformOf(member(record, "transform"));
@@ -759,13 +682,18 @@ void writeSurroundings(const Surroundings& now, const Surroundings* was, Json& f
   ground.number(&Ground::fade, "groundFade");
 }
 
-// The view as the file's free view (readView's), where it isn't as it was: this app doesn't look
-// through a camera prop, so the file then doesn't either
-void writeView(const scene::CameraView& view, const scene::CameraView* was, Json& file) {
-  if(was && view == *was)
+// The camera looked through (`active`, readActiveCamera's: none for the free view) and the free view
+// (readView's), each where it isn't as the file has it
+void writeView(const scene::CameraView& view, const scene::CameraView* was, const std::string& active, Json& file) {
+  const Json* before      = member(file, "view");
+  const bool  freeMoved   = !was || !(view == *was);
+  const bool  activeMoved = stringOf(before ? member(*before, "active") : nullptr) != active;
+  if(!freeMoved && !activeMoved)
     return;
-  Json& out             = objectIn(file, "view");
-  out["active"]         = nullptr;
+  Json& out     = objectIn(file, "view");
+  out["active"] = active.empty() ? Json(nullptr) : Json(active);
+  if(!freeMoved)
+    return;
   Json& free            = objectIn(out, "free");
   free["position"]      = vec3Json(view.eye);
   free["target"]        = vec3Json(view.target);
@@ -863,27 +791,46 @@ Json newRecord(const SceneProp& prop) {
   if(prop.kind == SceneProp::Kind::Daz && prop.writesPose && !prop.pose.empty())
     objectIn(record, "figure")["pose"] = poseJson(prop.pose);
   materials::write(prop, record);
+  worn::write(prop, record);
+  props::write(prop, record);
   return record;
 }
 
-// The props over the file's records (readProps'), each over the next record of its id
+// The props over the file's records (readProps'), each over the next record of its id; one with none
+// over a copy of the record it was copied from, as the file had it
 void writeProps(const std::vector<SceneProp>& props, Json& file) {
   std::unordered_map<std::string, std::vector<Json>> records;  // each id's, in order
   if(const Json* before = member(file, "props"); before && before->is_array())
     for(const Json& record : *before)
       if(record.is_object())
         records[stringOf(member(record, "id"))].push_back(record);
-  std::unordered_map<std::string, size_t> taken;  // of each id's records
-  Json                                    out = Json::array();
+  const std::unordered_map<std::string, std::vector<Json>> asRead = records;  // the copies' records, untouched
+  std::unordered_map<std::string, size_t>                  taken;             // of each id's records
+  Json                                                     out = Json::array();
   for(const SceneProp& prop : props) {
     std::vector<Json>& ofId = records[prop.id];
     const size_t       n    = taken[prop.id]++;
+    Json               copied;
     if(n >= ofId.size()) {
-      out.push_back(newRecord(prop));
-      continue;
+      const auto from = prop.copyOf.empty() ? asRead.end() : asRead.find(prop.copyOf);
+      if(from == asRead.end() || from->second.empty()) {
+        out.push_back(newRecord(prop));
+        continue;
+      }
+      copied       = from->second.front();
+      copied["id"] = prop.id;
     }
-    Json&       record = ofId[n];
-    const Json* shown  = member(record, "visible");
+    Json& record = n < ofId.size() ? ofId[n] : copied;
+    // what it is called, what it stands in (a bone of the old parent's no longer), and what it is treated as
+    if(unescaped(stringOf(member(record, "name"))) != prop.name)
+      record["name"] = escaped(prop.name);
+    if(stringOf(member(record, "parent")) != prop.parent) {
+      record["parent"] = prop.parent.empty() ? Json(nullptr) : Json(prop.parent);
+      record.erase("bone");
+    }
+    if(!prop.kindName.empty() && stringOf(member(record, "kind")) != prop.kindName)
+      record["kind"] = prop.kindName;
+    const Json* shown = member(record, "visible");
     if((!shown || !shown->is_boolean() || shown->get<bool>()) != prop.visible)
       record["visible"] = prop.visible;
     if(transformOf(member(record, "transform")) != prop.transform)
@@ -897,6 +844,8 @@ void writeProps(const std::vector<SceneProp>& props, Json& file) {
       figure["pose"] = poseJson(prop.pose, member(figure, "pose"));
     }
     materials::write(prop, record);
+    worn::write(prop, record);
+    props::write(prop, record);
     out.push_back(std::move(record));
   }
   file["props"] = std::move(out);
@@ -912,8 +861,9 @@ Json sceneJson(const SceneSave& save) {
     file["app"]     = "Figure Viewer";
   }
   writeProps(save.props, file);
-  writeView(save.stage.view, save.wasView ? &*save.wasView : nullptr, file);
+  writeView(save.stage.view, save.wasView ? &*save.wasView : nullptr, save.activeCamera, file);
   writeSurroundings(save.stage.surroundings, save.wasSurroundings ? &*save.wasSurroundings : nullptr, file);
+  props::writeMix(save.stage.surroundings.mix, save.wasSurroundings ? &save.wasSurroundings->mix : nullptr, file);
   writeLook(save.stage.look, save.wasLook ? &*save.wasLook : nullptr, file);
   return file;
 }

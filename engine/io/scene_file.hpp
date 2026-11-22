@@ -49,7 +49,11 @@ struct SceneProp {
   /// or what has no geometry of its own (a camera, a light, a group, and a kind this app doesn't know)
   enum class Kind { Model, Daz, Camera, Light, Group };
 
-  std::string           id;      ///< the file's own ("p:1"), which a child's parent names
+  std::string id;  ///< the file's own ("p:1"), which a child's parent names
+  /// For a save: a prop the file has no record of yet starts its record from a copy of the first of
+  /// this id (the prop it was copied from), so what this app doesn't read of that (a hidden figure's
+  /// wardrobe and dials, its nodes, its bone) is kept; empty, or of none the file has: a new record
+  std::string           copyOf;
   std::string           parent;  ///< its parent's id; empty at the scene's root
   Kind                  kind = Kind::Group;
   std::string           kindName;                   ///< as the file names it ("figure", "set")
@@ -61,13 +65,27 @@ struct SceneProp {
   std::filesystem::path file;                       ///< a model's file, where it was found; empty when it wasn't
   std::string           asset;  ///< a DAZ asset's path in the content library, UTF-8 ("People/Genesis 9/…/Leyla 9.duf")
 
-  /// An item a DAZ figure wears: its library path, and the material preset chosen for it (empty for its own)
+  /// An item a DAZ figure wears (the file's `figure.worn`, as the old app wrote it): its file's path in
+  /// the library, its node's label, the key its own dials' names carry ("Loosen Neck@w3": "w3", its
+  /// file's first piece; "w3.1" its second) and its number ("i:N" to the old app), whether it shows, and
+  /// the colour preset chosen for it
   struct Worn {
-    std::string asset;
-    std::string color;
-    bool        operator==(const Worn&) const = default;
+    std::string                asset;
+    std::string                label;
+    std::string                key;          ///< empty in a file from before keys
+    int64_t                    id      = 0;  ///< 0 in a file from before ids
+    bool                       visible = true;
+    std::optional<std::string> color;  ///< a library path; "" (the file's null) its own; none: as it was worn
+    bool                       operator==(const Worn&) const = default;
   };
-  std::vector<Worn> worn;  ///< what a DAZ figure wears and shows, in the file's order
+  std::vector<Worn> worn;  ///< what a DAZ figure wears, shown or not, in the file's order
+  /// For a save: its `worn` is written (each entry over the record's of its key, else of its file and
+  /// label, so what this app doesn't read of one stays: its cloth, how tight, its fit); otherwise the
+  /// record's stays as it is
+  bool writesWorn = false;
+  /// For a save that writes `worn`: the record's entries to keep as they are after those (the items a
+  /// figure couldn't put on, a product not installed here), each by wornIdentity()
+  std::vector<std::string> keptWorn;
   /// The material presets chosen for a DAZ figure (the file's `materialPresets`, `skin`, `eyes`,
   /// `makeup`, `materialPresetsOver`, `tattoos` and `shaders`)
   scene::MaterialChoices choices;
@@ -107,15 +125,22 @@ struct SceneProp {
   /// A light's (the file's `light`): shining down its -Z, a directional light's size from its radius
   /// as the old renderer read it (scene::Light::directionalSize); none for a prop that isn't a light
   std::optional<scene::Light> light;
-  /// A camera's (the file's `camera`): its lens, and how far ahead of it, down its -Z, the point it
-  /// orbits is
+  /// A light's group in the light mix (its `light.group`, scene::LightMix's lamps): 0 to 2
+  uint8_t lightGroup = 0;
+  /// A camera's (the file's `camera`): its lens, how far ahead of it, down its -Z, the point it orbits
+  /// is, and whether looking through it holds it still
   struct Camera {
     scene::Lens lens;
     float       targetDistance                  = 0.0f;  ///< metres
+    bool        locked                          = false;
     bool        operator==(const Camera&) const = default;
   };
   std::optional<Camera> camera;  ///< none for a prop that isn't a camera
 };
+
+/// What tells a scene file's worn item from the others (SceneProp::keptWorn): its key, else its file
+/// (lower case, forward slashes) and its label
+std::string wornIdentity(const SceneProp::Worn& worn);
 
 /// A scene file whole, as it was read or written, kept so a save writes over it and keeps what this app
 /// doesn't read (writeSceneFile)
@@ -129,6 +154,11 @@ struct SceneFile {
   int subdivision = 0;  ///< how many times its SubD figures are subdivided (the app's Subdivision); 0 when it doesn't say
   /// The view: through the camera prop it looks through, else its free view; none when the file has neither
   std::optional<scene::CameraView> view;
+  /// The camera prop the view looks through (its `view.active`), by its id; empty for the free view
+  std::string activeCamera;
+  /// Its free view (`view.free`), where the view goes back to from the camera it looks through; none
+  /// when it has none
+  std::optional<scene::CameraView> freeView;
   Changes<scene::Look>             look;          ///< the exposure, the tone map and the grade
   Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
   std::vector<std::string>         notes;         ///< what isn't drawn yet, a line each, for the log
@@ -155,7 +185,12 @@ struct SceneSave {
   /// The file as it was read (SceneFile::json) or last written, written over: what this app doesn't
   /// read of it stays as it is. None for a new file.
   std::shared_ptr<const SceneJson> original;
-  scene::Stage                     stage;  ///< the view, the look and the surroundings
+  /// The look, the surroundings and the free view: where the view goes back to from a camera it looks
+  /// through, else the view
+  scene::Stage stage;
+  /// The camera prop the view looks through (`view.active`), by its id among `props`; empty for the
+  /// free view
+  std::string activeCamera;
   /// The look, the surroundings and the view as `original` gives them (as they stood once it was read
   /// or written): a value the same in both isn't written over, so one the file has that this app stood
   /// another in for (a tone map it doesn't draw, a sky) stays as the file had it. None: all of it is
@@ -166,9 +201,11 @@ struct SceneSave {
   /// The props, in the order written. Each goes over its record in `original` (the n-th of an id over
   /// the n-th record of that id), its visibility and transform written where they differ from the
   /// record's, a DAZ figure's morphs and pose where it says to write them (SceneProp::writesMorphs,
-  /// writesPose); one the original hasn't is a new record of its id, kind, name, parent, visibility,
-  /// transform and model file (a figure's morphs and pose too). A record no prop is written over is
-  /// left out.
+  /// writesPose); one the original hasn't is a copy of the record it was copied from written over so
+  /// (SceneProp::copyOf), else a new record of its id, kind, name, parent, visibility, transform and
+  /// model file (a figure's morphs and pose too, a light's light and a camera's lens). A record's name,
+  /// parent, kind, light and camera are written where they differ from it. A record no prop is written
+  /// over is left out.
   std::vector<SceneProp> props;
 };
 

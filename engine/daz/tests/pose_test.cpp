@@ -465,7 +465,8 @@ TEST(DazPose, Genesis9sBonesAreListedAndPickedFast) {
   const fv::io::SceneProp& prop = scene.props.front();
   fv::daz::AssetRequest request{.asset = prop.asset, .morphs = prop.morphs, .choices = prop.choices, .edits = prop.materials};
   for(const auto& worn : prop.worn)
-    request.worn.push_back({.asset = worn.asset, .color = worn.color});
+    request.worn.push_back(
+        {.asset = worn.asset, .color = worn.color.value_or(""), .key = worn.key, .label = worn.label, .id = worn.id});
   fv::daz::AssetStore store(fv::daz::Library({*root}));
   const auto          loaded = fv::daz::loadAsset(store, request);  // not subdivided: a pick reads the cages
   ASSERT_TRUE(loaded) << loaded.error();

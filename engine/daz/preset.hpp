@@ -19,6 +19,7 @@ struct Surface {
   std::string shader;    ///< the shader it is (shaderOf())
   Channels    channels;
   bool        strands = false;  ///< it is a strand hair's, drawn as ribbons
+  std::string worn;             ///< the key of the worn item it is of (EditableFigure::Item::key); empty: none
 };
 
 /// The shader a material (a scene's, a preset's) is: the definition it names in another file ("PBRSkin"

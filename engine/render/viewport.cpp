@@ -320,6 +320,10 @@ void Viewport::setGizmo(scene::Gizmo gizmo) {
   post([this, gizmo = std::move(gizmo)]() mutable { m_renderer.setGizmo(std::move(gizmo)); });
 }
 
+void Viewport::setMarkers(std::vector<scene::Marker> markers) {
+  post([this, markers = std::move(markers)]() mutable { m_renderer.setMarkers(std::move(markers)); });
+}
+
 void Viewport::setGrid(bool shown) {
   post([this, shown] { m_renderer.showGrid(shown); });
 }

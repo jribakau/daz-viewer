@@ -193,6 +193,90 @@ TEST(FlatProp, InPlaceASettlingSetIsPosedInTheWorldAndMadeAgainWhenItsPropMoves)
   EXPECT_EQ(still->scene.settling[0].cage, there->scene.settling[0].cage);
 }
 
+TEST(FlatProp, AHiddenSetIsNeitherMadeNorPlacedAndWhatWasMadeOfItIsKeptForWhenItShows) {
+  Model model  = figure();
+  model.lights = {{.light = {.intensity = 2.0f}, .node = 0}, {.light = {.intensity = 3.0f}, .node = 2}};
+  const std::vector<uint32_t> head = {1}, headLight = {1};
+  // the head hidden from the first: not made, an empty stand-in, its part, placement and light left out
+  const auto hidden = flattenProp(model, {}, glm::mat4(1.0f), {.hidden = head, .hiddenLights = headLight, .skinInPlace = true});
+  EXPECT_EQ(hidden->made, 1u);  // the arm; the hat is its model's own
+  EXPECT_TRUE(hidden->sets[1].hidden);
+  EXPECT_TRUE(hidden->sets[1].unmade);
+  ASSERT_EQ(hidden->scene.lights.size(), 1u);
+  EXPECT_EQ(hidden->scene.lights[0].light.intensity, 2.0f);
+  RenderScene scene;
+  placeProp(*hidden, glm::mat4(1.0f), scene);
+  ASSERT_TRUE(scene.firstProblem().empty()) << scene.firstProblem();
+  EXPECT_EQ(scene.vertices.size(), 2u);
+  EXPECT_EQ(scene.parts.size(), 2u);
+  ASSERT_EQ(scene.placements.size(), 2u);
+  EXPECT_EQ(scene.parts[scene.placements[1].part].material, 2u);  // the hat's, numbered as the model's
+  EXPECT_TRUE(scene.hidden.vertices.empty());                     // nothing made of it to keep
+
+  // shown: made, the rest shared
+  const auto shown = flattenProp(model, {}, glm::mat4(1.0f), {.skinInPlace = true}, hidden.get());
+  EXPECT_EQ(shown->made, 1u);
+  EXPECT_EQ(shown->scene.vertices.item(0), hidden->scene.vertices.item(0));
+  EXPECT_EQ(shown->scene.lights.size(), 2u);
+
+  // hidden again, as it stands: kept, not placed, said to be kept; shown again, shared
+  const auto again = flattenProp(model, {}, glm::mat4(1.0f), {.hidden = head, .skinInPlace = true}, shown.get());
+  EXPECT_EQ(again->made, 0u);
+  EXPECT_FALSE(again->sets[1].unmade);
+  RenderScene whileHidden;
+  placeProp(*again, glm::mat4(1.0f), whileHidden);
+  EXPECT_EQ(whileHidden.vertices.size(), 2u);
+  ASSERT_EQ(whileHidden.hidden.vertices.size(), 1u);
+  EXPECT_EQ(whileHidden.hidden.vertices[0], shown->scene.vertices.item(1));
+  const auto back = flattenProp(model, {}, glm::mat4(1.0f), {.skinInPlace = true}, again.get());
+  EXPECT_EQ(back->made, 0u);
+  EXPECT_EQ(back->scene.vertices.item(1), shown->scene.vertices.item(1));
+
+  // posed while hidden: not made, so made once it shows
+  const fv::scene::NodePose nod = {model.nodes[0].local, model.nodes[1].local,
+                                   glm::rotate(glm::mat4(1.0f), glm::radians(10.0f), glm::vec3(1, 0, 0))};
+  const auto posed = flattenProp(model, nod, glm::mat4(1.0f), {.hidden = head, .skinInPlace = true}, again.get());
+  EXPECT_EQ(posed->made, 0u);
+  EXPECT_TRUE(posed->sets[1].unmade);
+  const auto shownPosed = flattenProp(model, nod, glm::mat4(1.0f), {.skinInPlace = true}, posed.get());
+  EXPECT_EQ(shownPosed->made, 1u);
+  EXPECT_NE(shownPosed->scene.vertices.item(1), shown->scene.vertices.item(1));
+}
+
+TEST(FlatProp, AnItemTakenOffLeavesTheSetsAfterItShared) {
+  const Model model = figure();
+  const auto  first = flattenProp(model, {}, glm::mat4(1.0f), {.skinInPlace = true});
+  // the arm taken off (as daz::takeOffItems does): the head and the hat a place down, the same objects
+  Model taken = model;
+  taken.vertices.erase(0);
+  taken.parts      = {{.vertices = 0, .indices = model.parts[1].indices, .material = 1},
+                      {.vertices = 1, .indices = model.parts[2].indices, .material = 2}};
+  taken.placements = {{.part = 0, .node = 2}, {.part = 1, .node = 0}};
+  ASSERT_TRUE(taken.firstProblem().empty()) << taken.firstProblem();
+  const auto after = flattenProp(taken, {}, glm::mat4(1.0f), {.skinInPlace = true}, first.get());
+  EXPECT_EQ(after->made, 0u);
+  EXPECT_EQ(after->scene.vertices.item(0), first->scene.vertices.item(1));
+  EXPECT_EQ(after->scene.vertices.item(1), first->scene.vertices.item(2));
+}
+
+TEST(FlatProp, BoundsByPropAreEachPropsOwnAndTogetherTheScenes) {
+  const Model            model = figure();
+  fv::scene::BoundsCache cache;
+  const auto             her = flattenProp(model, {}, glm::mat4(1.0f), {.prop = 1, .skinInPlace = true});
+  const auto             him = flattenProp(model, {}, moved({4, 0, 0}), {.prop = 2, .skinInPlace = true});
+  RenderScene            both, hers;
+  placeProp(*her, glm::mat4(1.0f), both);
+  placeProp(*him, glm::rotate(moved({4, 0, 0}), 0.5f, glm::vec3(0, 1, 0)), both);
+  placeProp(*her, glm::mat4(1.0f), hers);
+  const std::map<uint32_t, fv::scene::Bounds> byProp = cache.boundsByProp(both);
+  ASSERT_EQ(byProp.size(), 2u);
+  expectNear(byProp.at(1).min, hers.bounds().min);
+  expectNear(byProp.at(1).max, hers.bounds().max);
+  const fv::scene::Bounds whole = cache.boundsOf(both);
+  expectNear(whole.min, both.bounds().min);
+  expectNear(whole.max, both.bounds().max);
+}
+
 TEST(FlatProp, BoundsKeptForWhatIsSharedAreTheScenesOwn) {
   const Model            model = figure();
   fv::scene::BoundsCache cache;

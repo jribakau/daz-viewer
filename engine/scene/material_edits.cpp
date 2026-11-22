@@ -49,8 +49,8 @@ constexpr EditKey kKeys[] = {
     {.name = edit::kIrisColor, .type = Type::Color, .figureOnly = true},
     {.name = edit::kIrisStrength, .figureOnly = true},
     {.name = edit::kScleraColor, .type = Type::Color, .figureOnly = true},
-    {.name = edit::kRecolor, .type = Type::Color, .figureOnly = true},
-    {.name = edit::kRecolorStrength, .figureOnly = true},
+    {.name = edit::kRecolor, .type = Type::Color, .drawn = true, .figureOnly = true},
+    {.name = edit::kRecolorStrength, .drawn = true, .figureOnly = true},
     {.name = edit::kTone, .type = Type::Color, .figureOnly = true},
     {.name = edit::kToneStrength, .figureOnly = true},
     {.name = edit::kMakeupColor, .type = Type::Color, .figureOnly = true},
@@ -72,6 +72,10 @@ constexpr EditKey kKeys[] = {
 };
 
 constexpr std::string_view kMapKeys[] = {edit::kBaseMap, edit::kOpacityMap, edit::kNormalMap, edit::kBumpMap, edit::kRoughnessMap};
+// what a DAZ surface is lowered again for: its maps swapped, and a tint baked into its colour's
+constexpr std::string_view kRemadeKeys[] = {edit::kBaseMap,        edit::kOpacityMap,   edit::kNormalMap,
+                                            edit::kBumpMap,        edit::kRoughnessMap, edit::kRecolor,
+                                            edit::kRecolorStrength};
 constexpr std::string_view kAlphaModes[] = {edit::kOpaque, edit::kCutout, edit::kHash, edit::kBlend};
 constexpr std::string_view kUvKeys[] = {edit::kUvScaleU, edit::kUvScaleV, edit::kUvOffsetU, edit::kUvOffsetV, edit::kUvRotation};
 // what a layered image's path starts with (daz::kLayeredImage): no map an edit names
@@ -151,6 +155,10 @@ bool isMapEdit(std::string_view key) {
 
 std::span<const std::string_view> mapEditKeys() {
   return kMapKeys;
+}
+
+std::span<const std::string_view> remadeEditKeys() {
+  return kRemadeKeys;
 }
 
 std::string MaterialEdits::set(std::string_view key, const std::optional<EditValue>& value) {

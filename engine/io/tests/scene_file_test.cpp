@@ -132,7 +132,9 @@ TEST(SceneFile, OtherSourcesAndGroundsAreReadOrStoodInForWithANote) {
   EXPECT_EQ(plainLight.environment.backgroundColor, glm::vec3(0.0f));
   EXPECT_FALSE(plainLight.sun.on);
   EXPECT_EQ(plainLight.ground.mode, Ground::Mode::Off);
-  EXPECT_TRUE(hasNote(plain, "light mix"));
+  // the light mix is drawn: read, not noted
+  EXPECT_FLOAT_EQ(plainLight.mix[fv::scene::LightMix::Group::Lamps].stops, 1.0f);
+  EXPECT_FALSE(hasNote(plain, "light mix"));
 
   const auto sky = readSceneFile(writeFile("sky.fvscene", R"({"version": 3,
   "lighting": {"envSource": "sky", "sunColor": "fff4e6", "sunElevation": 120, "background": "stars",
@@ -381,7 +383,10 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
   EXPECT_EQ(figure.name, "Luxe Jet !Complete");
   EXPECT_EQ(figure.asset, "People/Genesis 9/Characters/Leyla 9.duf");
   using Worn = fv::io::SceneProp::Worn;
-  EXPECT_EQ(figure.worn, (std::vector<Worn>{{"data/Eyes.duf", ""}, {"data/Hair.duf", "data/Hair Black.duf"}}));  // the hidden hat left off
+  // what it wears, the hidden hat too (put on and hidden, as the old app did), each with its number
+  EXPECT_EQ(figure.worn, (std::vector<Worn>{{.asset = "data/Eyes.duf", .id = 1},
+                                            {.asset = "data/Hat.duf", .id = 2, .visible = false},
+                                            {.asset = "data/Hair.duf", .id = 3, .color = "data/Hair Black.duf"}}));
   // the presets chosen: the list, the skin and the eyes, and the makeup its own (null)
   EXPECT_EQ(figure.choices.presets, (std::vector<std::string>{"data/Makeup.duf"}));
   EXPECT_EQ(figure.choices.skin, "data/Skin.duf");
@@ -457,18 +462,19 @@ TEST(SceneFile, ALightPropsLightAndACameraPropsLensAreReadAndTheViewLooksThrough
   EXPECT_EQ(file.view->eye, glm::vec3(2, 1, 5));
   EXPECT_EQ(file.view->target, glm::vec3(2, 1, -2.5f));
   EXPECT_EQ(file.view->lens, camera->lens);
-  EXPECT_FALSE(hasNote(file, "leans")) << notesOf(file);
+  EXPECT_FLOAT_EQ(file.view->rollDeg, 0.0f);
 }
 
-TEST(SceneFile, ACameraThatLeansIsKeptUprightWithANote) {
-  // a quarter turn about its view's axis
+TEST(SceneFile, ACameraThatLeansIsLookedThroughLeaning) {
+  // a quarter turn about its view's axis: its right turned up
   const auto file = readSceneFile(writeFile("lean.fvscene", R"({"version": 3, "view": {"active": "p:1"}, "props": [
     {"id": "p:1", "kind": "camera", "name": "Dutch", "parent": null, "visible": true,
      "transform": {"t": [0, 1, 5], "r": [0, 0, 0.7071068, 0.7071068], "s": [1, 1, 1]}, "camera": {}}]})"));
   ASSERT_TRUE(file.ok()) << file.error;
   ASSERT_TRUE(file.view);
   EXPECT_NEAR(glm::distance(file.view->target, glm::vec3(0, 1, 2)), 0.0f, 1e-5f);  // the default 3 m ahead
-  EXPECT_TRUE(hasNote(file, "Dutch it looks through leans")) << notesOf(file);
+  EXPECT_NEAR(file.view->rollDeg, 90.0f, 1e-3f);
+  EXPECT_FALSE(hasNote(file, "leans")) << notesOf(file);
 }
 
 TEST(SceneFile, AMovedFileIsFoundByTheLongestEndOfItsPathBelowTheSceneOrAFolderAbove) {
@@ -632,6 +638,44 @@ TEST(SceneFile, WhatChangedIsWrittenOverAndTheRestIsKept) {
   EXPECT_FLOAT_EQ(applied(again.look).exposure, 0.5f);
   EXPECT_FLOAT_EQ(applied(again.look).whiteBalanceK, 5000.0f);
   EXPECT_EQ(again.view, save.stage.view);
+}
+
+TEST(SceneFile, ACopyNoRecordHasIsWrittenOverACopyOfTheRecordItWasCopiedFrom) {
+  const fv::io::SceneFile read = readSceneFile(writeFile("rich.fvscene", kRichScene));
+  ASSERT_TRUE(read.ok()) << read.error;
+  fv::io::SceneSave save = saveOf(read);
+  // a copy of the figure, named and placed anew, in the world; and one of a record no file has, new
+  fv::io::SceneProp copy     = read.props[0];
+  copy.id                    = "p:90";
+  copy.copyOf                = read.props[0].id;
+  copy.name                  = "Copy";
+  copy.parent                = "";
+  copy.transform.translation = {5, 0, 0};
+  copy.keepMaterials         = true;  // not read: its record's stay
+  save.props.push_back(copy);
+  fv::io::SceneProp orphan = copy;
+  orphan.id                = "p:91";
+  orphan.copyOf            = "p:404";
+  orphan.name              = "Orphan";
+  save.props.push_back(orphan);
+  const std::filesystem::path path = writeFile("rich copied.fvscene", "");
+  ASSERT_TRUE(fv::io::writeSceneFile(path, save));
+
+  const Json  before = Json::parse(kRichScene), after = jsonOf(path);
+  const Json& original = before["props"][0];
+  const Json& copied   = after["props"][after["props"].size() - 2];
+  EXPECT_EQ(copied["id"], "p:90");
+  EXPECT_EQ(copied["name"], "Copy");
+  EXPECT_EQ(copied["transform"]["t"], Json::parse("[5, 0, 0]"));
+  // the rest of it as the record it was copied from has it: its source, its figure (worn, pose, dials,
+  // presets) and what this app doesn't read
+  for(const auto& [key, value] : original.items())
+    if(key != "id" && key != "name" && key != "transform" && key != "parent" && key != "bone")
+      EXPECT_EQ(copied[key], value) << key;
+  EXPECT_EQ(after["props"][0], before["props"][0]);  // the original as it was
+  const Json& made = after["props"][after["props"].size() - 1];
+  EXPECT_EQ(made["id"], "p:91");
+  EXPECT_FALSE(made.contains("figure") && made["figure"].contains("worn"));  // a new record: what the save holds alone
 }
 
 TEST(SceneFile, AFiguresDialsAreWrittenAsTheOldAppWroteThemWhereTheyChanged) {

@@ -27,6 +27,12 @@ std::vector<glm::mat4> nodesAt(const Model& model, const NodePose& pose, const g
   return nodes;
 }
 
+// What a hidden set that was never made stands in for, in a flatten's scene: nothing, never placed
+const std::shared_ptr<const Vertices>& noVertices() {
+  static const auto none = std::make_shared<const Vertices>();
+  return none;
+}
+
 // The matrices of `joints` of a skin as `all` stand them
 std::vector<glm::mat4> stoodAt(const detail::JointMatrices& all, const std::vector<uint16_t>& joints) {
   std::vector<glm::mat4> out;
@@ -74,7 +80,15 @@ std::shared_ptr<const FlatProp> flattenProp(const Model&          model,
   // a subdivision's detail is sized as the space its posed cage is in sizes it
   const float worldScale = std::cbrt(std::abs(glm::determinant(glm::mat3(toWorld))));
 
-  // each set: shared with the last flatten where it would come out the same, else made (on the pool's threads)
+  // where each of the model's sets was in the last flatten, by its object: an item taken off moves those
+  // after it down a place, one put on adds its own
+  std::map<const ModelVertices*, size_t> lastAt;
+  if(last)
+    for(size_t k = 0; k < last->sets.size() && k < last->scene.vertices.size(); ++k)
+      lastAt.emplace(last->sets[k].from.get(), k);
+
+  // each set: shared with the last flatten where it would come out the same, else made (on the pool's
+  // threads); a hidden one is never made
   const size_t setCount = model.vertices.size();
   flat->sets.resize(setCount);
   std::vector<std::shared_ptr<const Vertices>> made(setCount);
@@ -85,17 +99,30 @@ std::shared_ptr<const FlatProp> flattenProp(const Model&          model,
     FlatProp::Set&       kept = flat->sets[i];
     kept.from                 = model.vertices.item(i);
     kept.settles              = settles(set);
-    const FlatProp::Set* was = last && i < last->sets.size() && last->sets[i].from == kept.from ? &last->sets[i] : nullptr;
+    kept.hidden               = std::ranges::binary_search(options.hidden, uint32_t(i));
+    const auto           at   = lastAt.find(kept.from.get());
+    const FlatProp::Set* was = at != lastAt.end() && !last->sets[at->second].unmade ? &last->sets[at->second] : nullptr;
+    // a hidden set with nothing to keep: an empty stand-in, its joints not even looked at
+    if(kept.hidden && !was) {
+      made[i]     = noVertices();
+      kept.unmade = true;
+      continue;
+    }
     if(set.skin) {
       kept.joints = was && was->joints ? was->joints : std::make_shared<const std::vector<uint16_t>>(detail::jointsUsed(set));
       kept.stood = stoodAt(jointsFor(set), *kept.joints);
     }
-    if(was && was->settles == kept.settles && was->stood == kept.stood && i < last->scene.vertices.size()) {
-      made[i] = last->scene.vertices.item(i);
+    if(was && was->settles == kept.settles && was->stood == kept.stood) {
+      made[i] = last->scene.vertices.item(at->second);
       if(kept.settles)
         for(const SettlingStrands& settling : last->scene.settling)
-          if(settling.vertices == i)
+          if(settling.vertices == at->second)
             cages[i] = settling.cage;
+      continue;
+    }
+    if(kept.hidden) {
+      made[i]     = noVertices();
+      kept.unmade = true;
       continue;
     }
     // drawn as it is: its model's own, shared rather than copied
@@ -125,7 +152,7 @@ std::shared_ptr<const FlatProp> flattenProp(const Model&          model,
   });
   for(size_t i = 0; i < setCount; ++i) {
     into.vertices.share(std::move(made[i]));
-    if(flat->sets[i].settles)
+    if(flat->sets[i].settles && !flat->sets[i].unmade)
       into.settling.push_back({.vertices = uint32_t(i), .strands = model.vertices[i].strands, .cage = std::move(cages[i])});
   }
 
@@ -151,10 +178,13 @@ std::shared_ptr<const FlatProp> flattenProp(const Model&          model,
     flat->inWorld.push_back(!inPlace || (skinned && settles(set)) ? 1 : 0);
   }
   // a light where its node stands, shining down its -Z; one whose node is scaled to nothing points
-  // nowhere, and is left out
-  for(const NodeLight& light : model.lights) {
-    const glm::mat4& at   = nodes[light.node];
-    const glm::vec3  down = -glm::vec3(at[2]);
+  // nowhere, and is left out, as is one of a worn item hidden
+  for(size_t l = 0; l < model.lights.size(); ++l) {
+    if(std::ranges::binary_search(options.hiddenLights, uint32_t(l)))
+      continue;
+    const NodeLight& light = model.lights[l];
+    const glm::mat4& at    = nodes[light.node];
+    const glm::vec3  down  = -glm::vec3(at[2]);
     if(!(glm::length(down) > 0.0f))
       continue;
     into.lights.push_back({.light = light.light, .position = glm::vec3(at[3]), .direction = glm::normalize(down)});
@@ -165,8 +195,6 @@ std::shared_ptr<const FlatProp> flattenProp(const Model&          model,
 void placeProp(const FlatProp& prop, const glm::mat4& toWorld, RenderScene& into) {
   const RenderScene& from         = prop.scene;
   const auto         materialBase = uint32_t(into.materials.size());
-  const auto         vertexBase   = uint32_t(into.vertices.size());
-  const auto         partBase     = uint32_t(into.parts.size());
 
   // the images, each once however many props read it
   std::vector<uint32_t> imageAt(from.images.size());
@@ -182,13 +210,31 @@ void placeProp(const FlatProp& prop, const glm::mat4& toWorld, RenderScene& into
         texture->image = imageAt[*texture->image];
     into.materials.push_back(std::move(material));
   }
-  for(size_t v = 0; v < from.vertices.size(); ++v)
+  // its sets drawn, each where it goes in `into`: none for a hidden one (kept as it was made, for when
+  // it shows again), nor for its parts and placements
+  std::vector<std::optional<uint32_t>> setAt(from.vertices.size());
+  for(size_t v = 0; v < from.vertices.size(); ++v) {
+    const bool hidden = v < prop.sets.size() && prop.sets[v].hidden;
+    if(hidden && !prop.sets[v].unmade)
+      into.hidden.vertices.push_back(from.vertices.item(v));
+    if(hidden)
+      continue;
+    setAt[v] = uint32_t(into.vertices.size());
     into.vertices.share(from.vertices.item(v));
-  for(const Part& part : from.parts)
-    into.parts.push_back({.vertices = vertexBase + part.vertices, .indices = part.indices, .material = materialBase + part.material});
+  }
+  std::vector<std::optional<uint32_t>> partAt(from.parts.size());
+  for(size_t p = 0; p < from.parts.size(); ++p) {
+    const Part& part = from.parts[p];
+    if(!setAt[part.vertices])
+      continue;
+    partAt[p] = uint32_t(into.parts.size());
+    into.parts.push_back({.vertices = *setAt[part.vertices], .indices = part.indices, .material = materialBase + part.material});
+  }
   for(size_t p = 0; p < from.placements.size(); ++p) {
     Placement placed = from.placements[p];
-    placed.part += partBase;
+    if(!partAt[placed.part])
+      continue;
+    placed.part = *partAt[placed.part];
     if(p >= prop.inWorld.size() || !prop.inWorld[p])
       placed.toWorld = toWorld * placed.toWorld;
     into.placements.push_back(placed);
@@ -206,7 +252,8 @@ void placeProp(const FlatProp& prop, const glm::mat4& toWorld, RenderScene& into
                            .direction = glm::normalize(down)});
   }
   for(const SettlingStrands& settling : from.settling)
-    into.settling.push_back({.vertices = vertexBase + settling.vertices, .strands = settling.strands, .cage = settling.cage});
+    if(settling.vertices < setAt.size() && setAt[settling.vertices])
+      into.settling.push_back({.vertices = *setAt[settling.vertices], .strands = settling.strands, .cage = settling.cage});
 }
 
 bool BoundsCache::Key::operator<(const Key& other) const {
@@ -216,12 +263,22 @@ bool BoundsCache::Key::operator<(const Key& other) const {
 }
 
 Bounds BoundsCache::boundsOf(const RenderScene& scene) {
+  Bounds bounds;
+  for(const auto& [prop, drawn] : boundsByProp(scene)) {
+    bounds.add(drawn.min);
+    bounds.add(drawn.max);
+  }
+  return bounds;
+}
+
+std::map<uint32_t, Bounds> BoundsCache::boundsByProp(const RenderScene& scene) {
   for(auto& [key, kept] : m_kept)
     kept.used = false;
-  // each set under each transform it is placed at, once: a mesh's parts share their set
+  // each set under each transform it is placed at by each prop, once: a mesh's parts share their set
   struct Placed {
     Kept*     kept = nullptr;
     glm::mat4 toWorld{1.0f};
+    uint32_t  prop = 0;
   };
   struct Measure {
     Kept*     kept = nullptr;
@@ -244,15 +301,19 @@ Bounds BoundsCache::boundsOf(const RenderScene& scene) {
       toMeasure.push_back({.kept = &kept, .linear = key.linear, .set = v});
     }
     kept.used = true;
-    placed.push_back({.kept = &kept, .toWorld = placement.toWorld});
+    placed.push_back({.kept = &kept, .toWorld = placement.toWorld, .prop = placement.prop});
   }
-  // a set placed twice at one transform (a mesh's parts) counts once
+  // a set placed twice at one transform by one prop (a mesh's parts) counts once
   const auto order = [](const Placed& a, const Placed& b) {
-    return a.kept != b.kept ? std::less<Kept*>()(a.kept, b.kept) : std::memcmp(&a.toWorld, &b.toWorld, sizeof(glm::mat4)) < 0;
+    if(a.kept != b.kept)
+      return std::less<Kept*>()(a.kept, b.kept);
+    if(a.prop != b.prop)
+      return a.prop < b.prop;
+    return std::memcmp(&a.toWorld, &b.toWorld, sizeof(glm::mat4)) < 0;
   };
   std::ranges::sort(placed, order);
   const auto [first, last] = std::ranges::unique(placed, [](const Placed& a, const Placed& b) {
-    return a.kept == b.kept && std::memcmp(&a.toWorld, &b.toWorld, sizeof(glm::mat4)) == 0;
+    return a.kept == b.kept && a.prop == b.prop && std::memcmp(&a.toWorld, &b.toWorld, sizeof(glm::mat4)) == 0;
   });
   placed.erase(first, last);
   // what isn't kept yet, measured on the pool's threads, a run of a set's vertices each (a hair's millions
@@ -281,14 +342,15 @@ Bounds BoundsCache::boundsOf(const RenderScene& scene) {
     }
   std::erase_if(m_kept, [](const auto& entry) { return !entry.second.used; });
   // each placed: its linear part's bounds, moved by its translation (exactly: a move moves every point alike)
-  Bounds bounds;
+  std::map<uint32_t, Bounds> byProp;
   for(const Placed& p : placed)
     if(!p.kept->bounds.empty()) {
       const glm::vec3 move(p.toWorld[3]);
+      Bounds&         bounds = byProp[p.prop];
       bounds.add(p.kept->bounds.min + move);
       bounds.add(p.kept->bounds.max + move);
     }
-  return bounds;
+  return byProp;
 }
 
 }  // namespace fv::scene

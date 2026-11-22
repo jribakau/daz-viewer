@@ -25,9 +25,14 @@ static_assert(io::kPoseAxisNames.size() == size_t(kGeneralAxis) + 1);
 constexpr size_t kKeyTime  = 0;
 constexpr size_t kKeyValue = 1;
 
-// What an animation's url names: a bone of the figure's (none: its root) or one of its dials, and the property
+// what a node's visibility is, as a property names it
+constexpr std::string_view kVisibleProperty = "extra/studio_node_channels/channels/Visible";
+
+// What an animation's url names: a bone of the figure's (none: its root) or one of its dials, or a node
+// of another name's (a worn item) and its dial, and the property
 struct Target {
   std::string bone;
+  std::string node;  ///< another node's name ("name://<node>..."); empty: the selection's
   std::string modifier;
   std::string property;
 };
@@ -48,9 +53,27 @@ std::optional<Target> targetOf(std::string_view url) {
     }
     if(head.starts_with('/'))
       target.bone = decodeUri(head.substr(1));
-  } else if(url.starts_with(kNamed))
-    return std::nullopt;  // another node's: a worn item's dial, which isn't the figure's own
-  else {
+  } else if(url.starts_with(kNamed)) {
+    // "name://<node>/<bone>#<modifier>:?<property>": another node's (a worn item's), its bone and its
+    // modifier each there or not
+    const std::string_view rest = url.substr(kNamed.size());
+    const size_t           at   = rest.find(kProperty);
+    if(at == std::string_view::npos)
+      return std::nullopt;
+    std::string_view head = rest.substr(0, at);
+    target.property       = std::string(rest.substr(at + kProperty.size()));
+    if(const size_t hash = head.find('#'); hash != std::string_view::npos) {
+      target.modifier = decodeUri(head.substr(hash + 1));
+      head            = head.substr(0, hash);
+    }
+    if(const size_t slash = head.find('/'); slash != std::string_view::npos) {
+      target.bone = decodeUri(head.substr(slash + 1));
+      head        = head.substr(0, slash);
+    }
+    target.node = decodeUri(head);
+    if(target.node.empty())
+      return std::nullopt;
+  } else {
     // a hierarchical preset's "<node>:<file>#<bone>?<property>"
     const size_t hash  = url.find('#');
     const size_t query = hash == std::string_view::npos ? hash : url.find('?', hash);
@@ -97,6 +120,20 @@ std::expected<ShapePreset, std::string> readShapePreset(AssetStore& store, const
     const auto target = targetOf(textOf(animation, "url"));
     if(!target) {
       ++out.unread;
+      continue;
+    }
+    // a node shown or hidden: the bone under the selection (a geograft's node), or the one named
+    if(target->property == kVisibleProperty && target->modifier.empty()) {
+      if(const std::string& node = target->bone.empty() ? target->node : target->bone; !node.empty())
+        out.shown.emplace_back(node, number != 0.0);
+      continue;
+    }
+    if(!target->node.empty()) {
+      // another node's: its dial, which a worn item's may be; its bones' aren't the figure's
+      if(!target->modifier.empty() && target->property == kDialValue && target->bone.empty())
+        out.nodeDials.push_back({.node = target->node, .modifier = target->modifier, .value = float(number)});
+      else
+        ++out.unread;
       continue;
     }
     if(!target->modifier.empty()) {

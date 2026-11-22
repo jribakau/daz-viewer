@@ -101,6 +101,9 @@ inline constexpr std::string_view kBlend  = "blend";
 bool isMapEdit(std::string_view key);
 /// The edits that swap one of a DAZ surface's maps (isMapEdit), in the Material tab's order
 std::span<const std::string_view> mapEditKeys();
+/// The edits a DAZ figure's materials are made again for (daz::restyle): its maps swapped (mapEditKeys)
+/// and a tint (recolor, recolorStrength), which is baked into its colour's image
+std::span<const std::string_view> remadeEditKeys();
 
 /// What the user changed of a material over what its file and presets gave (the old renderer's
 /// mat::Edits): a value for each edit made, none for the rest, which keep the material's own.
@@ -222,9 +225,10 @@ struct MaterialSet {
 };
 
 /// The material presets chosen for a DAZ figure from the content library, by library path, in the order
-/// they go on over its own (a scene file's materialPresets, skin, eyes, makeup, materialPresetsOver,
-/// tattoos and shaders): the presets, then the skin on its skin, the eyes on its eyes and the makeup on
-/// its skin, then those laid over them, the tattoos, and each surface's shader
+/// they go on over its own (a scene file's worn items' colours, materialPresets, skin, eyes, makeup,
+/// materialPresetsOver, tattoos and shaders): its worn items' colours, the presets, then the skin on its
+/// skin, the eyes on its eyes and the makeup on its skin, then those laid over them, the tattoos, and
+/// each surface's shader
 struct MaterialChoices {
   /// A layered image laid over the skin (a tattoo), shown or not, at an opacity (not drawn yet)
   struct Tattoo {
@@ -247,9 +251,15 @@ struct MaterialChoices {
   std::vector<std::string>   presetsOver;  ///< laid over the skin and eyes chosen (a lip colour), which stay chosen
   std::vector<Tattoo>        tattoos;      ///< bottom up
   std::vector<std::pair<std::string, Shader>> shaders;  ///< by the key of the material it is on (materialKeys)
+  /// The colour preset chosen for each worn item (a scene file's worn `color`), by the item's key
+  /// (daz::EditableFigure::Item::key): a library path laid over its surfaces as they came, after the
+  /// presets above and in place of what they did to it (the old app's order), before the shaders; ""
+  /// its own (the file's null): as it came. An item not listed is as it was worn.
+  std::vector<std::pair<std::string, std::string>> colors;
 
   bool empty() const {
-    return presets.empty() && !skin && !eyes && !makeup && presetsOver.empty() && tattoos.empty() && shaders.empty();
+    return presets.empty() && !skin && !eyes && !makeup && presetsOver.empty() && tattoos.empty() && shaders.empty()
+           && colors.empty();
   }
   bool operator==(const MaterialChoices&) const = default;
 };

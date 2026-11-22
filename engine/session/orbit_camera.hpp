@@ -21,10 +21,10 @@ public:
   /// Looks at `bounds` from the front and a little above, far enough that it fits the picture of a
   /// view of `viewAspect` (width over height) composed for `framing`.
   void fit(const scene::Bounds& bounds, const scene::Framing& framing, float viewAspect);
-  /// Stands where `view` says, with its lens, upright (pitch short of the poles)
+  /// Stands where `view` says, with its lens and its roll (pitch short of the poles)
   void setView(const scene::CameraView& view);
-  /// Where it stands: its eye, its target and its lens
-  scene::CameraView view() const { return {.eye = eye(), .target = m_target, .lens = m_lens}; }
+  /// Where it stands: its eye, its target, its lens and its roll, which its moves keep
+  scene::CameraView view() const { return {.eye = eye(), .target = m_target, .lens = m_lens, .rollDeg = m_rollDeg}; }
 
   /// Turns about the target by a drag of `dx`, `dy` pixels.
   void orbit(float dx, float dy);
@@ -46,6 +46,7 @@ private:
   float       m_yaw         = 0.0f;  // about +Y; 0 looks down -Z
   float       m_pitch       = 0.0f;  // up from the horizon
   float       m_minDistance = 1e-3f;
+  float       m_rollDeg     = 0.0f;  // about the line of sight (scene::CameraView::rollDeg)
   scene::Lens m_lens;
 };
 

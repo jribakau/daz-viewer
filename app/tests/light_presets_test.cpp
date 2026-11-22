@@ -40,8 +40,35 @@ const LightPreset& named(const char* label) {
 }
 }  // namespace
 
-TEST(LightPresets, TheFirstIsHowTheLightStarts) {
-  EXPECT_TRUE(presets().front().lights(Surroundings{}));
+TEST(LightPresets, TheStudioIsHowTheLightStartsAndEachIsInAGroup) {
+  EXPECT_TRUE(named("Studio").lights(Surroundings{}));
+  for(const LightPreset& preset : presets())
+    EXPECT_TRUE(preset.group == "Outdoor" || preset.group == "Studio" || preset.group == "Checks") << preset.label.toStdString();
+  // in the old app's order of them
+  EXPECT_EQ(presets().front().group, "Outdoor");
+  EXPECT_EQ(presets().back().group, "Checks");
+}
+
+TEST(LightPresets, TheUsersOwnAreKeptAndReadBackAndOneOfTheSameNameReplaced) {
+  using fv::app::SavedLightPreset;
+  SavedLightPreset mine{.name = "Evening", .environment = named("Overcast").environment, .sun = named("Rembrandt").sun};
+  mine.environment.rotationDeg = 42.0f;
+  const SavedLightPreset other{.name = "Night", .environment = named("Moonlight").environment, .sun = named("Moonlight").sun};
+  const auto kept = fv::app::writeSavedPresets({mine, other});
+  EXPECT_EQ(fv::app::readSavedPresets(kept), (std::vector{mine, other}));
+  // one of the same name, in any case, goes in its place
+  SavedLightPreset again = mine;
+  again.name             = "evening";
+  again.sun.on           = false;
+  const auto replaced    = fv::app::withSaved({mine, other}, again);
+  ASSERT_EQ(replaced.size(), 2u);
+  EXPECT_FALSE(replaced[0].sun.on);
+  EXPECT_EQ(fv::app::withSaved({mine}, other).size(), 2u);
+  // what can't be read is left out
+  EXPECT_TRUE(fv::app::readSavedPresets("not json").empty());
+  EXPECT_EQ(fv::app::readSavedPresets(R"([{"name": " "}, {"name": "Bare"}])").size(), 1u);
+  // and a saved one is put on as a preset is
+  EXPECT_TRUE(mine.preset().lights(mine.preset().on({})));
 }
 
 TEST(LightPresets, OnePutOnIsTheOnlyOneThatLightsTheSceneAndTheGroundStays) {
@@ -55,6 +82,53 @@ TEST(LightPresets, OnePutOnIsTheOnlyOneThatLightsTheSceneAndTheGroundStays) {
       EXPECT_EQ(presets()[j].lights(after), i == j)
           << presets()[i].label.toStdString() << " lit as " << presets()[j].label.toStdString();
   }
+}
+
+TEST(LightPresets, OneLightsTheSceneJudgedOnWhatShowsAsTheOldAppJudgedIt) {
+  // a float's saving off, and the place of a sun that is off: still the photo studio
+  Surroundings lit = named("Photo studio").on({});
+  ASSERT_FALSE(lit.sun.on);
+  lit.environment.intensity += 1e-4f;
+  lit.sun.azimuthDeg = 120.0f;
+  lit.sun.color      = glm::vec3(0.1f, 0.2f, 0.3f);
+  EXPECT_TRUE(named("Photo studio").lights(lit));
+  lit.environment.intensity += 0.1f;  // a step of its slider: not any more
+  EXPECT_FALSE(named("Photo studio").lights(lit));
+  // a built-in's HDRI by its file's name, wherever it lies and in any case
+  Surroundings moved      = named("Overcast").on({});
+  moved.environment.image = std::filesystem::path("D:/elsewhere/KLOOFENDAL_48d_partly_cloudy_puresky_2k.HDR");
+  EXPECT_TRUE(named("Overcast").lights(moved));
+  // a saved one's by its path
+  const fv::app::SavedLightPreset mine{
+      .name = "Mine", .environment = named("Overcast").environment, .sun = named("Overcast").sun};
+  EXPECT_FALSE(mine.preset().lights(moved));
+  EXPECT_TRUE(mine.preset().lights(named("Overcast").on({})));
+  // the sun on: its place within a twentieth of a degree, round the turn
+  Surroundings key = named("Rembrandt").on({});
+  key.sun.azimuthDeg += 360.0f;
+  EXPECT_TRUE(named("Rembrandt").lights(key));
+  key.sun.azimuthDeg += 0.5f;
+  EXPECT_FALSE(named("Rembrandt").lights(key));
+  // a plain room's turn doesn't show
+  Surroundings room            = named("White furnace").on({});
+  room.environment.rotationDeg = 90.0f;
+  EXPECT_TRUE(named("White furnace").lights(room));
+}
+
+TEST(LightPresets, TheSamplesHdrisAreFoundThreeFoldersDeepInAnyCase) {
+  const std::filesystem::path samples = std::filesystem::path(testing::TempDir()) / "fv_samples_hdri" / "samples";
+  std::filesystem::remove_all(samples);
+  for(const auto& [folder, name] : std::vector<std::pair<std::filesystem::path, std::string>>{
+          {"hdri", "sky.hdr"}, {"hdri/indoor", "STUDIO.HDR"}, {"a/b/c", "deep.hdr"}, {"a/b/c/d", "deeper.hdr"}, {"hdri", "notes.txt"}}) {
+    std::filesystem::create_directories(samples / folder);
+    std::ofstream(samples / folder / name) << "#?RADIANCE\n";
+  }
+  const std::vector<std::filesystem::path> found = fv::app::sampleImagesIn(samples);
+  std::vector<std::string>                 names;
+  for(const std::filesystem::path& path : found)
+    names.push_back(path.filename().string());
+  EXPECT_EQ(names, (std::vector<std::string>{"deep.hdr", "STUDIO.HDR", "sky.hdr"}));
+  EXPECT_TRUE(fv::app::sampleImagesIn({}).empty());
 }
 
 TEST(LightPresets, EachSaysWhatItShows) {

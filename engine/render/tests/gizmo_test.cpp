@@ -4,6 +4,7 @@
 #include "engine/render/shaders/gizmo.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -62,4 +63,31 @@ TEST(RenderGizmo, ItsLinesAreDrawnFarSideFirstAndTheLitHandleAndTheTurnOnTop) {
   // not shown: nothing
   gizmo.shown = false;
   EXPECT_TRUE(fv::render::gizmoLinesGpu(gizmo, ray, {800, 600}).empty());
+}
+
+TEST(RenderGizmo, EachMarkerIsARunOfItsLinesOverItsOwnPixels) {
+  const fv::scene::RayFrame ray =
+      fv::scene::rayFrame({.eye = glm::vec3(0.0f, 0.0f, 4.0f), .target = glm::vec3(0.0f)}, {}, 800, 600);
+  using fv::scene::Marker;
+  const glm::vec4           red(1, 0, 0, 1), blue(0, 0, 1, 1);
+  const std::vector<Marker> markers = {
+      {.kind = Marker::Kind::PointLight, .prop = 1, .toWorld = glm::mat4(1.0f), .color = red},
+      // off the picture, to the side: nothing to draw
+      {.kind = Marker::Kind::PointLight, .prop = 2, .toWorld = glm::translate(glm::mat4(1.0f), glm::vec3(40, 0, 0))},
+      {.kind = Marker::Kind::Camera, .prop = 3, .toWorld = glm::translate(glm::mat4(1.0f), glm::vec3(1, 0, 0)), .color = blue, .aspect = 1.5f},
+  };
+  std::vector<GizmoLineGpu> lines;
+  const auto                runs = fv::render::markerRunsGpu(markers, ray, {800, 600}, lines);
+  ASSERT_EQ(runs.size(), 2u);
+  EXPECT_EQ(runs[0].first, 0u);
+  EXPECT_EQ(runs[0].count, 7u);
+  EXPECT_EQ(runs[1].count, 11u);
+  EXPECT_EQ(lines[runs[0].first].color, red);
+  EXPECT_EQ(lines[runs[1].first].color, blue);
+  // each over its own pixels: the light's about the picture's centre, the camera's to its right
+  EXPECT_LT(runs[0].origin.x, 400u);
+  EXPECT_GT(runs[0].end.x, 400u);
+  EXPECT_GE(runs[1].origin.x, runs[0].end.x - 2u);
+  for(const auto& run : runs)
+    EXPECT_LE(run.end.x - run.origin.x, 200u);
 }

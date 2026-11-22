@@ -73,17 +73,33 @@ struct Framing {
   bool operator==(const Framing&) const = default;
 };
 
-/// Where a saved view stands: the eye, the point it looks at, and its lens.
+/// How far ahead of a camera the point its view orbits is when nothing says, metres: a figure across a
+/// room (the old app's camera prop's)
+inline constexpr float kDefaultTargetDistance = 3.0f;
+
+/// Where a saved view stands: the eye, the point it looks at, its lens, and how it leans.
 struct CameraView {
   glm::vec3 eye{0.0f, 0.0f, 5.0f};
   glm::vec3 target{0.0f};
   Lens      lens;
+  /// Its turn about the line of sight from upright, degrees: + turns its right up (a Dutch angle), as a
+  /// camera prop's rotation about its own Z
+  float rollDeg = 0.0f;
 
   bool operator==(const CameraView&) const = default;
 };
 
 /// The frame a renderer traces through for `view`, composed for `framing`, in an image `width` x
-/// `height`. The view is upright (+Y up); one looking straight up or down has +X for its right.
+/// `height`: upright (+Y up) but for the view's roll; one looking straight up or down has +X for its
+/// right before it.
 RayFrame rayFrame(const CameraView& view, const Framing& framing, uint32_t width, uint32_t height);
+
+/// Where a camera looking along `view` stands in the world, as a glTF camera does: its right, its up
+/// (the view's roll in both) and its back (+Z, away from the target) unit, its eye the origin
+glm::mat4 cameraToWorld(const CameraView& view);
+
+/// The view through a camera standing at `world` (a glTF camera's, looking down its -Z): from its eye at
+/// the point `targetDistance` ahead, through `lens`, leaning as its up leans from upright
+CameraView viewThrough(const glm::mat4& world, float targetDistance, const Lens& lens);
 
 }  // namespace fv::scene

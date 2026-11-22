@@ -36,7 +36,18 @@ glm::vec3 linearFromSrgb(uint32_t rgb) {
 }
 
 uint32_t srgbFromLinear(glm::vec3 linear) {
-  return encode(linear.x) << (2 * kBitsPerChannel) | encode(linear.y) << kBitsPerChannel | encode(linear.z);  // red, green, blue
+  return packRgb8(encode(linear.x), encode(linear.y), encode(linear.z));
+}
+
+uint32_t packRgb8(uint32_t red, uint32_t green, uint32_t blue) {
+  const auto byte = [](uint32_t value) { return std::min(value, uint32_t(kEightBitMax)); };
+  return byte(red) << (2 * kBitsPerChannel) | byte(green) << kBitsPerChannel | byte(blue);
+}
+
+glm::vec3 srgbChannels(uint32_t rgb) {
+  // the channel `fromLow` bytes up from the lowest: blue 0, green 1, red 2
+  const auto channel = [&](int fromLow) { return float(uint8_t(rgb >> (fromLow * kBitsPerChannel)) / kEightBitMax); };
+  return glm::vec3(channel(2), channel(1), channel(0));
 }
 
 }  // namespace fv::scene

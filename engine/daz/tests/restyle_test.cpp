@@ -1,5 +1,6 @@
 #include "engine/daz/figure.hpp"
 #include "engine/daz/restyle.hpp"
+#include "engine/io/image_decode.hpp"
 #include "engine/io/image_write.hpp"
 
 #include <gtest/gtest.h>
@@ -306,4 +307,77 @@ TEST(DazRestyle, AShaderPresetThisRendererCantShowIsToldApart) {
   EXPECT_EQ(kindOf(std::format(R"({{"scene": {{"materials": [{{"extra": [{{"type": "studio/material/uber_iray"}}]}}], "animations": [{}]}}}})",
                                animations)),
             ShaderPreset::Whole);
+}
+
+// The old app's tint (texcache.rs's recolour): an image's mean moved to the colour, its detail kept, by
+// the strength; its alpha as it was
+TEST(DazRestyle, ATintMovesAnImagesMeanToItsColourKeepingItsDetail) {
+  // a dark and a light grey texel, half opaque and opaque
+  fv::scene::Image image{.format = fv::io::rgba8Format(true), .width = 2, .height = 1};
+  image.levels.push_back({std::byte{60}, std::byte{60}, std::byte{60}, std::byte{128}, std::byte{180}, std::byte{180},
+                          std::byte{180}, std::byte{255}});
+  const fv::scene::Image  grey = image;
+  const fv::daz::Recolour red{.color = {0.6f, 0.05f, 0.05f}, .strength = 1.0f};
+  fv::daz::recolourImage(image, red, true);
+  const auto& texels = image.levels[0];
+  // each red now, the light one still lighter than the dark one, the alpha as it was
+  for(const size_t t : {size_t(0), size_t(4)})
+    EXPECT_GT(uint8_t(texels[t]), uint8_t(texels[t + 1]) + 40) << t;
+  EXPECT_GT(uint8_t(texels[4]), uint8_t(texels[0]));
+  EXPECT_EQ(texels[3], std::byte{128});
+  EXPECT_EQ(texels[7], std::byte{255});
+  // none of it: as it was
+  fv::scene::Image none = grey;
+  fv::daz::recolourImage(none, {.color = red.color, .strength = 0.0f}, true);
+  EXPECT_EQ(none.levels, grey.levels);
+  // a hair's colours root to tip: their mean moved to it, the root still darker than the tip
+  fv::scene::Image gradient = fv::daz::hairImage({.root = glm::vec3(0.05f), .tip = glm::vec3(0.4f)}, red);
+  const auto&      strand   = gradient.levels[0];
+  const size_t     tip      = strand.size() - 4;  // its last texel's red
+  EXPECT_GT(uint8_t(strand[tip]), uint8_t(strand[0]));
+  EXPECT_GT(uint8_t(strand[tip]), uint8_t(strand[tip + 1]));
+  // a flat colour goes to it
+  EXPECT_EQ(fv::daz::recolourFlat(glm::vec3(1.0f), {.color = glm::vec3(0.0f), .strength = 0.25f}), glm::vec3(0.75f));
+}
+
+TEST(DazRestyle, ATintIsBakedIntoItsSurfacesMapAsItsMaterialsAreMade) {
+  write("data/tinted.dsf", R"({"geometry_library": [{"id": "body", "type": "polygon_mesh",
+      "vertices": {"count": 6, "values": [[0, 0, 0], [100, 0, 0], [200, 0, 0], [0, 0, 100], [100, 0, 100], [200, 0, 100]]},
+      "polygon_material_groups": {"count": 2, "values": ["Skin", "Nails"]},
+      "polylist": {"count": 2, "values": [[0, 0, 0, 3, 4, 1], [0, 1, 1, 4, 5, 2]]},
+      "default_uv_set": "/data/tinted.dsf#uvs"}],
+    "uv_set_library": [{"id": "uvs", "uvs": {"count": 6, "values": [[0, 0], [0.5, 0], [1, 0], [0, 1], [0.5, 1], [1, 1]]},
+      "polygon_vertex_indices": []}],
+    "node_library": [{"id": "Figure", "type": "figure"}]})");
+  write("data/tinted.duf", R"({"scene": {
+    "nodes": [{"id": "Figure", "url": "/data/tinted.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/tinted.dsf#body"}]}],
+    "materials": [{"id": "Skin", "geometry": "#Figure-1", "groups": ["Skin"],
+      "diffuse": {"channel": {"id": "diffuse", "name": "Diffuse Color", "value": [1, 1, 1], "image_file": "/Runtime/Textures/grey.png"}}}]}})");
+  writePng("Runtime/Textures/grey.png", 0x808080);
+  AssetStore store(Library({library()}));
+  const auto loaded = fv::daz::loadAsset(store, {.asset = "data/tinted.duf"});
+  ASSERT_TRUE(loaded) << loaded.error();
+  std::vector<MaterialEdits> edits(2);
+  for(MaterialEdits& e : edits)
+    ASSERT_TRUE(e.set(edit::kRecolor, EditValue(glm::vec3(0.5f, 0.0f, 0.0f))).empty());
+  ASSERT_TRUE(edits[1].set(edit::kRecolorStrength, EditValue(0.5f)).empty());
+  // the skin's map baked red, decoded for it; the nails (no map) half way to red
+  const fv::daz::Restyled tinted = fv::daz::restyle(store, *loaded->materials, {}, edits);
+  EXPECT_TRUE(tinted.notes.empty()) << tinted.notes[0];
+  EXPECT_EQ(tinted.decoded, 1u);
+  const auto& skin = tinted.materials.materials[0];
+  ASSERT_TRUE(skin.baseColorTexture.image);
+  const auto& texel = tinted.materials.images[*skin.baseColorTexture.image]->levels[0];
+  EXPECT_GT(uint8_t(texel[0]), uint8_t(texel[1]) + 40);
+  EXPECT_NEAR(tinted.materials.materials[1].baseColor.x, 0.75f, 1e-5f);
+  EXPECT_NEAR(tinted.materials.materials[1].baseColor.y, 0.5f, 1e-5f);
+  // made again with the same tint: the baked image kept, nothing decoded
+  EXPECT_EQ(fv::daz::restyle(store, *loaded->materials, {}, edits).decoded, 0u);
+  // a scene file's tint is baked as the figure loads
+  const auto file = fv::daz::loadAsset(store, {.asset = "data/tinted.duf", .edits = {{"Skin", edits[0]}}});
+  ASSERT_TRUE(file) << file.error();
+  const auto& loadedSkin = file->model.materials[0];
+  ASSERT_TRUE(loadedSkin.baseColorTexture.image);
+  const auto& loadedTexel = file->model.images[*loadedSkin.baseColorTexture.image]->levels[0];
+  EXPECT_GT(uint8_t(loadedTexel[0]), uint8_t(loadedTexel[1]) + 40);
 }

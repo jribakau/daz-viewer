@@ -23,6 +23,7 @@ void OrbitCamera::fit(const scene::Bounds& bounds, const scene::Framing& framing
 
 void OrbitCamera::setView(const scene::CameraView& view) {
   m_lens                   = view.lens;
+  m_rollDeg                = view.rollDeg;
   const glm::vec3 back     = view.eye - view.target;
   const float     distance = glm::length(back);
   m_target                 = view.target;
