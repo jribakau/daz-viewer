@@ -209,8 +209,14 @@ std::optional<SkinRain> readSkinRain(const Json& figure) {
 }
 
 void writeSkinRain(const SceneProp& prop, Json& record) {
-  if(!prop.writesRain || !prop.rain || prop.kind != SceneProp::Kind::Daz)
+  if(!prop.writesRain || prop.kind != SceneProp::Kind::Daz)
     return;
+  if(!prop.rain) {
+    // a dry skin: the record's rain goes, as the old app read none
+    if(const auto figure = record.find("figure"); figure != record.end() && figure->is_object())
+      figure->erase(kFigureRain);
+    return;
+  }
   Json& rain        = objectIn(objectIn(record, "figure"), kFigureRain);
   rain[kSkinOn]     = prop.rain->on;
   rain[kSkinAmount] = numberJson(prop.rain->amount);

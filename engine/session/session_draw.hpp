@@ -46,11 +46,6 @@ public:
   }
   /// Where each prop the last flatten drew starts among its scene's materials (placeProp's), by prop id
   const std::map<uint32_t, uint32_t>& materialBases() const { return m_materialBases; }
-  /// Prop `id`'s last flatten (drawn, or kept hidden); none
-  std::shared_ptr<const scene::FlatProp> flatOf(uint32_t id) const {
-    const auto found = m_props.find(id);
-    return found != m_props.end() ? found->second.flat : nullptr;
-  }
 
 private:
   /// A prop's flatten and what it was made of: a prop whose model, pose, materials, hair's settling and hidden

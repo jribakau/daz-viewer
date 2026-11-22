@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <span>
+#include <stop_token>
 #include <vector>
 
 namespace fv::scene {
@@ -86,8 +87,9 @@ struct RainResult {
 /// the body and along a crease, leaving a film and now and then a small bead behind, swallowing the beads
 /// it meets; what hangs under a chin or a fingertip drips off once heavy enough; once the rain stops, it
 /// dries. A sketch of what sessile drops do, its numbers the old renderer's, set by eye. Seeded: the same
-/// surface, pose, settings and seed give the same water. Nothing for rain that is off.
-RainResult simulateRain(const RainSurface& surface, const RainInput& in, const SkinRain& settings);
+/// surface, pose, settings and seed give the same water. Nothing for rain that is off, nor once `stop` is
+/// asked (it looks between its steps).
+RainResult simulateRain(const RainSurface& surface, const RainInput& in, const SkinRain& settings, std::stop_token stop = {});
 
 /// What the path tracer draws of a pass: each material's water (its beads and tracks in its texture
 /// coordinates, and the damp), by material; every material of the surface is damp, beads or none

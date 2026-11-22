@@ -251,6 +251,61 @@ inline float hazeReservoirWeight(HazeReservoir r, int count) {
   return r.kept > 0.0F ? r.sum / (float(count) * r.kept) : 0.0F;
 }
 
+// --- a point of the air's light, of every kind of light there is (weather_trace.h.slang's airLightAt)
+
+/// The candidates a still's point of the air draws of a kind of light that has several (the old renderer's
+/// hazeCandidates), so a weak lamp's beam among bright ones is found as often as the old still found it
+static const uint kAirLightCandidates = 4u;
+
+/// How many candidates a point of the air draws of a kind of light with `lights` of it to draw from: one of a
+/// kind with one light (the environment, the sun, a lone lamp), and in a moving frame (`still` false), which
+/// Ray Reconstruction denoises
+inline uint airCandidatesOf(uint lights, bool still) {
+  return still && lights > 1u ? kAirLightCandidates : 1u;
+}
+
+/// The number the c-th of `count` candidates of a kind draws its light by, from a uniform `u`: its own of
+/// `count` equal slices of [0, 1), so they spread over the kind's lights and together draw as one number does
+inline float airCandidatePick(uint c, uint count, float u) {
+  return hazeMin((float(c) + u) / float(count), 0.99999994F);
+}
+
+/// The candidates of every kind of light, one kept (resampled importance sampling; each kind its own domain,
+/// a kind of `count` candidates the balance heuristic's share of a `count`th each): `sum` of the candidates'
+/// shares of their weights, `kept` the kept one's whole weight (what it would give over its pdf)
+struct AirReservoir {
+  float sum;
+  float kept;   // 0: none yet
+  bool  taken;  // the last candidate seen is now the kept one
+};
+
+inline AirReservoir airReservoir() {
+  AirReservoir r = {};
+  r.sum          = 0.0F;
+  r.kept         = 0.0F;
+  r.taken        = false;
+  return r;
+}
+
+/// The reservoir once it has seen a candidate of weight `weight`, one of `count` of its kind, `u` uniform
+inline AirReservoir airReservoirTake(AirReservoir r, float weight, uint count, float u) {
+  r.taken           = false;
+  const float share = weight / float(count);
+  if(!(share > 0.0F))
+    return r;
+  r.sum += share;
+  if(r.kept > 0.0F && u * r.sum >= share)
+    return r;
+  r.kept  = weight;
+  r.taken = true;
+  return r;
+}
+
+/// What the kept candidate's light over its pdf is multiplied by; 0 for none
+inline float airReservoirWeight(AirReservoir r) {
+  return r.kept > 0.0F ? r.sum / r.kept : 0.0F;
+}
+
 // --- uneven haze: thicker near the floor, in patches
 
 struct HazeShape {

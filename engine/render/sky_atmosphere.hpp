@@ -5,8 +5,9 @@
 #include <glm/glm.hpp>
 
 namespace fv::scene {
+struct Ground;
 struct Surroundings;
-}
+}  // namespace fv::scene
 
 namespace fv::render {
 
@@ -39,7 +40,10 @@ void applyAerosolScale(float scale, glm::vec3& scattering, glm::vec3& extinction
 /// clear air, one more for each third of a depth past a quarter, up to twenty (scatteringOrders)
 int scatteringOrders(float depth, int clearOrders);
 
-/// The atmosphere for `surroundings`' physical sky: Earth with its sky's visibility
+/// What the tables' multiple scattering bounces off for `ground`: the floor's grey (kGroundAlbedo), or a body
+/// of water over it as it reflects diffuse light (the old renderer's sky_ground)
+glm::vec3 groundAlbedo(const scene::Ground& ground);
+/// The atmosphere for `surroundings`' physical sky: Earth with its sky's visibility, over its ground
 ::shaderio::SkyAtmosphereParameters of(const scene::Surroundings& surroundings);
 
 /// How thoroughly the tables are built: the scattering density's zenith samples (azimuth twice that) and

@@ -86,6 +86,12 @@ int scatteringOrders(float depth, int clearOrders) {
   return std::min(clearOrders + int(std::ceil(std::min(past, float(kMostOrders)))), std::max(clearOrders, kMostOrders));
 }
 
+glm::vec3 groundAlbedo(const scene::Ground& ground) {
+  return ground.mode == scene::Ground::Mode::Water && ground.depthM > 0.0f ?
+             shaderio::groundWaterAlbedo(ground.color, ground.depthM) :
+             glm::vec3(kGroundAlbedo);
+}
+
 ::shaderio::SkyAtmosphereParameters of(const scene::Surroundings& surroundings) {
   ::shaderio::SkyAtmosphereParameters p = earth();
   p.rayleighScattering                  = kRayleighScattering;
@@ -97,14 +103,9 @@ int scatteringOrders(float depth, int clearOrders) {
   const float haze = aerosolScale(surroundings.sky.visibilityKm, kRayleighScattering.y, p.mieExtinction.y);
   applyAerosolScale(haze, p.mieScattering, p.mieExtinction);
   p.absorptionExtinction = kOzoneExtinction;
-  // the ground the multiple scattering bounces off: the floor's grey, or a body of water over it as it reflects
-  // diffuse light (the old renderer's sky_ground)
-  const scene::Ground& ground = surroundings.ground;
-  p.groundAlbedo              = ground.mode == scene::Ground::Mode::Water && ground.depthM > 0.0f ?
-                                    shaderio::groundWaterAlbedo(ground.color, ground.depthM) :
-                                    glm::vec3(kGroundAlbedo);
-  p.bottomRadius              = kBottomRadius;
-  p.topRadius                 = kBottomRadius + kThickness;
+  p.groundAlbedo         = groundAlbedo(surroundings.ground);
+  p.bottomRadius         = kBottomRadius;
+  p.topRadius            = kBottomRadius + kThickness;
   return p;
 }
 

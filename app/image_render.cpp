@@ -105,8 +105,9 @@ render::PictureRoom ImageRender::roomFor(QSize size) const {
   const VkExtent2D              wanted   = render::pictureWithin(uint32_t(size.width()), uint32_t(size.height()));
   const render::Viewport::Stats stats    = m_viewport.stats();
   const render::RenderSettings  settings = m_reads.settings ? m_reads.settings() : render::RenderSettings{};
-  const uint64_t now = render::Renderer::pictureBytes({stats.pictureWidth, stats.pictureHeight}, settings);
-  return render::roomForPicture(render::Renderer::pictureBytes(wanted, settings), now, m_device.memoryBudget());
+  const bool                    rains = m_session.document().stage.surroundings.rain.rate() > 0.0f;  // its images too
+  const uint64_t now = render::Renderer::pictureBytes({stats.pictureWidth, stats.pictureHeight}, settings, rains);
+  return render::roomForPicture(render::Renderer::pictureBytes(wanted, settings, rains), now, m_device.memoryBudget());
 }
 
 void ImageRender::dialog() {

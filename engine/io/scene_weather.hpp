@@ -31,7 +31,7 @@ void write(const scene::Surroundings& now, const scene::Surroundings* was, Json&
 std::optional<scene::SkinRain> readSkinRain(const Json& figure);
 
 /// `prop`'s rain on its skin into its record's `figure.rain` where it says to write it
-/// (SceneProp::writesRain), every key of it, what else the record's has kept
+/// (SceneProp::writesRain), every key of it, what else the record's has kept; none takes the record's out
 void writeSkinRain(const SceneProp& prop, Json& record);
 
 }  // namespace fv::io::weather

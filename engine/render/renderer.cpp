@@ -469,10 +469,13 @@ void Renderer::setStillOnly(bool stillOnly) {
     releaseMovingNetwork();  // its memory for the picture's; made again at the next move of the view
 }
 
-uint64_t Renderer::pictureBytes(VkExtent2D extent, const RenderSettings& settings) {
-  // ensureImages', the develop pass's bloom, the still denoiser's once a still begins, and the HDR display's
-  // pictures where frames may be sent in HDR (made at the picture's size, the window showing it scaled)
+uint64_t Renderer::pictureBytes(VkExtent2D extent, const RenderSettings& settings, bool rains) {
+  // ensureImages', the develop pass's bloom, the still denoiser's once a still begins, the HDR display's
+  // pictures where frames may be sent in HDR (made at the picture's size, the window showing it scaled), and
+  // the rain's where it rains
   uint64_t bytes = imageBytes(kLightFormat, extent) + imageBytes(kOutputFormat, extent) + BloomPass::imageBytes(extent);
+  if(rains)
+    bytes += RainPass::imageBytes(extent);
   if(settings.stillDenoiser)
     bytes += StillDenoiser::imageBytes(extent);
   if(settings.hdrDisplay)
@@ -549,8 +552,9 @@ bool Renderer::settled() const {
   // whatever the view's settings, and a pick waits for the view to come back (recordSelection isn't
   // recorded meanwhile)
   if((m_settings.keepDrawing && !m_stillOnly) || !m_ready || !m_retired.empty() || (!m_stillOnly && !m_selection.idle())
-     || m_compaction.pending() || m_redevelop || (m_skyDrawn && m_sky.owes()) || m_rain.falling())
-    return false;  // (the rain's drops fall: each frame draws them anew)
+     || m_compaction.pending() || m_redevelop || (m_skyDrawn && m_sky.owes())
+     || (m_rain.falling() && showsLight(displayDrawn())))
+    return false;  // (the rain's drops fall: each frame draws them anew, where the picture shows light)
   if(m_holding)
     return true;  // the picture held is traced no further: only a setter (its look) changes it
   // Display › Time's pipeline made: a frame starts its still
@@ -662,6 +666,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   recordWeather(cmd, extent, began);
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
+  bool       sameView   = false;  // the frame goes on with the still the frames before drew
   const bool moving     = !m_stillOnly && std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
   const bool rrStarted  = startedRayReconstruction();  // asked each frame, so the log says when it is
   // the moving view and the denoisers take light alone: display values are path traced as they are
@@ -675,6 +680,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
     m_lastFrameDlss = false;
     prepareStill(cmd, extent, light && m_settings.stillDenoiser && rrStarted && startedStillDenoiser(), moving);
     const uint32_t before = m_samples, bandBefore = m_band;
+    sameView = before > 0 || bandBefore > 0;
     if(m_samples < maxSamples()) {
       const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::StillSamples);
       recordSample(cmd, extent);
@@ -709,7 +715,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
   VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
   // the rain's drops over the light, before it is developed: the light the develop pass takes, whole
-  const VkImageView rained = m_holding ? VK_NULL_HANDLE : composeRain(cmd, still, denoised, lightShare);
+  const VkImageView rained = m_holding ? VK_NULL_HANDLE : composeRain(cmd, still, denoised, lightShare, sameView);
   if(rained) {
     still      = rained;
     lightShare = 1.0f;

@@ -111,6 +111,10 @@ public:
   };
   /// What `light` gives the bake
   static BakedLight bakedOf(const scene::SkyLight& light);
+  /// Whether `a` and `b` make the same sky: what its tables, its clouds and its field are made of (the
+  /// environment's source, the sun, the sky, the ground its air bounces off). An edit of any of them waits
+  /// kSettleAfter for its settled bakes, a drag's own quick ones meanwhile.
+  static bool sameSky(const scene::Surroundings& a, const scene::Surroundings& b);
 
 private:
   /// Makes the tables, the field and their set, the first time a sky is drawn; and the clouds and theirs

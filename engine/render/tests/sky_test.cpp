@@ -148,3 +148,27 @@ TEST(Sky, TheFieldIsBakedAgainOnlyForWhatItsBakeReads) {
   night.sky.night               = true;
   EXPECT_NE(Sky::bakedOf(fv::scene::skyLightOf(night)), dark);
 }
+
+TEST(Sky, AGroundOfWaterEditedIsAnEditOfTheSkyItsAirBouncesOff) {
+  // the floor's grey wherever there is no water; a body of water's own, by its colour and depth
+  fv::scene::Surroundings s = skyOf(0.0f);
+  EXPECT_EQ(fv::render::atmosphere::groundAlbedo(s.ground), glm::vec3(fv::render::atmosphere::kGroundAlbedo));
+  fv::scene::Surroundings water = s;
+  water.ground.mode             = fv::scene::Ground::Mode::Water;
+  water.ground.depthM           = 0.5f;
+  EXPECT_EQ(fv::render::atmosphere::of(water).groundAlbedo, fv::render::atmosphere::groundAlbedo(water.ground));
+  EXPECT_NE(fv::render::atmosphere::groundAlbedo(water.ground), fv::render::atmosphere::groundAlbedo(s.ground));
+  EXPECT_TRUE(Sky::sameSky(s, s));
+  EXPECT_FALSE(Sky::sameSky(s, water));
+  // a drag of its depth or its colour is a drag of the sky: its quick tables until the edits pause
+  fv::scene::Surroundings deeper = water;
+  deeper.ground.depthM           = 1.5f;
+  EXPECT_FALSE(Sky::sameSky(water, deeper));
+  fv::scene::Surroundings tinted = water;
+  tinted.ground.color            = glm::vec3(0.1f, 0.3f, 0.2f);
+  EXPECT_FALSE(Sky::sameSky(water, tinted));
+  // a floor's colour the air doesn't bounce off: the same sky
+  fv::scene::Surroundings floor = s;
+  floor.ground.color            = glm::vec3(0.6f, 0.1f, 0.1f);
+  EXPECT_TRUE(Sky::sameSky(s, floor));
+}

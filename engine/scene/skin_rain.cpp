@@ -387,12 +387,14 @@ public:
     m_ok       = true;
   }
 
-  RainResult run() {
+  RainResult run(const std::stop_token& cancel) {
     RainResult out;
     if(!m_ok || !m_set.on)
       return out;
     const double rainTime = m_set.timeS;
     for(m_time = 0.0;; m_time += kStep) {
+      if(cancel.stop_requested())
+        return {};  // let go: what it made so far is of no use
       if(m_time < rainTime)
         land();
       else if((m_runners.empty() && m_waiting.empty()) || m_time > rainTime + kSettle)
@@ -888,8 +890,8 @@ RainSurface rainSurface(std::vector<uint32_t> tris, std::vector<float> uv, std::
   return s;
 }
 
-RainResult simulateRain(const RainSurface& surface, const RainInput& in, const SkinRain& settings) {
-  return Sim(surface, in, settings).run();
+RainResult simulateRain(const RainSurface& surface, const RainInput& in, const SkinRain& settings, std::stop_token stop) {
+  return Sim(surface, in, settings).run(stop);
 }
 
 bool uvToTangent(const std::array<glm::dvec3, 3>& p, const std::array<std::array<float, 2>, 3>& uv, std::array<float, 4>& out) {

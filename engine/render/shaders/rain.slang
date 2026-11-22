@@ -112,12 +112,13 @@ float opacityOf(RainFrame* f, uint partIndex, uint primitive, float2 b)
 [numthreads(16, 16, 1)]
 void rainDepth(uint3 id: SV_DispatchThreadID)
 {
-  RainFrame* f = g_push.frame;
-  if(id.x >= g_push.width || id.y >= g_push.height)
+  RainFrame* f     = g_push.frame;
+  const uint2 pixel = uint2(id.x, id.y + g_push.firstRow);  // its band's rows, from its first
+  if(pixel.x >= g_push.width || pixel.y >= g_push.height)
     return;
   RayDesc ray   = {};
   ray.Origin    = f->eye.xyz;
-  ray.Direction = cameraRayDirection(f->forward.xyz, f->right.xyz, f->up.xyz, float2(id.xy) + 0.5, f->viewport);
+  ray.Direction = cameraRayDirection(f->forward.xyz, f->right.xyz, f->up.xyz, float2(pixel) + 0.5, f->viewport);
   ray.TMin      = 0.0;
   ray.TMax      = kRayFar;
   float t       = kRayFar;
@@ -137,7 +138,7 @@ void rainDepth(uint3 id: SV_DispatchThreadID)
   // the floor, or its water's surface
   if(f->groundHeight > kRainShelterOpen * 0.5 && ray.Origin.y > f->groundHeight && ray.Direction.y < -kRainGrazing)
     t = min(t, (f->groundHeight - ray.Origin.y) / ray.Direction.y);
-  f->depth[id.y * g_push.width + id.x] = t * dot(ray.Direction, f->forward.xyz);  // along the view
+  f->depth[pixel.y * g_push.width + pixel.x] = t * dot(ray.Direction, f->forward.xyz);  // along the view
 }
 
 // --- the light table

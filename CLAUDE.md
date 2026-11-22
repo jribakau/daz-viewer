@@ -430,13 +430,16 @@ The weather is the old renderer's, put on this path tracer's lights. Its setting
 them through `PathFrame::weather` (`shaders/weather_io.h`, packed by `render/weather.*`, written by `renderer_weather.cpp`).
 The haze is `shaders/haze.h`, the ground's water `ground_water.h` and `water_optics.h`, and the rain where it lands `rain.h`.
 `shaders/weather_trace.h.slang` hooks them into path_trace.slang: the water's surface the rays meet and refract through,
-the shadow catcher, the wet materials, and a point of the air lit by one light sample of each kind, one kept, one shadow
-ray. `airLightAt` has two call sites, the haze's after the loop and the water's or catcher's in it, since the driver
+the shadow catcher, the wet materials, and a point of the air lit by a light sample of each kind (a still's lamps and
+emitters four each, stratified, as the old still's `hazeCandidates`), one kept (`AirReservoir`), one shadow ray. `airLightAt` has two call sites, the haze's after the loop and the water's or catcher's in it, since the driver
 inlines every call and each is a copy of all the light sampling: keep it at two. The rain in the air is its own pass
 (`render/rain_pass.*`, `rain.slang`, `rain_io.h`). It runs after the trace: shelter map, depth, light table, culled sheared
 cells, splashes, then the streaks drawn into an overlay and composed over the light before develop. A figure's rain is
-the old app's rain_sim (`scene/skin_rain.*`). It is simulated on `Session::m_rainer` off the posed body
-(`session/session_rain.*`) and reaches the GPU as `RenderScene::water`, per-material uv grids that `water.h.slang` samples.
+the old app's rain_sim (`scene/skin_rain.*`). It is simulated on `Session::m_rainer` (`session/session_rain.*`) off the
+version that asked for it, never the draw worker's last flatten: its model posed by its pose, a SubD set's cage polygons
+(as the old app ran it) and another set welded at its UV seams, so runs cross seams. A pass asked for while one waits
+takes its place, and `Session::stop` cancels the one running. It reaches the GPU as `RenderScene::water`, per-material uv
+grids that `water.h.slang` samples.
 It is set by the Physics tab (`app/physics_panel.*`), and its `figure.rain` record keeps the same seed so the drops come
 out the same. The scene file's keys are `io/scene_weather.*`, the Light tab's rows `app/weather_controls.*`. `--weather`
 puts it all on, logs what a sample costs, then undoes it.

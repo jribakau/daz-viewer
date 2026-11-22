@@ -63,6 +63,9 @@ public:
   bool active() const { return m_rate > 0.0f; }
   /// Whether its drops fall: every frame draws them anew
   bool falling() const { return active() && m_falling; }
+  /// What it makes at the light's size `extent` while it rains, bytes: its overlay, the light with it over it,
+  /// the depth, and the streaks drawn (a picture of a size of its own counts them: Renderer::pictureBytes)
+  static uint64_t imageBytes(VkExtent2D extent);
 
   /// What a frame prepares the rain by
   struct Frame {
@@ -90,8 +93,12 @@ public:
     VkDeviceAddress       parts = 0, materials = 0;     ///< the scene's tables; none: no scene
     VkDeviceAddress       pathFrame  = 0;               ///< this frame's PathFrame, the environment and the sun's
     float                 lightScale = 1.0f;            ///< PathFrame::lightScale
+    /// The frame goes on with the still the frames before drew (nothing the camera sees changed since): the
+    /// depth they traced holds, and isn't traced again
+    bool sameView = false;
   };
-  /// After the light is traced, before it is developed: the drops drawn over it, prepare()'s
+  /// After the light is traced, before it is developed: the drops drawn over it, prepare()'s; the depth of what
+  /// the camera sees traced first where it doesn't hold (Compose::sameView), a band of rows a dispatch
   /// @return the light with the rain over it, the light's size, RGBA32F in VK_IMAGE_LAYOUT_GENERAL, its writes
   ///         visible to compute shaders and transfers; null where it doesn't rain this frame (or its images
   ///         couldn't be made)
@@ -121,6 +128,10 @@ private:
   nvvk::Image  m_overlay, m_composite;
   VkExtent2D   m_imageExtent{};
   bool         m_imagesFresh = false;  // just made: taken out of VK_IMAGE_LAYOUT_UNDEFINED first
+  // the depth holds what the camera sees in the still going on, traced over this TLAS
+  bool                       m_depthKept = false;
+  VkAccelerationStructureKHR m_depthTlas = VK_NULL_HANDLE;
+  uint32_t                   m_framesOff = 0;  // the frames prepared since it last rained
 
   // this frame's plan (prepare)
   shaderio::RainFrame                   m_rf{};

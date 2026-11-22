@@ -5,9 +5,10 @@
 // the rain left on a figure's skin (water.h.slang). The old renderer's gltf_pathtrace.slang and
 // pathtrace_functions.h.slang, put on this path tracer's lights.
 //
-// The haze, the water and the catcher are lit at a point in the air by one light sample of each kind there
-// is (the environment, the sun, one of the scene's lights, an emitting triangle), one kept by what it would
-// give (resampled importance sampling over the kinds, each its own domain), one shadow ray for it: the old
+// The haze, the water and the catcher are lit at a point in the air by a light sample of each kind there is
+// (the environment, the sun, the scene's lights, its emitting triangles; a still's lights and triangles four
+// each, stratified, where there are several, as the old still's haze drew four), one kept by what it would
+// give (resampled importance sampling over them, each kind its own domain), one shadow ray for it: the old
 // renderer's light pick weighed its lights so too.
 #ifndef FV_WEATHER_TRACE_H_SLANG
 #define FV_WEATHER_TRACE_H_SLANG
@@ -173,8 +174,9 @@ int pickLightInAir(PathFrame frame, float3 pos, float u, out float chance)
   return picked;
 }
 
-/// A light sample of kind `kind` from `pos`; one that gives nothing has a light of 0
-WeatherLight weatherLightOf(PathFrame frame, uint kind, float3 pos, inout uint seed)
+/// A light sample of kind `kind` from `pos`, `pick` the number that draws which of the scene's lights or its
+/// emitting triangles (airCandidatePick's); one that gives nothing has a light of 0
+WeatherLight weatherLightOf(PathFrame frame, uint kind, float3 pos, float pick, inout uint seed)
 {
   WeatherLight l = {};
   l.tMax         = kRayFar;
@@ -192,7 +194,7 @@ WeatherLight weatherLightOf(PathFrame frame, uint kind, float3 pos, inout uint s
   else if(kind == kWeatherLamp)
   {
     float     chance;
-    const int picked = pickLightInAir(frame, pos, rand(seed), chance);
+    const int picked = pickLightInAir(frame, pos, pick, chance);
     if(picked >= 0 && chance > 0.0)
     {
       const GpuLight light    = frame.lights[picked];
@@ -204,7 +206,7 @@ WeatherLight weatherLightOf(PathFrame frame, uint kind, float3 pos, inout uint s
   }
   else
   {
-    const float3 radiance = sampleEmitter(frame, pos, rand3(seed), l.toLight, pdf, l.tMax);
+    const float3 radiance = sampleEmitter(frame, pos, float3(pick, rand(seed), rand(seed)), l.toLight, pdf, l.tMax);
     l.light               = pdf > 0.0 ? radiance / pdf : float3(0.0);
     l.placed              = pdf > 0.0;
     l.point               = pos + l.toLight * l.tMax;
@@ -227,9 +229,25 @@ bool weatherHasKind(PathFrame frame, uint kind)
 }
 
 // --- a point of the air lit by the lights: the haze's, the water's, the shadow catcher's. Each kind of
-// light a candidate, one kept by what it would give (its weight), one shadow ray for it. One call site each
-// in the path tracer (the haze after its loop, the water's or the catcher's in it): the driver inlines every
-// call, and each is a copy of every light's sampling.
+// light a candidate, a still's lamps and emitting triangles several each where there are several
+// (airCandidatesOf: the old still's hazeCandidates), one kept by what it would give (its weight), one shadow
+// ray for it. One call site each in the path tracer (the haze after its loop, the water's or the catcher's in
+// it): the driver inlines every call, and each is a copy of every light's sampling, in a loop of its own.
+
+/// The candidates a point of the air draws of kind `kind`
+uint airCandidatesFor(PathFrame frame, uint kind)
+{
+#if FV_DLSS_FRAME
+  const bool still = false;
+#else
+  const bool still = true;
+#endif
+  if(kind == kWeatherLamp)
+    return airCandidatesOf(frame.lightCount, still);
+  if(kind == kWeatherEmitter)
+    return airCandidatesOf(frame.emitterCount, still);
+  return 1;
+}
 
 /// What a point of the air asks of the lights (AirQuery::mode): none, the haze's, the water's, the catcher's
 static const uint kAirNone    = 0;
@@ -260,55 +278,60 @@ AirQuery noAirQuery()
 
 /// What `q`'s point gets of the lights: the haze's and the water's, the light it scatters toward the eye per
 /// unit of its scattering (the kept candidate's light through what shadows it, times the phase function, and
-/// the haze on the light's way), weighed for all the kinds (their weights' sum over its own); the catcher's,
-/// the kept light's visibility (1 where it is lit, and where no light is)
+/// the haze on the light's way), weighed for all the candidates (AirReservoir); the catcher's, the kept
+/// light's visibility (1 where it is lit, and where no light is)
 float3 airLightAt(PathFrame frame, AirQuery q, inout uint seed)
 {
-  const PathWeather w     = frame.weather[0];
-  const bool        even  = hazeEven(q.shape);
-  const float3      up    = float3(0.0, 1.0, 0.0);
-  WeatherLight      kept  = noWeatherLight();
-  float             keptW = 0.0, keptPhase = 0.0, keptAir = 0.0, total = 0.0;
-  // the candidates, one of each kind, kept as they come (a reservoir: one number a candidate after the first)
+  const PathWeather w         = frame.weather[0];
+  const bool        even      = hazeEven(q.shape);
+  const float3      up        = float3(0.0, 1.0, 0.0);
+  WeatherLight      kept      = noWeatherLight();
+  float             keptPhase = 0.0, keptAir = 0.0;
+  AirReservoir      reservoir = airReservoir();
+  // the candidates, each kind's in turn, stratified over its lights, kept as they come (one number each)
   [loop]
   for(uint k = 0; k < kWeatherKinds; ++k)
   {
     if(!weatherHasKind(frame, k))
       continue;
-    const WeatherLight c     = weatherLightOf(frame, k, q.pos, seed);
-    float              phase = 1.0, air = 1.0, weight = 0.0;
-    if(q.mode == kAirHaze)
+    const uint count = airCandidatesFor(frame, k);
+    [loop]
+    for(uint j = 0; j < count; ++j)
     {
-      phase                 = hazePhase(dot(q.dir, c.toLight), w.hazeAnisotropy);
-      const float airLength = min(c.tMax, hazeExitDistance(q.pos, c.toLight, w.hazeSphere.xyz, w.hazeSphere.w));
-      air                   = exp(-q.sigma * (even ? airLength : hazeHeightDepth(q.shape, q.pos, c.toLight, 0.0, airLength)));
-      weight                = phase * air * luminance(c.light);
-    }
-    else if(q.mode == kAirWater)
-    {
-      phase  = groundWaterPhase(dot(q.dir, c.toLight));
-      weight = phase * luminance(c.light);
-    }
-    else
-      weight = luminance(c.light) * max(dot(c.toLight, up), 0.0);
-    if(!(weight > 0.0))
-      continue;
-    total += weight;
-    if(rand(seed) * total < weight)
-    {
-      kept      = c;
-      keptW     = weight;
-      keptPhase = phase;
-      keptAir   = air;
+      const WeatherLight c     = weatherLightOf(frame, k, q.pos, airCandidatePick(j, count, rand(seed)), seed);
+      float              phase = 1.0, air = 1.0, weight = 0.0;
+      if(q.mode == kAirHaze)
+      {
+        phase                 = hazePhase(dot(q.dir, c.toLight), w.hazeAnisotropy);
+        const float airLength = min(c.tMax, hazeExitDistance(q.pos, c.toLight, w.hazeSphere.xyz, w.hazeSphere.w));
+        air                   = exp(-q.sigma * (even ? airLength : hazeHeightDepth(q.shape, q.pos, c.toLight, 0.0, airLength)));
+        weight                = phase * air * luminance(c.light);
+      }
+      else if(q.mode == kAirWater)
+      {
+        phase  = groundWaterPhase(dot(q.dir, c.toLight));
+        weight = phase * luminance(c.light);
+      }
+      else
+        weight = luminance(c.light) * max(dot(c.toLight, up), 0.0);
+      if(!(weight > 0.0))
+        continue;
+      reservoir = airReservoirTake(reservoir, weight, count, rand(seed));
+      if(reservoir.taken)
+      {
+        kept      = c;
+        keptPhase = phase;
+        keptAir   = air;
+      }
     }
   }
-  if(!(keptW > 0.0) || !(total > kWeatherNothing))
+  if(!(reservoir.kept > 0.0) || !(reservoir.sum > kWeatherNothing))
     return q.mode == kAirCatcher ? float3(1.0) : float3(0.0);
   // (one shadow ray, whatever asked: the catcher's off its plane, no water under it)
   const float3 through = weatherVisibility(frame, leaveSurface(q.pos, q.mode == kAirCatcher ? up : kept.toLight), kept.toLight, kept.tMax, seed);
   if(q.mode == kAirCatcher)
     return float3(through.x);
-  return kept.light * through * keptPhase * keptAir * (total / keptW);
+  return kept.light * through * keptPhase * keptAir * airReservoirWeight(reservoir);
 }
 
 // --- the haze on the camera's segment

@@ -41,12 +41,12 @@ static_assert(sizeof(::shaderio::SkyBakePush) <= 128, "every device takes 128 by
 // than one at 10 a second would (the old renderer's kCloudDriftLongestFrame)
 constexpr float kLongestDriftFrame = 0.1f;
 constexpr float kSecondsPerHour    = 3600.0f;
-
-// Whether `a` and `b` make the same sky: what the tables, the clouds and the field are made of
-bool sameSky(const scene::Surroundings& a, const scene::Surroundings& b) {
-  return a.environment.source == b.environment.source && a.sun == b.sun && a.sky == b.sky;
-}
 }  // namespace
+
+bool Sky::sameSky(const scene::Surroundings& a, const scene::Surroundings& b) {
+  return a.environment.source == b.environment.source && a.sun == b.sun && a.sky == b.sky
+         && atmosphere::groundAlbedo(a.ground) == atmosphere::groundAlbedo(b.ground);
+}
 
 VkResult makeSkySetLayout(VkDevice device, VkDescriptorSetLayout& layout) {
   std::vector<VkDescriptorSetLayoutBinding> bindings;

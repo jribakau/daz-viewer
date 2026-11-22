@@ -345,8 +345,10 @@ void Session::tickAnimation() {
   m_playback.time  = time;
   m_playback.shown = true;
   showAnimation(true);
-  if(!m_playback.playing)
+  if(!m_playback.playing) {
+    updateSkinRain();   // the rain on the skin runs for the frame it stopped at
     documentChanged();  // stopped at its end: what shows the document reads where
+  }
   animationChanged();
 }
 
@@ -367,6 +369,7 @@ void Session::pause() {
   if(!m_playback.playing)
     return;
   m_playback.playing = false;
+  updateSkinRain();   // the rain on the skin runs for the frame it stopped at, drawn or not
   documentChanged();  // where it stopped, read in full
   animationChanged();
 }

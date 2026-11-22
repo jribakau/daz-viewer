@@ -2,6 +2,7 @@
 
 #include "engine/render/device.hpp"
 #include "engine/render/images.hpp"
+#include "engine/render/picture.hpp"
 #include "engine/render/rain_cells.hpp"
 #include "engine/render/scene_textures.hpp"
 #include "engine/render/shaders/rain.h"
@@ -50,6 +51,9 @@ constexpr uint32_t kShelterGroup = 16;
 constexpr uint32_t kRainSeed = 1;
 // the draw: six corners a drop
 constexpr uint32_t kStreakCorners = 6;
+// once it stops raining, its images are let go this many frames on: by then neither a frame in flight nor a
+// capture of the last picture (copied in the next frame's commands) reads them
+constexpr uint32_t kReleaseAfterFrames = 2;
 
 VkDescriptorSetLayoutBinding binding(uint32_t index, VkDescriptorType type) {
   return {.binding = index, .descriptorType = type, .descriptorCount = 1};
@@ -197,9 +201,15 @@ void RainPass::deinit() {
   m_alloc         = nullptr;
 }
 
+uint64_t RainPass::imageBytes(VkExtent2D extent) {
+  return render::imageBytes(kOverlayFormat, extent) + render::imageBytes(kCompositeFormat, extent)
+         + uint64_t(extent.width) * extent.height * sizeof(float) + shaderio::kRainMostStreaks * sizeof(shaderio::RainStreak);
+}
+
 void RainPass::releaseImages() {
   if(!m_alloc)
     return;
+  m_depthKept = false;
   m_alloc->destroyImage(m_overlay);
   m_alloc->destroyImage(m_composite);
   m_alloc->destroyBuffer(m_depthBuffer);
@@ -229,6 +239,7 @@ bool RainPass::ensureImages(VkExtent2D extent) {
   }
   m_imageExtent = extent;
   m_imagesFresh = true;
+  m_depthKept   = false;
   return true;
 }
 
@@ -239,8 +250,15 @@ RainNow RainPass::prepare(VkCommandBuffer cmd, const Frame& frame) {
   m_falling               = rain.falling;
   if(!active() || frame.extent.width == 0 || frame.extent.height == 0) {
     m_lastFrame = {};
+    m_depthKept = false;
+    // what it held at the light's size, let go once nothing reads it
+    if(m_composite.image && ++m_framesOff >= kReleaseAfterFrames) {
+      vkQueueWaitIdle(m_device->queue().queue);
+      releaseImages();
+    }
     return {};
   }
+  m_framesOff = 0;
   // the clock: real time while the drops fall, a long stall counting as a short frame
   if(m_falling && m_lastFrame != std::chrono::steady_clock::time_point{}) {
     const float seconds = std::min(std::chrono::duration<float>(frame.now - m_lastFrame).count(), kLongestFrame);
@@ -381,7 +399,18 @@ VkImageView RainPass::compose(VkCommandBuffer cmd, const Compose& in) {
                                             .descriptorCount = 1,
                                             .descriptorType  = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR}};
   const VkDescriptorSet      textures[] = {in.textures ? in.textures : m_noTextures};
-  m_depth.dispatch(cmd, tlas, &push, m_extent, kShelterGroup, textures);
+  // traced once a still (its frames after the first see as it did), a band of rows a dispatch as a large
+  // picture's samples are (kMostDispatchPixels)
+  if(!in.sameView || !m_depthKept || m_depthTlas != m_tlas) {
+    const uint32_t rows = bandRows(m_extent);
+    for(uint32_t first = 0; first < m_extent.height; first += rows) {
+      shaderio::RainPush band = push;
+      band.firstRow           = first;
+      m_depth.dispatch(cmd, tlas, &band, {m_extent.width, std::min(rows, m_extent.height - first)}, kShelterGroup, textures);
+    }
+    m_depthKept = true;
+    m_depthTlas = m_tlas;
+  }
   const VkWriteDescriptorSet environment[] = {sampledImage(kEnvironmentBinding, &in.environment)};
   constexpr uint32_t         kTexels       = uint32_t(shaderio::kRainLightWidth * shaderio::kRainLightHeight);
   m_light.dispatch(cmd, environment, &push, {kTexels * shaderio::kRainLightGroup, 1}, shaderio::kRainLightGroup);

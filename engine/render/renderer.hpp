@@ -127,10 +127,10 @@ public:
   /// isn't known, and kBuildHeadroom keeps room for it.
   uint64_t imagesToCome(VkExtent2D extent) const;
   /// What the images a picture `extent` big takes as `settings` draw it take, bytes: the light, the
-  /// picture, bloom's and the still denoiser's (when on); not the moving view's network's, which a
-  /// picture of a size of its own (setStillOnly) doesn't make. What making a picture of another size asks
-  /// of the GPU's memory past those it frees.
-  static uint64_t pictureBytes(VkExtent2D extent, const RenderSettings& settings);
+  /// picture, bloom's and the still denoiser's (when on), and the rain's where it `rains`; not the moving
+  /// view's network's, which a picture of a size of its own (setStillOnly) doesn't make. What making a
+  /// picture of another size asks of the GPU's memory past those it frees.
+  static uint64_t pictureBytes(VkExtent2D extent, const RenderSettings& settings, bool rains = false);
   /// Draws the still alone, or the moving view's network again: a picture rendered at a size of its own
   /// (Viewport::setPictureSize) is refined and kept, never drawn moving nor kept drawing, and the network's
   /// memory is given back meanwhile; a pick waits for the view to come back
@@ -288,8 +288,9 @@ private:
   /// path tracer reads of the haze, the ground's water, the rain and the skin's water, written with its frame
   void recordWeather(VkCommandBuffer cmd, VkExtent2D extent, std::chrono::steady_clock::time_point now);
   /// The light the develop pass takes with the rain's drops over it, `light` and `denoised` blended by
-  /// `lightShare` (renderer_weather.cpp); null where it doesn't rain
-  VkImageView composeRain(VkCommandBuffer cmd, VkImageView light, VkImageView denoised, float lightShare);
+  /// `lightShare` (renderer_weather.cpp); null where it doesn't rain. `sameView`: the frame goes on with the
+  /// still the frames before drew, whose depth the rain keeps
+  VkImageView composeRain(VkCommandBuffer cmd, VkImageView light, VkImageView denoised, float lightShare, bool sameView);
 
   Device*                              m_device = nullptr;
   nvvk::ResourceAllocator*             m_alloc  = nullptr;  // the device's

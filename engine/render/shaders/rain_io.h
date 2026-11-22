@@ -85,7 +85,7 @@ struct RainPush {
   uint32_t width;
   uint32_t height;
   float    lightShare;  ///< rainCompose: how much of the light is the still's, the rest Ray Reconstruction's
-  uint32_t pad;
+  uint32_t firstRow;    ///< rainDepth: the first of the rows it traces (a large picture's, a band a dispatch)
 };
 
 #ifdef __cplusplus

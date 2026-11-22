@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
@@ -113,4 +114,46 @@ TEST(Haze, AReservoirKeepsItsCandidatesByTheirWeights) {
   }
   EXPECT_NEAR(double(kept[1]) / kept[0], 3.0, 0.1);
   EXPECT_EQ(kept[2], 0);
+}
+
+TEST(Haze, APointOfTheAirsCandidatesOfEveryKindAddUpToAllItsLight) {
+  // a still draws several of a kind with several lights, the old still's four; one of one, and a moving frame one
+  EXPECT_EQ(airCandidatesOf(1, true), 1u);
+  EXPECT_EQ(airCandidatesOf(3, true), kAirLightCandidates);
+  EXPECT_EQ(kAirLightCandidates, 4u);
+  EXPECT_EQ(airCandidatesOf(3, false), 1u);
+  // stratified: each its own slice of the pick
+  for(uint32_t c = 0; c < 4; ++c) {
+    EXPECT_GE(airCandidatePick(c, 4, 0.0f), float(c) / 4.0f);
+    EXPECT_LT(airCandidatePick(c, 4, 0.999f), float(c + 1) / 4.0f);
+  }
+  EXPECT_LT(airCandidatePick(3, 4, 1.0f), 1.0f);
+  // what it gets of a sky (2u over a pdf of 1: 1 on average) and three lamps (1, 4 and 0.5, each a third's
+  // chance: 5.5 in all), each candidate weighed by the square root of what it gives (a weight needn't be what
+  // it gives): the kept one's light times the reservoir's weight is all of it on average, still or moving
+  const float                           lamps[] = {1.0f, 4.0f, 0.5f};
+  std::mt19937                          random(5);
+  std::uniform_real_distribution<float> u(0.0f, 1.0f);
+  for(const bool still : {true, false}) {
+    double    total = 0.0;
+    const int n     = 400000;
+    for(int i = 0; i < n; ++i) {
+      AirReservoir r    = airReservoir();
+      float        kept = 0.0f;
+      const float  sky  = 2.0f * u(random);
+      r                 = airReservoirTake(r, std::sqrt(sky), 1, u(random));
+      if(r.taken)
+        kept = sky;
+      const uint32_t count = airCandidatesOf(3, still);
+      for(uint32_t j = 0; j < count; ++j) {
+        const auto  lamp  = std::min(int(airCandidatePick(j, count, u(random)) * 3.0f), 2);
+        const float given = lamps[lamp] * 3.0f;
+        r                 = airReservoirTake(r, std::sqrt(given), count, u(random));
+        if(r.taken)
+          kept = given;
+      }
+      total += double(kept * airReservoirWeight(r));
+    }
+    EXPECT_NEAR(total / n, 6.5, 0.05) << (still ? "still" : "moving");
+  }
 }

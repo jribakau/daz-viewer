@@ -34,7 +34,7 @@ void Renderer::recordWeather(VkCommandBuffer cmd, VkExtent2D extent, std::chrono
                                          .rain     = rain});
 }
 
-VkImageView Renderer::composeRain(VkCommandBuffer cmd, VkImageView light, VkImageView denoised, float lightShare) {
+VkImageView Renderer::composeRain(VkCommandBuffer cmd, VkImageView light, VkImageView denoised, float lightShare, bool sameView) {
   if(!m_rain.active() || !showsLight(displayDrawn()))
     return VK_NULL_HANDLE;  // display values have no rain
   return m_rain.compose(cmd, {.light       = light,
@@ -45,7 +45,8 @@ VkImageView Renderer::composeRain(VkCommandBuffer cmd, VkImageView light, VkImag
                               .parts       = hasScene() ? m_scene->partTable() : 0,
                               .materials   = hasScene() ? m_scene->materials() : 0,
                               .pathFrame   = m_frameData.address,
-                              .lightScale  = m_lightScale});
+                              .lightScale  = m_lightScale,
+                              .sameView    = sameView});
 }
 
 }  // namespace fv::render

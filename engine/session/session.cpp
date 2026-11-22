@@ -1078,8 +1078,8 @@ std::string Session::save(const std::filesystem::path& path) {
       saved.writesMorphs   = !was || !was->shaping || !(was->shaping->dials == prop.shaping->dials);
       saved.writesPose     = !was || !was->shaping || !(was->shaping->pose == prop.shaping->pose);
     }
-    // its skin's rain over the record's where it changed since it was opened or saved
-    if(prop.kind == doc::Prop::Kind::Daz && prop.rain) {
+    // its skin's rain over the record's where it changed since it was opened or saved (none: the record's goes)
+    if(prop.kind == doc::Prop::Kind::Daz) {
       const doc::Prop* was = m_saved->find(prop.id);
       saved.rain           = prop.rain;
       saved.writesRain     = !was || was->rain != prop.rain;

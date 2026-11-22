@@ -181,4 +181,16 @@ TEST(SceneWeather, AFiguresRainOnItsSkinRoundTrips) {
   const fv::io::SceneFile again = readSceneFile(path);
   ASSERT_TRUE(again.ok()) << again.error;
   EXPECT_EQ(again.props[0].rain, props[0].rain);
+
+  // one whose rain went written as none: its record's goes, what else it has kept; it opens dry
+  props[0].rain       = std::nullopt;
+  props[2].writesRain = false;
+  ASSERT_TRUE(fv::io::writeSceneFile(path, {.original = again.json, .props = props}));
+  const Json dried = jsonOf(path);
+  EXPECT_FALSE(dried.at("props")[0].at("figure").contains("rain"));
+  EXPECT_EQ(dried.at("props")[0].at("figure").at("dforce"), false);
+  EXPECT_EQ(dried.at("props")[2].at("figure").at("rain").at("time"), "long");
+  const fv::io::SceneFile reopened = readSceneFile(path);
+  ASSERT_TRUE(reopened.ok()) << reopened.error;
+  EXPECT_FALSE(reopened.props[0].rain);
 }

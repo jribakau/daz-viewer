@@ -173,6 +173,7 @@ public:
   void stop() {
     m_loads.request_stop();
     m_restyleStop.request_stop();
+    m_rainStop.request_stop();
     m_rainer.stop();
     m_picker.stop();
     m_drawer.stop();
@@ -392,13 +393,14 @@ public:
   /// drops that landed, the runs and the drips; and whether a pass is due or under way
   struct SkinRainStats {
     int  beads = 0, tracks = 0, landed = 0, runs = 0, dripped = 0;
-    bool busy = false;
+    bool busy   = false;
+    int  passes = 0;  ///< the passes run for it (one asked for while another waited taking its place)
   };
   /// Prop `id`'s (a DAZ figure's) rain on its skin (doc::Prop::rain): an undo step ("Rain on <name>"; one of
   /// the same non-empty `kind` as the last joins it as doc::History::record says), and a pass of it once the
   /// edits pause, on a thread of its own, its water drawn as it lands (scene::simulateRain over the figure as
-  /// drawn: again once its pose, shape, turn or the settings stop changing; not while the timeline plays,
-  /// whose frames the water rides); off dries the skin
+  /// the version has it: again once its pose, shape, turn or the settings stop changing; not while the timeline
+  /// plays, whose frames the water rides); off dries the skin
   void setSkinRain(uint32_t id, const scene::SkinRain& rain, std::string kind = {}, doc::History::Merge merge = doc::History::Merge::Window);
   /// Prop `id`'s rain on its skin as its last pass left it
   SkinRainStats skinRainStats(uint32_t id) const;
@@ -1027,8 +1029,9 @@ private:
   std::map<uint32_t, std::shared_ptr<SkinWater>> m_skinWater;
   uint64_t                                       m_skinWaterVersion = 0, m_skinWaterSent = 0;
   std::function<void()>                          m_skinRainListener;
-  /// Asks a pass of each figure's rain whose figure, pose, turn or settings changed since its last (on the
-  /// draw worker, which has its flatten, then the rainer); dries those it no longer rains on
+  std::stop_source                               m_rainStop;  // stops the pass running (stop)
+  /// Asks a pass of each figure's rain whose figure, pose, turn, what it hides or settings changed since its
+  /// last (on the rainer, of the version as it is); dries those it no longer rains on
   void updateSkinRain();
   /// What the draw of `version` puts with its scene: its figures' water, each in its materials, and what each
   /// material takes of the rain (RenderScene::water), as m_skinWater has it now
