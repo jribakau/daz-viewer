@@ -1510,10 +1510,11 @@ std::string GpuScene::plan(const Device&                   device,
   m_stats.hiddenKept = pending.hidden ? uint32_t(pending.hidden->geometries.size()) : 0;
 
   // What it draws but a planet's ground (the placements no prop placed): its materials, their images, its
-  // lights, its settling hair and every prop's instance where it stands. The same as the version drawn's
-  // with a planet under both: only the ground was streamed in another cut.
+  // lights, the skin's water, its settling hair and every prop's instance where it stands. The same as the
+  // version drawn's with a planet under both: only the ground was streamed in another cut.
   LookHash look;
   look.add(materials);
+  look.add(pending.water.bytes);  // (the rain left on a figure's skin is no ground streamed)
   for(const std::shared_ptr<const scene::Image>& image : scene.images)
     look.add(image.get());
   look.add(lights.lights);

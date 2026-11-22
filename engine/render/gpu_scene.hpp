@@ -119,7 +119,7 @@ public:
     /// as it settled; otherwise the hair is put back as drawn and settles anew
     bool settleKept = false;
     /// It draws what the version before drew but for a planet's ground, streamed in another cut (every
-    /// prop's instance where it stood, the materials, their images and the lights the same): the still
+    /// prop's instance where it stood, the materials, their images, the lights and the skin's water the same): the still
     /// starts over, and Ray Reconstruction's history goes on, as it does when a light moves
     bool groundStreamed = false;
   };
