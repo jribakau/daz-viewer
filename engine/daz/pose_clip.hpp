@@ -17,17 +17,17 @@ namespace fv::daz {
 /// A channel of a bone over time: the bone by its id or name (empty: the figure's own bone, its root),
 /// which of its channels, and its keys
 struct BoneCurve {
-  std::string  bone;
-  Motion       motion = Motion::Rotation;
-  int          axis   = 0;  ///< 0 to 2, or kGeneralAxis for a general scale
-  scene::Curve curve;
+  std::string  bone;                       ///< its id or name; empty for the figure's own bone
+  Motion       motion = Motion::Rotation;  ///< which of its channels: a rotation, a translation, a scale
+  int          axis   = 0;                 ///< 0 to 2, or kGeneralAxis for a general scale
+  scene::Curve curve;                      ///< its keys: degrees, centimetres or a factor
 };
 
 /// What a DAZ pose preset's `scene.animations` hold, read as keys over time (as DAZ Studio saves an
 /// animated pose: a key a frame, [seconds, value], the third a key's interpolation): its bones' channels
 /// and its dials, each by what its url names, the keys in time order
 struct PoseFile {
-  std::vector<BoneCurve>                            bones;
+  std::vector<BoneCurve>                            bones;  ///< its bones' channels, by what its urls name
   std::vector<std::pair<std::string, scene::Curve>> dials;  ///< by modifier id
   size_t unread   = 0;      ///< channels of a url not read or of another node's (a worn item's dial)
   bool   animated = false;  ///< a channel has keys at two times or more
@@ -41,8 +41,8 @@ std::expected<PoseFile, std::string> readPoseFile(AssetStore& store, const std::
 /// dials (by the name a scene file gives each), as the old app's loadPoseClip resolved them; a file made
 /// for another Genesis retargeted from the skeleton of the figure it was made for (retarget.hpp)
 struct FigureClip {
-  std::vector<BoneCurve>                            bones;
-  std::vector<std::pair<std::string, scene::Curve>> dials;
+  std::vector<BoneCurve>                            bones;  ///< the figure's bones' channels, each by the bone's id
+  std::vector<std::pair<std::string, scene::Curve>> dials;  ///< its dials, by the name a scene file gives each
   float                                             duration = 0.0f;  ///< its last key's time, seconds
   size_t skipped  = 0;      ///< what it moves that the figure hasn't (the old app's skipped)
   bool   animated = false;  ///< its keys run over time

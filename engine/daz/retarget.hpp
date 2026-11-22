@@ -16,10 +16,11 @@ namespace fv::daz {
 /// joint (Genesis 2, 3, 8 and 9's names for a part as one: "lShldrBend" and "l_upperarm" are both the left
 /// "upperarm"; a name the table doesn't know is its token)
 struct BoneName {
-  char        side = 0;
-  std::string token;
-  std::string slot;
+  char        side = 0;  ///< 'l', 'r', or 0 for a bone of the middle
+  std::string token;     ///< the name lowercase, its side and separators off
+  std::string slot;      ///< the joint it is, as one across the Genesis generations
 };
+/// What `name` says its bone is (BoneName)
 BoneName readBoneName(std::string_view name);
 
 /// The base figure (a library path, "data/DAZ 3D/Genesis 8/Female/Genesis8Female.dsf") whose skeleton a

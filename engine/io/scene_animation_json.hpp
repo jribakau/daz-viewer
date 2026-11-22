@@ -20,6 +20,12 @@ void read(const Json& record, SceneProp& prop, std::vector<std::string>& notes);
 /// Writes `prop`'s animation over its `record`: each part where it has it, taken off where it hasn't
 void write(const SceneProp& prop, Json& record);
 
+/// A transform as a scene file keeps a prop's (`{t, r, e, s}`; scene_file.cpp's, which defines these):
+/// its rotation's angles where they are its quaternion's. A placement key keeps its placement so.
+scene::Transform transformIn(const Json& object);
+/// `transform` written into `object` as a scene file keeps a prop's
+void writeTransformIn(const scene::Transform& transform, Json& object);
+
 /// The file's timeline into `out` (none when it has none)
 void readPlayback(const Json& file, SceneFile& out);
 /// Writes `playback` over the file's; none leaves the file's as it is

@@ -10,6 +10,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 
@@ -222,6 +223,29 @@ TEST(DazRetarget, AGenesis8ArmsBendIsTheGenesis9ArmsAndTheHipsMoveScalesByItsHei
   EXPECT_NEAR(bend->curve.at(0.5f), 20.0f, 1.0f);
   // the hip 90 cm up where the source's is 100: its move nine tenths
   EXPECT_NEAR(hip->curve.at(1.0f), 9.0f, 1e-3f);
+}
+
+TEST(DazRetarget, AKeyFarOffGetsABoundedNumberOfKeysBetweenAndEnds) {
+  const fv::daz::Skeleton from  = skeletonOf(kGenesis8, "data/g8.dsf");
+  const fv::daz::Skeleton to    = skeletonOf(kGenesis9, "data/g9.dsf");
+  const fv::daz::PoseRig  toRig = fv::daz::poseRigOf(to, 0, {});
+  // a malformed time: two million seconds, past where a float stepped by a frame stops moving
+  const std::vector<BoneCurve> source{
+      {.bone   = "lForearmBend",
+       .motion = Motion::Rotation,
+       .axis   = 2,
+       .curve  = fv::scene::Curve{.keys = {{.time = 0.0f, .value = 0.0f}, {.time = 2.0e6f, .value = 30.0f}}}}};
+  const auto                   started = std::chrono::steady_clock::now();
+  const std::vector<BoneCurve> out     = fv::daz::retargetCurves(source, from, to, toRig);
+  const double     ms   = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  const BoneCurve* fore = find(out, "l_forearm", Motion::Rotation, 2);
+  ASSERT_TRUE(fore);
+  // ten minutes of keys between at most, then the file's last; its keys in order
+  EXPECT_LE(fore->curve.keys.size(), 18002u);
+  EXPECT_GT(fore->curve.keys.size(), 2u);
+  EXPECT_FLOAT_EQ(fore->curve.keys.back().time, 2.0e6f);
+  EXPECT_TRUE(std::ranges::is_sorted(fore->curve.keys, {}, &fv::scene::CurveKey::time));
+  std::printf("A key two million seconds off retargeted in %.0f ms (%zu keys)\n", ms, fore->curve.keys.size());
 }
 
 // With FV_DAZ_LIBRARY naming a content folder: a Genesis 8 Female animation, 12 s of mocap, put on Genesis 9

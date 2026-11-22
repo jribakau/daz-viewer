@@ -27,6 +27,7 @@ qt_add_executable(figure_viewer WIN32
   section.cpp section.hpp
   sidebar.cpp sidebar.hpp
   stage_panels.cpp stage_panels.hpp
+  still_sequence.cpp still_sequence.hpp
   thumbnails.cpp thumbnails.hpp
   timeline.cpp timeline.hpp
   turntable.cpp turntable.hpp

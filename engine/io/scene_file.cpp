@@ -1018,4 +1018,13 @@ std::expected<std::shared_ptr<const SceneJson>, std::string> writeSceneFile(cons
   return written;
 }
 
+namespace animation {
+scene::Transform transformIn(const Json& object) {
+  return transformOf(&object);
+}
+void writeTransformIn(const scene::Transform& transform, Json& object) {
+  writeTransform(transform, object);
+}
+}  // namespace animation
+
 }  // namespace fv::io

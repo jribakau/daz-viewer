@@ -1,5 +1,7 @@
 #include "app/timeline.hpp"
 
+#include "engine/scene/clip.hpp"
+
 #include <QDir>
 
 #include <algorithm>
@@ -10,8 +12,8 @@ namespace fv::app {
 namespace {
 // A frame's number in its file's name: four digits at least, as the old app's frameFile
 constexpr int kLeastFrameDigits = 4;
-// A time this near a key is on it, seconds: a millisecond (scene::kSameKeyTime)
-constexpr float kOnKey = 1e-3f;
+// How many frames from a key's a time is on it: half, the nearest frame's
+constexpr float kOnKeyFrames = 0.5f;
 }  // namespace
 
 int frameAt(float time, float fps) {
@@ -22,16 +24,19 @@ float onFrame(float time, float fps) {
   return float(frameAt(time, fps)) / fps;
 }
 
-std::vector<float> frameTimes(int first, int last, float fps) {
-  std::vector<float> times;
-  for(int frame = std::max(first, 0); frame <= last; ++frame)
-    times.push_back(float(frame) / fps);
-  return times;
+float onKeyWithin(float fps) {
+  return kOnKeyFrames / fps;
 }
 
-int lastFrame(float end, float fps, bool loop) {
-  const int frames = frameAt(end, fps);
-  return std::max(0, loop && frames > 0 ? frames - 1 : frames);
+int sequenceFrames(float end, float fps) {
+  return std::max(1, frameAt(std::max(end, 0.0f), std::max(fps, 1.0f)));
+}
+
+std::vector<float> sequenceTimes(int first, int last, float end, int frames) {
+  std::vector<float> times;
+  for(int frame = std::max(first, 0); frame <= last && frame < frames; ++frame)
+    times.push_back(float(double(frame) * double(std::max(end, 0.0f)) / double(frames)));
+  return times;
 }
 
 QString timeText(float time, float fps) {
@@ -61,14 +66,14 @@ std::optional<float> keyNear(std::span<const float> times, float time, float wit
 std::optional<float> keyBefore(std::span<const float> times, float time) {
   std::optional<float> before;
   for(const float key : times)
-    if(key < time - kOnKey)
+    if(key < time - scene::kSameKeyTime)
       before = key;
   return before;
 }
 
 std::optional<float> keyAfter(std::span<const float> times, float time) {
   for(const float key : times)
-    if(key > time + kOnKey)
+    if(key > time + scene::kSameKeyTime)
       return key;
   return std::nullopt;
 }

@@ -6,6 +6,7 @@
 #include "engine/daz/editable.hpp"
 #include "engine/daz/pose.hpp"
 #include "engine/daz/pose_clip.hpp"
+#include "engine/io/scene_animation.hpp"
 #include "engine/io/scene_file.hpp"
 
 #include <gtest/gtest.h>
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <thread>
 
@@ -161,6 +163,8 @@ std::filesystem::path writeFigureLibrary() {
     {"url": "name://@selection:?translation/y/value", "keys": [[0, 0], [2, 20]]}]}})");
   put("Poses/Still.duf", R"({"asset_info": {"type": "preset_pose"}, "scene": {"animations": [
     {"url": "name://@selection/arm:?rotation/z/value", "keys": [[0, 45]]}]}})");
+  put("Animations/Bend.duf", R"({"asset_info": {"type": "preset_pose"}, "scene": {"animations": [
+    {"url": "name://@selection/arm:?rotation/z/value", "keys": [[0, 0], [1, 90]]}]}})");
   return library;
 }
 
@@ -209,16 +213,25 @@ TEST(SessionAnimation, AModelsFirstClipShowsAndASeekOrRestPoseIsNoUndoStepNorACh
   session.stepFrames(-100);
   EXPECT_FLOAT_EQ(session.playback().time, 0.0f);
 
-  // another clip: an undo step, and its pose shown
+  // another clip (the old app's anim.select): no undo step, nor a change, and its pose shown; an edit
+  // made before it, undone, doesn't take it back
   session.seek(0.5f);
+  fv::scene::Transform aside;
+  aside.translation = glm::vec3(0, 0, 3);
+  session.setPlacement(id, aside);
+  ASSERT_TRUE(session.history().canUndo());
   session.setClip(id, 1);
   settle(session, display, ui);
-  EXPECT_EQ(session.history().undoLabel(), "Play Rise on slide.gltf");
+  EXPECT_EQ(session.history().undoLabel(), "Place slide.gltf");
   EXPECT_FLOAT_EQ(session.timelineEnd(), 1.0f);
   EXPECT_NEAR(nodeAt(session, id).y, 0.5f, 1e-5f);
   session.undo();
   settle(session, display, ui);
-  EXPECT_NEAR(nodeAt(session, id).x, 0.5f, 1e-5f);  // the slide, at the time shown
+  EXPECT_FALSE(session.modified());
+  EXPECT_NEAR(nodeAt(session, id).y, 0.5f, 1e-5f);  // the rise still, at the time shown
+  session.setClip(id, 0);
+  EXPECT_FALSE(session.history().canUndo());
+  EXPECT_NEAR(nodeAt(session, id).x, 0.5f, 1e-5f);  // the slide
   // at rest: the model's own pose, and nothing shown at a time until it plays or is sought
   session.restPose();
   settle(session, display, ui);
@@ -395,9 +408,13 @@ TEST(SessionAnimation, AnAnimatedPosePresetIsHeldAtItsEndAndASaveKeepsItAsTheOld
     settle(session, display, ui);
     EXPECT_EQ(session.history().undoLabel(), "Put Wave on Fig");
     EXPECT_FALSE(session.playback().playing);
-    EXPECT_FLOAT_EQ(session.playback().time, 2.0f);
+    EXPECT_FLOAT_EQ(session.playback().time, 0.0f);  // the timeline stays: the animation has a time of its own
+    EXPECT_FLOAT_EQ(session.document().scene->find(id)->animation->figure->time, 2.0f);
     EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 30.0f);  // its last frame
     EXPECT_FLOAT_EQ(poseOf(session, id, "Fig", Motion::Translation, 1), 20.0f);
+    const auto notices = session.takeNotices();
+    ASSERT_FALSE(notices.empty());
+    EXPECT_EQ(notices.back().text, "Applied Wave to Fig at its last frame. It's an animation (2.0 s): the Animation tab plays it.");
     // a key of the figure's own place at 1 s, and the timeline there
     session.seek(1.0f);
     session.setKey(id);
@@ -426,4 +443,306 @@ TEST(SessionAnimation, AnAnimatedPosePresetIsHeldAtItsEndAndASaveKeepsItAsTheOld
   session.restPose();
   EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 0.0f);
   settle(session, display, ui);
+}
+
+TEST(SessionAnimation, AnAnimationPutOnAFigureMovesNeitherTheTimelineNorAnotherPropNorKeysIt) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              a = addFigure(session, display, ui, library);
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  ASSERT_EQ(session.document().scene->props.size(), 2u);
+  const uint32_t b = session.document().scene->props[1].id;
+  // B holds Wave at its end, and is keyed where it stands at 0 and moved at 1 (auto-keyed)
+  session.applyPosePreset(b, "Animations/Wave.duf");
+  settle(session, display, ui);
+  session.seek(0.0f);
+  session.setKey(b);
+  session.seek(1.0f);
+  fv::scene::Transform there;
+  there.translation = glm::vec3(3, 0, 0);
+  session.setPlacement(b, there);
+  settle(session, display, ui);
+  const auto          keysOf = [&](uint32_t id) { return session.document().scene->find(id)->animation->keys; };
+  const fv::doc::Keys before = keysOf(b);
+  EXPECT_EQ(before.times(), (std::vector<float>{0.0f, 1.0f}));
+  const float bArm = poseOf(session, b, "arm", Motion::Rotation, 2);
+  EXPECT_FLOAT_EQ(bArm, 60.0f);  // Wave at 1 s
+
+  // Bend held on A at its end: A alone moves, the timeline stays at 1, and B is keyed at nothing new
+  session.applyPosePreset(a, "Animations/Bend.duf");
+  settle(session, display, ui);
+  EXPECT_EQ(session.history().undoLabel(), "Put Bend on Fig");
+  EXPECT_FLOAT_EQ(session.playback().time, 1.0f);
+  EXPECT_FLOAT_EQ(poseOf(session, a, "arm", Motion::Rotation, 2), 90.0f);
+  EXPECT_EQ(keysOf(b), before);
+  EXPECT_FLOAT_EQ(poseOf(session, b, "arm", Motion::Rotation, 2), bArm);
+  EXPECT_FLOAT_EQ(session.document().scene->find(b)->animation->figure->time, 1.0f);
+  EXPECT_FLOAT_EQ(session.document().scene->find(a)->animation->figure->time, 1.0f);  // Bend's end
+}
+
+TEST(SessionAnimation, AnotherAnimationPutOnTakesTheFirstOffItsChannelsBackWhereTheyStood) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  session.setPose(id, std::vector<fv::daz::PoseValue>{{.bone = "arm", .motion = Motion::Rotation, .axis = 2, .value = 10.0f}}, "Bend");
+  session.applyPosePreset(id, "Animations/Wave.duf");
+  settle(session, display, ui);
+  EXPECT_FLOAT_EQ(poseOf(session, id, "Fig", Motion::Translation, 1), 20.0f);
+  // Bend moves the arm alone: Wave's lift is put back, not left at Wave's end; what Bend found is the arm
+  // as Wave found it
+  session.applyPosePreset(id, "Animations/Bend.duf");
+  settle(session, display, ui);
+  EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 90.0f);
+  EXPECT_FLOAT_EQ(poseOf(session, id, "Fig", Motion::Translation, 1), 0.0f);
+  const fv::doc::FigureAnimation& bend = *session.document().scene->find(id)->animation->figure;
+  EXPECT_EQ(bend.name, "Bend");
+  ASSERT_EQ(bend.bonesBefore.size(), 1u);
+  EXPECT_FLOAT_EQ(bend.bonesBefore[0].value, 10.0f);
+  session.removeAnimation(id);
+  EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 10.0f);
+  EXPECT_FLOAT_EQ(poseOf(session, id, "Fig", Motion::Translation, 1), 0.0f);
+  settle(session, display, ui);
+}
+
+TEST(SessionAnimation, AnUndoShowsTheTimelineAgainButLeavesWhatTheUserPosedOfAFigure) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  session.applyPosePreset(id, "Animations/Wave.duf");
+  settle(session, display, ui);
+  // the arm Wave moves, turned by hand; then another edit, undone, and the arm's turn undone and redone
+  session.setPose(id, std::vector<fv::daz::PoseValue>{{.bone = "arm", .motion = Motion::Rotation, .axis = 2, .value = 50.0f}}, "Turn");
+  fv::scene::Transform there;
+  there.translation = glm::vec3(1, 0, 0);
+  session.setPlacement(id, there);
+  session.undo();
+  settle(session, display, ui);
+  EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 50.0f);
+  session.undo();
+  EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 30.0f);
+  session.redo();
+  EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 50.0f);
+  // the timeline moved: the animation puts the arm where it has it then
+  session.seek(1.0f);
+  EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 60.0f);
+  settle(session, display, ui);
+}
+
+TEST(SessionAnimation, ASaveWritesThePoseShownAgainstWhatTheFileHolds) {
+  const std::filesystem::path library = writeFigureLibrary();
+  const std::filesystem::path path    = folder() / "rested.fvscene";
+  {
+    FakeDisplay    display;
+    UiQueue        ui;
+    Session        session(display, ui.poster());
+    const uint32_t id = addFigure(session, display, ui, library);
+    session.setPose(id, std::vector<fv::daz::PoseValue>{{.bone = "arm", .motion = Motion::Rotation, .axis = 2, .value = 10.0f}}, "Bend");
+    session.applyPosePreset(id, "Animations/Wave.duf");
+    settle(session, display, ui);
+    ASSERT_TRUE(session.save(path).empty());
+  }
+  {
+    // opened at Wave's end; at rest (no change), then taken off (the pose as it is): saved, the pose the
+    // user took it back to, not the file's
+    FakeDisplay display;
+    UiQueue     ui;
+    Session     session(display, ui.poster());
+    session.setContentLibrary({library});
+    session.open(path);
+    settle(session, display, ui);
+    const uint32_t id = session.document().scene->props[0].id;
+    EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 30.0f);
+    session.restPose();
+    EXPECT_FALSE(session.modified());
+    session.removeAnimation(id);
+    EXPECT_TRUE(session.modified());
+    settle(session, display, ui);
+    ASSERT_TRUE(session.save(path).empty());
+  }
+  const fv::io::SceneFile file = fv::io::readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_EQ(file.props.size(), 1u);
+  EXPECT_FALSE(file.props[0].animation && file.props[0].animation->figure);
+  const auto arm = std::ranges::find(file.props[0].pose, std::string("arm"), &fv::io::SceneProp::PoseValue::bone);
+  ASSERT_NE(arm, file.props[0].pose.end());
+  EXPECT_FLOAT_EQ(arm->value, 10.0f);
+}
+
+TEST(SessionAnimation, AHiddenFiguresAnimationIsKeptBySaveAndReadOnceItIsShown) {
+  const std::filesystem::path library = writeFigureLibrary();
+  const std::filesystem::path path    = folder() / "hidden.fvscene";
+  const std::filesystem::path again   = folder() / "hidden-again.fvscene";
+  {
+    FakeDisplay    display;
+    UiQueue        ui;
+    Session        session(display, ui.poster());
+    const uint32_t id = addFigure(session, display, ui, library);
+    session.applyPosePreset(id, "Animations/Wave.duf");
+    settle(session, display, ui);
+    session.setShown(id, false);
+    ASSERT_TRUE(session.save(path).empty());
+  }
+  const auto animationIn = [](const std::filesystem::path& file) -> std::optional<fv::io::SceneAnimation::Figure> {
+    const fv::io::SceneFile read = fv::io::readSceneFile(file);
+    if(!read.ok() || read.props.empty() || !read.props[0].animation || !read.props[0].animation->figure)
+      return std::nullopt;
+    return *read.props[0].animation->figure;
+  };
+  // opened with no library, and with one: the hidden figure isn't read, and a save keeps its animation as
+  // it came
+  for(const bool withLibrary : {false, true}) {
+    FakeDisplay display;
+    UiQueue     ui;
+    Session     session(display, ui.poster());
+    if(withLibrary)
+      session.setContentLibrary({library});
+    session.open(path);
+    settle(session, display, ui);
+    const uint32_t id = session.document().scene->props[0].id;
+    ASSERT_TRUE(session.document().scene->find(id)->animation);
+    EXPECT_FALSE(session.document().scene->find(id)->animation->figure->clip);
+    EXPECT_TRUE(session.takeErrors().empty());
+    ASSERT_TRUE(session.save(again).empty());
+    const auto kept = animationIn(again);
+    ASSERT_TRUE(kept);
+    EXPECT_EQ(kept->asset, "Animations/Wave.duf");
+    EXPECT_FLOAT_EQ(kept->time, 2.0f);
+    if(!withLibrary)
+      continue;
+    // shown: read, its figure and then its animation
+    session.setShown(id, true);
+    settle(session, display, ui);
+    const fv::doc::Prop& prop = *session.document().scene->find(id);
+    ASSERT_TRUE(prop.figure && prop.animation && prop.animation->figure);
+    EXPECT_TRUE(prop.animation->figure->clip);
+    EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 30.0f);
+  }
+}
+
+TEST(SessionAnimation, AHiddenModelsClipIsKeptBySave) {
+  const std::filesystem::path path = folder() / "clip.fvscene";
+  {
+    FakeDisplay display;
+    UiQueue     ui;
+    Session     session(display, ui.poster());
+    session.open(writeSlide());
+    settle(session, display, ui);
+    const uint32_t id = session.document().scene->props[0].id;
+    session.setClip(id, 1);
+    session.setShown(id, false);
+    ASSERT_TRUE(session.save(path).empty());
+  }
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.open(path);
+  settle(session, display, ui);
+  EXPECT_FALSE(session.document().scene->props[0].model);  // hidden: not read
+  ASSERT_TRUE(session.save(path).empty());
+  const fv::io::SceneFile file = fv::io::readSceneFile(path);
+  ASSERT_TRUE(file.ok() && file.props.size() == 1u && file.props[0].animation);
+  EXPECT_EQ(file.props[0].animation->clip, 1);
+}
+
+TEST(SessionAnimation, AFrameThatCantBeBuiltStopsItPlaying) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.open(writeSlide());
+  settle(session, display, ui);
+  session.play();
+  std::this_thread::sleep_for(20ms);
+  session.tickAnimation();
+  // the frame's build fails: it stops, said once, rather than failing again each frame
+  for(int jobs = 0; jobs < 20 && !display.scenes.back().done; ++jobs)
+    ASSERT_TRUE(ui.runNext());
+  ASSERT_TRUE(display.scenes.back().done);
+  std::exchange(display.scenes.back().done, nullptr)({.error = "there isn't the GPU memory"});
+  for(int jobs = 0; jobs < 20 && session.playback().playing; ++jobs)
+    ASSERT_TRUE(ui.runNext());
+  EXPECT_FALSE(session.playback().playing);
+  EXPECT_EQ(session.takeErrors().size(), 1u);
+  settle(session, display, ui);
+}
+
+TEST(SessionAnimation, AVamClipOfTheOldAppsIsKeptAsItCameAndNoError) {
+  const std::filesystem::path library = writeFigureLibrary();
+  const std::filesystem::path path    = folder() / "vam.fvscene";
+  {
+    FakeDisplay display;
+    UiQueue     ui;
+    Session     session(display, ui.poster());
+    ASSERT_NE(addFigure(session, display, ui, library), 0u);
+    session.setPose(session.document().scene->props[0].id,
+                    std::vector<fv::daz::PoseValue>{{.bone = "arm", .motion = Motion::Rotation, .axis = 2, .value = 10.0f}}, "Bend");
+    settle(session, display, ui);
+    ASSERT_TRUE(session.save(path).empty());
+  }
+  // the old app's record of a VaM Timeline clip played on the figure
+  std::string text;
+  {
+    std::ifstream in(path, std::ios::binary);
+    text.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  const std::string figure = "\"figure\": {";
+  const size_t      at     = text.find(figure);
+  ASSERT_NE(at, std::string::npos) << text;
+  text.insert(at + figure.size(), R"("animation": {"path": "C:/VaM/Saves/scene/Dance.json", "person": "Person", "clip": "Dance 1", )"
+                                  R"("time": 1.5, "playing": true, "before": {"bones": {}, "dials": {}}}, )");
+  std::ofstream(path, std::ios::binary) << text;
+
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.open(path);
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  const fv::doc::Prop& prop = session.document().scene->props[0];
+  ASSERT_TRUE(prop.animation && prop.animation->figure);
+  EXPECT_TRUE(prop.animation->figure->vam);
+  EXPECT_EQ(prop.animation->figure->name, "Dance 1");
+  EXPECT_FALSE(session.animated());
+  ASSERT_TRUE(session.save(path).empty());
+  std::ifstream     in(path, std::ios::binary);
+  const std::string saved((std::istreambuf_iterator<char>(in)), {});
+  EXPECT_NE(saved.find("\"person\": \"Person\""), std::string::npos) << saved;
+  EXPECT_NE(saved.find("\"time\": 1.5"), std::string::npos);
+  EXPECT_NE(saved.find("\"playing\": true"), std::string::npos);
+}
+
+TEST(SessionAnimation, AFiguresAnimationReadStoppedByAnOpenThatFailsIsReadAgain) {
+  const std::filesystem::path library = writeFigureLibrary();
+  const std::filesystem::path path    = folder() / "held.fvscene";
+  {
+    FakeDisplay    display;
+    UiQueue        ui;
+    Session        session(display, ui.poster());
+    const uint32_t id = addFigure(session, display, ui, library);
+    session.applyPosePreset(id, "Animations/Wave.duf");
+    settle(session, display, ui);
+    ASSERT_TRUE(session.save(path).empty());
+  }
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.open(path);
+  // opened, its animation's read asked for: then another file opened, which fails
+  for(int jobs = 0; jobs < 50 && session.document().scene->props.empty(); ++jobs)
+    ASSERT_TRUE(ui.runNext());
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  session.open(folder() / "missing.fvscene");
+  settle(session, display, ui);
+  EXPECT_EQ(session.takeErrors().size(), 1u);
+  const fv::doc::Prop& prop = session.document().scene->props[0];
+  ASSERT_TRUE(prop.animation && prop.animation->figure);
+  EXPECT_TRUE(prop.animation->figure->clip);
 }

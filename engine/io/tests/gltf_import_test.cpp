@@ -896,3 +896,40 @@ TEST(GltfImport, AnAnimationIsAClipOfItsNodesChannelsByTheModelsNodes) {
   // at its end the turn is taken: a quarter turn about y
   EXPECT_NEAR(clipPose(result.model, clip, 2.0f)[1][0].z, -1.0f, 1e-5f);
 }
+
+TEST(GltfImport, EveryAnimationIsAClipInItsPlaceAndOneFastgltfWouldRefuseDoesntRefuseTheFile) {
+  const auto   folder = testFolder("animation-faults");
+  GltfBuilder  gltf;
+  const size_t positions = gltf.positions({0, 0, 0, 1, 0, 0, 0, 1, 0});
+  const size_t times     = gltf.add<float>({0.0f, 2.0f}, 5126, "SCALAR", R"(, "min": [0], "max": [2])");
+  const size_t moves     = gltf.add<float>({0, 0, 0, 4, 0, 0}, 5126, "VEC3");
+  const size_t weights   = gltf.add<float>({0, 1}, 5126, "SCALAR");
+  // the first moves morph weights alone, the second has no channel, the third two on one node's path (the
+  // last of them wins), the fourth a channel whose keys and values don't agree
+  const auto path = gltf.save(folder / "faults.gltf", std::format(R"("meshes": [{{"primitives": [{{"attributes": {{"POSITION": {}}}}}]}}],
+  "nodes": [{{"mesh": 0}}],
+  "scenes": [{{"nodes": [0]}}],
+  "animations": [
+    {{"name": "Blink", "samplers": [{{"input": {}, "output": {}}}], "channels": [{{"sampler": 0, "target": {{"node": 0, "path": "weights"}}}}]}},
+    {{"name": "Empty", "samplers": [], "channels": []}},
+    {{"name": "Twice", "samplers": [{{"input": {}, "output": {}}}],
+      "channels": [{{"sampler": 0, "target": {{"node": 0, "path": "translation"}}}}, {{"sampler": 0, "target": {{"node": 0, "path": "translation"}}}}]}},
+    {{"name": "Short", "samplers": [{{"input": {}, "output": {}}}], "channels": [{{"sampler": 0, "target": {{"node": 0, "path": "translation"}}}}]}}])",
+                                                                  positions, times, weights, times, moves, times, weights));
+  const auto result = importGltf(path);
+  ASSERT_TRUE(result.ok()) << result.error;
+  // each in the file's order, so a scene file's model.clip picks the same one the old app played
+  ASSERT_EQ(result.model.clips.size(), 4u);
+  const auto& clips = result.model.clips;
+  EXPECT_EQ(clips[0].name, "Blink");
+  EXPECT_TRUE(clips[0].channels.empty());
+  EXPECT_EQ(clips[0].unplayed, 1u);
+  EXPECT_FLOAT_EQ(clips[0].duration(), 2.0f);  // its weights' keys
+  EXPECT_EQ(clips[1].name, "Empty");
+  EXPECT_FLOAT_EQ(clips[1].duration(), 0.0f);
+  EXPECT_EQ(clips[2].channels.size(), 2u);
+  EXPECT_NEAR(clipPose(result.model, clips[2], 1.0f)[0][3].x, 2.0f, 1e-5f);
+  EXPECT_TRUE(clips[3].channels.empty());  // left out, with a note
+  EXPECT_TRUE(std::ranges::any_of(result.notes,
+                                  [](const std::string& note) { return note.find("Short") != std::string::npos; }));
+}

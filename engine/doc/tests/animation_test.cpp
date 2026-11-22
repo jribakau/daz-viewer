@@ -82,3 +82,14 @@ TEST(Animation, AModelsFirstClipPlaysUnlessItsPropSaysAnotherOrNoneAndTheTimelin
       std::make_shared<fv::doc::Animation>(fv::doc::Animation{.keys = fv::doc::keyedAt({}, 4.0f, at(0.0f, 0.0f), {})});
   EXPECT_FLOAT_EQ(fv::doc::timelineEnd(scene), 4.0f);
 }
+
+TEST(Animation, AFiguresDazAnimationMovesItOnlyOnceItIsRead) {
+  fv::doc::Scene scene;
+  scene.props.push_back({.id = 1});
+  // as a scene file names it, not read yet (or a VaM clip): kept, moving nothing
+  auto named = std::make_shared<fv::doc::FigureAnimation>(fv::doc::FigureAnimation{.name = "Walk", .time = 1.5f});
+  scene.props[0].animation = std::make_shared<fv::doc::Animation>(fv::doc::Animation{.figure = named});
+  EXPECT_FALSE(fv::doc::movingFigure(scene.props[0]));
+  EXPECT_FALSE(fv::doc::animated(scene.props[0]));
+  EXPECT_FLOAT_EQ(fv::doc::timelineEnd(scene), 0.0f);
+}

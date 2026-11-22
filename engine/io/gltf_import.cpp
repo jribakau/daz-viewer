@@ -750,23 +750,37 @@ private:
     return found->second;
   }
 
-  // Each animation, into the model as a clip of its nodes' translations, rotations and scales (its
-  // morph weights aren't, as morph targets aren't read: a note says so); a channel whose sampler's keys
-  // and values don't agree is left out with a note, and an animation left with no channel goes
+  // Each animation, into the model as a clip of its nodes' translations, rotations and scales, every one
+  // in the file's order (a scene file's model.clip is its place among them), one with no channel played
+  // too: its morph weights aren't, as morph targets aren't read (a note says so), but they give it its
+  // length. A channel whose sampler's keys and values don't agree is left out with a note: what
+  // fastgltf::validate would refuse the whole file for (an animation of no channel, two channels on one
+  // node's path) the importer takes as it can.
   void readAnimations() {
     size_t weights = 0;
     for(size_t a = 0; a < m_asset.animations.size(); ++a) {
       const fastgltf::Animation& animation = m_asset.animations[a];
       scene::Clip                clip{.name = animation.name.empty() ? std::format("Clip {}", a + 1) :
                                                                        std::string(std::string_view(animation.name))};
+      // its first and last keys' times, over every channel read
+      bool       timed  = false;
+      const auto timeOf = [&](const std::vector<float>& times) {
+        clip.start = timed ? std::min(clip.start, times.front()) : times.front();
+        clip.end   = timed ? std::max(clip.end, times.back()) : times.back();
+        timed      = true;
+      };
       for(const fastgltf::AnimationChannel& channel : animation.channels) {
         if(!channel.nodeIndex || *channel.nodeIndex >= m_nodeIndex.size() || channel.samplerIndex >= animation.samplers.size())
           continue;
+        const fastgltf::AnimationSampler& sampler = animation.samplers[channel.samplerIndex];
         if(channel.path == fastgltf::AnimationPath::Weights) {
           ++weights;
+          ++clip.unplayed;
+          if(const auto times = read<float>(sampler.inputAccessor, fastgltf::AccessorType::Scalar);
+             times && !times->empty() && std::ranges::is_sorted(*times))
+            timeOf(*times);
           continue;
         }
-        const fastgltf::AnimationSampler& sampler = animation.samplers[channel.samplerIndex];
         scene::ClipChannel out{.node = m_nodeIndex[*channel.nodeIndex],
                                .path = channel.path == fastgltf::AnimationPath::Rotation ? scene::ClipPath::Rotation :
                                        channel.path == fastgltf::AnimationPath::Scale    ? scene::ClipPath::Scale :
@@ -788,13 +802,11 @@ private:
           m_notes.push_back(std::format("{}: a channel's keys and values don't agree: it is left out", clip.name));
           continue;
         }
-        out.times  = std::move(*times);
-        clip.start = clip.channels.empty() ? out.times.front() : std::min(clip.start, out.times.front());
-        clip.end   = clip.channels.empty() ? out.times.back() : std::max(clip.end, out.times.back());
+        out.times = std::move(*times);
+        timeOf(out.times);
         clip.channels.push_back(std::move(out));
       }
-      if(!clip.channels.empty())
-        m_model.clips.push_back(std::move(clip));
+      m_model.clips.push_back(std::move(clip));
     }
     if(weights > 0)
       m_notes.push_back(std::format("{} of its animations' channels move morph weights, which aren't played: its morph targets aren't read",
@@ -1178,12 +1190,17 @@ ImportResult importGltf(const std::filesystem::path& path, std::stop_token stop)
   auto loaded = parser.loadGltf(data, folder, fastgltf::Options::None, kParsed);
   if(loaded.error() != fastgltf::Error::None)
     return fail(describe(loaded.error()));
-  const fastgltf::Asset& asset = loaded.get();
+  fastgltf::Asset& asset = loaded.get();
 
   for(const auto& extension : asset.extensionsRequired)
     if(std::ranges::find(kUndecodedExtensions, std::string_view(extension)) != kUndecodedExtensions.end())
       return fail(std::format("it needs {}, which the importer can't decode yet", std::string_view(extension)));
-  if(const fastgltf::Error invalid = fastgltf::validate(asset); invalid != fastgltf::Error::None)
+  // validated without its animations: a fault of one is the importer's to leave out (readAnimations), not
+  // a reason to refuse a model that drew before animations were read
+  std::vector<fastgltf::Animation> animations = std::exchange(asset.animations, {});
+  const fastgltf::Error            invalid    = fastgltf::validate(asset);
+  asset.animations                            = std::move(animations);
+  if(invalid != fastgltf::Error::None)
     return fail(describe(invalid));
   BufferBytes buffers;
   if(std::string error = buffers.resolve(asset, chunk.claimed ? chunk.chunk : std::span<const std::byte>{}, folder);

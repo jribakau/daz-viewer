@@ -264,11 +264,13 @@ TEST(SessionPose, APosePresetPosesTheFigureWithinItsLimits) {
   EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 120.0f);
   EXPECT_FLOAT_EQ(poseOf(session, id, "Fig", Motion::Translation, 1), 20.0f);
   EXPECT_EQ(propOf(session, id).shaping->pose.size(), 2u);
-  // said as the old app said it: the tail it hasn't skipped
+  // said as the old app said it: an animation the Animation tab plays, the tail it hasn't skipped
   const auto notices = session.takeNotices();
   ASSERT_EQ(notices.size(), 1u);
   EXPECT_EQ(notices[0].about, Session::Notice::About::PosePreset);
-  EXPECT_EQ(notices[0].text, "Applied Wave at its last frame. 1 of its controls aren't on this figure and were skipped.");
+  EXPECT_EQ(notices[0].text,
+            "Applied Wave at its last frame. It's an animation (1.0 s): the Animation tab plays it. 1 of its controls "
+            "aren't on this figure and were skipped.");
   EXPECT_TRUE(session.takeErrors().empty());
 }
 

@@ -1,6 +1,7 @@
 #include "app/animation_panel.hpp"
 
 #include "app/folders.hpp"
+#include "app/morph_list.hpp"
 #include "app/section.hpp"
 #include "app/timeline.hpp"
 #include "engine/daz/library.hpp"
@@ -37,27 +38,25 @@ namespace {
 constexpr int kTickMs = 16;
 // How far apart the slider's frames are sent at most while it is dragged, ms: a display's frame
 constexpr int kScrubMs = 16;
-// The key strip: its height, how near a click must be to a key to pick it, and a key's mark, px
+// The key strip: its height, how near a click must be to a key to pick it, a key's mark, and the width
+// of the line at the time shown, px
 constexpr int kStripHeight = 30;
 constexpr int kStripWidth  = 200;
 constexpr int kGrabPx      = 5;
 constexpr int kKeyHalf     = 4;
+constexpr int kTimeLinePx  = 2;
 // How many rows of clips the list shows before it scrolls
 constexpr int kClipRows = 5;
+// The time slider's steps a second: a millisecond each, the old app's Time slider's step
+constexpr int kSliderPerSecond = 1000;
 // The playback options a slider and a choice offer: speed from a tenth to twice real time (the old
-// app's), the frame rates a step goes by, the timeline's length in seconds
-const Range   kSpeedRange{.min = 0.1, .max = 2.0, .step = 0.05, .decimals = 2, .unit = QStringLiteral("×")};
-constexpr int kFpsChoices[] = {12, 24, 25, 30, 60};
-const Range   kLengthRange{.min = 0.1, .max = 3600.0, .step = 1.0, .decimals = 1, .unit = QStringLiteral("s")};
+// app's), the timeline's length in seconds
+const Range kSpeedRange{.min = 0.1, .max = 2.0, .step = 0.05, .decimals = 2, .unit = QStringLiteral("×")};
+const Range kLengthRange{.min = 0.1, .max = 3600.0, .step = 1.0, .decimals = 1, .unit = QStringLiteral("s")};
 // What the settings keep: the user's last Play or Pause, which a scene opened follows (the old app's
 // --animPlay, on at first), and auto-key
 constexpr char kPlayKey[]    = "animation/play";
 constexpr char kAutoKeyKey[] = "animation/autoKey";
-// what a scene file calls a body, which Import goes to by itself among other figures (the Pose tab's)
-constexpr std::string_view kCharacterKind = "character";
-constexpr uint32_t         kNoProp        = 0;
-// the library folder Import opens in, as the old app's did
-constexpr char kPeopleFolder[] = "People";
 // A listed clip that is a figure's DAZ animation, not one of its model's
 constexpr int32_t kFigureClip = -1;
 // How often an unattended run looks whether its scene is drawn, ms
@@ -69,6 +68,19 @@ QToolButton* toolButton(const QString& text, const QString& tip) {
   button->setToolTip(tip);
   button->setAutoRaise(true);
   return button;
+}
+
+// A time as the slider's steps, and back
+int sliderOf(float time) {
+  return int(std::lround(double(time) * kSliderPerSecond));
+}
+float timeOfSlider(int value) {
+  return float(double(value) / kSliderPerSecond);
+}
+
+// Whether two times are one key's
+bool sameKey(float a, float b) {
+  return std::abs(a - b) <= scene::kSameKeyTime;
 }
 }  // namespace
 
@@ -93,7 +105,7 @@ void KeyStrip::show(std::vector<float> keys, float time, float end, float fps) {
   m_time = time;
   m_end  = end;
   m_fps  = fps;
-  if(m_picked && !keyNear(m_keys, *m_picked, 0.5f / m_fps))
+  if(m_picked && !keyNear(m_keys, *m_picked, onKeyWithin(m_fps)))
     m_picked.reset();  // taken off since
   update();
 }
@@ -120,10 +132,10 @@ void KeyStrip::paintEvent(QPaintEvent*) {
   painter.setRenderHint(QPainter::Antialiasing);
   const int middle = strip.center().y();
   for(const float key : m_keys) {
-    const bool  dragged = m_dragFrom && std::abs(*m_dragFrom - key) < 1e-6f;
+    const bool  dragged = m_dragFrom && sameKey(*m_dragFrom, key);
     const float at      = dragged ? m_dragTo : key;
     const int   x       = xOfTime(at, m_end, width());
-    const bool  lit     = dragged || (m_picked && std::abs(*m_picked - key) < 1e-6f);
+    const bool  lit     = dragged || (m_picked && sameKey(*m_picked, key));
     painter.setPen(colors.text().color());
     painter.setBrush(lit ? colors.highlight() : colors.button());
     const QPointF diamond[] = {{double(x), double(middle - kKeyHalf)},
@@ -133,7 +145,7 @@ void KeyStrip::paintEvent(QPaintEvent*) {
     painter.drawPolygon(diamond, 4);
   }
   // the time shown
-  painter.setPen(QPen(colors.highlight().color(), 2));
+  painter.setPen(QPen(colors.highlight().color(), kTimeLinePx));
   const int x = xOfTime(m_time, m_end, width());
   painter.drawLine(x, rect().top(), x, rect().bottom());
 }
@@ -162,7 +174,7 @@ void KeyStrip::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void KeyStrip::mouseReleaseEvent(QMouseEvent*) {
-  if(m_dragFrom && std::abs(m_dragTo - *m_dragFrom) > 1e-6f && onMove) {
+  if(m_dragFrom && !sameKey(m_dragTo, *m_dragFrom) && onMove) {
     const float from = *m_dragFrom;
     m_picked         = m_dragTo;
     m_dragFrom.reset();
@@ -183,7 +195,7 @@ AnimationPanel::AnimationPanel(session::Session& session, std::function<void()> 
   connect(&m_ticker, &QTimer::timeout, this, [this] { m_session.tickAnimation(); });
   m_scrub.setSingleShot(true);
   m_scrub.setInterval(kScrubMs);
-  connect(&m_scrub, &QTimer::timeout, this, [this] { m_session.seek(float(m_scrubFrame) / m_session.playback().fps); });
+  connect(&m_scrub, &QTimer::timeout, this, [this] { m_session.seek(timeOfSlider(m_scrubTo)); });
 
   auto* column = new QVBoxLayout(this);
   column->setContentsMargins(0, 0, 0, 0);
@@ -195,8 +207,12 @@ AnimationPanel::AnimationPanel(session::Session& session, std::function<void()> 
   m_empty->setWordWrap(true);
   clips->form()->addRow(m_empty);
   m_clips = new QListWidget;
-  m_clips->setToolTip(tr("A model's clips and the DAZ animations on figures: click one to play it from its start"));
-  m_clips->setMaximumHeight(m_clips->sizeHintForRow(0) > 0 ? m_clips->sizeHintForRow(0) * kClipRows : kStripHeight * kClipRows);
+  m_clips->setToolTip(
+      tr("A model's clips and the DAZ animations on figures: click one to play it from its start; "
+         "a DAZ animation's × takes it off its figure"));
+  // a row is a line of text beside a tool button (a DAZ animation's ×)
+  m_clips->setMaximumHeight(std::max(m_clips->fontMetrics().lineSpacing(), QToolButton().sizeHint().height()) * kClipRows
+                            + 2 * m_clips->frameWidth());
   clips->form()->addRow(m_clips);
   connect(m_clips, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) { playRow(m_clips->row(item)); });
   connect(m_clips, &QListWidget::currentRowChanged, this, [this] { refresh(); });
@@ -248,23 +264,23 @@ AnimationPanel::AnimationPanel(session::Session& session, std::function<void()> 
     m_session.setPlayOnOpen(play);
   });
   m_time = new QSlider(Qt::Horizontal);
-  m_time->setToolTip(tr("The time shown: drag to scrub. Paused, the view refines the frame to a still."));
+  m_time->setToolTip(tr("The time shown, to the millisecond: drag to scrub. Paused, the view refines it to a still."));
   m_timeText = new QLabel;
   playback->form()->addRow(m_time);
   playback->form()->addRow(m_timeText);
-  connect(m_time, &QSlider::valueChanged, this, [this](int frame) {
-    if(!m_time->isSliderDown() && frame == frameAt(m_session.playback().time, m_session.playback().fps))
+  connect(m_time, &QSlider::valueChanged, this, [this](int value) {
+    if(!m_time->isSliderDown() && value == sliderOf(m_session.playback().time))
       return;  // shown, not moved
-    m_scrubFrame = frame;
+    m_scrubTo = value;
     if(!m_scrub.isActive())
       m_scrub.start();
   });
   connect(m_time, &QSlider::sliderReleased, this, [this] {
     m_scrub.stop();
-    m_session.seek(float(m_time->value()) / m_session.playback().fps);
+    m_session.seek(timeOfSlider(m_time->value()));
   });
   QStringList rates;
-  for(const int fps : kFpsChoices)
+  for(const int fps : kFrameRates)
     rates << tr("%1 fps").arg(fps);
   m_controls.slider(
       playback->form(), tr("Speed"), tr("How fast it plays: times real time"), kSpeedRange,
@@ -283,12 +299,12 @@ AnimationPanel::AnimationPanel(session::Session& session, std::function<void()> 
   m_controls.choice(
       playback->form(), tr("Frame rate"), tr("The frames a second a step goes by, and keys snap to"), rates,
       [this] {
-        const auto at = std::ranges::find(kFpsChoices, int(std::lround(m_session.playback().fps)));
-        return at == std::end(kFpsChoices) ? -1 : int(at - std::begin(kFpsChoices));
+        const auto at = std::ranges::find(kFrameRates, int(std::lround(m_session.playback().fps)));
+        return at == std::end(kFrameRates) ? -1 : int(at - std::begin(kFrameRates));
       },
       [this](int choice) {
         const auto& now = m_session.playback();
-        m_session.setPlaybackOptions(now.speed, now.loop, float(kFpsChoices[size_t(choice)]));
+        m_session.setPlaybackOptions(now.speed, now.loop, float(kFrameRates[size_t(choice)]));
       });
   m_controls.decimal(
       playback->form(), tr("Length"),
@@ -376,25 +392,18 @@ AnimationPanel::~AnimationPanel() {
 }
 
 uint32_t AnimationPanel::figure() {
-  const doc::Scene&     scene = *m_session.document().scene;
-  std::vector<uint32_t> figures, characters;
-  for(const doc::Prop& prop : scene.props)
-    if(prop.figure && prop.shaping) {
-      figures.push_back(prop.id);
-      if(prop.kindName == kCharacterKind)
-        characters.push_back(prop.id);
-    }
+  std::vector<FigureCandidate> figures;
+  for(const doc::Prop& prop : m_session.document().scene->props)
+    if(prop.figure && prop.shaping)
+      figures.push_back({.id = prop.id, .character = prop.kindName == kCharacterKind});
   const uint32_t selected = m_session.selected();
-  if(std::ranges::contains(figures, selected))
+  if(std::ranges::contains(figures, selected, &FigureCandidate::id))
     m_lastFigure = selected;
-  for(const uint32_t chosen : {selected, m_lastFigure})
-    if(chosen != kNoProp && std::ranges::contains(figures, chosen))
-      return chosen;
-  return characters.size() == 1 ? characters.front() : figures.size() == 1 ? figures.front() : kNoProp;
+  return morphTarget(figures, selected, m_lastFigure);
 }
 
 uint32_t AnimationPanel::keyed() const {
-  return m_session.document().scene->find(m_session.selected()) ? m_session.selected() : kNoProp;
+  return m_session.document().scene->find(m_session.selected()) ? m_session.selected() : kNoFigure;
 }
 
 void AnimationPanel::refresh() {
@@ -409,7 +418,7 @@ void AnimationPanel::refresh() {
   m_previous->setEnabled(hasKeys);
   m_next->setEnabled(hasKeys);
   m_clear->setEnabled(hasKeys);
-  m_import->setEnabled(figure() != kNoProp);
+  m_import->setEnabled(figure() != kNoFigure);
   const int row = m_clips->currentRow();
   m_takeOff->setEnabled(row >= 0 && size_t(row) < m_rows.size());
   if(row >= 0 && size_t(row) < m_rows.size())
@@ -434,19 +443,31 @@ void AnimationPanel::listClips() {
       for(size_t c = 0; c < prop.model->clips.size(); ++c) {
         const scene::Clip& clip = prop.model->clips[c];
         rows.push_back({.prop = prop.id, .clip = int32_t(c)});
-        labels << tr("%1%2 · %3 s").arg(QString::fromStdString(clip.name), owner).arg(double(clip.duration()), 0, 'f', 2);
+        QString label = tr("%1%2 · %3 s").arg(QString::fromStdString(clip.name), owner).arg(double(clip.duration()), 0, 'f', 2);
+        if(clip.channels.empty())
+          label += clip.unplayed > 0 ? tr(" (morph weights, not played yet)") : tr(" (moves nothing)");
+        labels << label;
         playing.push_back(plays == &clip);
       }
     }
     if(prop.animation && prop.animation->figure) {
+      // one a scene file named: once read, its length; a VaM clip the old app played, kept as it came
       const doc::FigureAnimation& animation = *prop.animation->figure;
       rows.push_back({.prop = prop.id, .clip = kFigureClip});
-      QString label =
-          tr("%1%2 · %3 s").arg(QString::fromStdString(animation.name), owner).arg(double(animation.duration), 0, 'f', 2);
-      if(!animation.clip)
+      QString label = QString::fromStdString(animation.name) + owner;
+      if(animation.vam)
+        label += tr(" (a VaM clip: not played here)");
+      else if(!prop.figure)
+        label += tr(" (read once its figure is)");
+      else if(m_session.readingAnimation(prop.id))
+        label += tr(" (reading…)");
+      else if(!animation.clip)
         label += tr(" (not found)");
-      else if(!animation.clip->madeFor.empty())
-        label += tr(" (from %1)").arg(QString::fromStdString(animation.clip->madeFor));
+      else {
+        label += tr(" · %1 s").arg(double(animation.duration), 0, 'f', 2);
+        if(!animation.clip->madeFor.empty())
+          label += tr(" (from %1)").arg(QString::fromStdString(animation.clip->madeFor));
+      }
       labels << label;
       playing.push_back(animation.clip != nullptr);
     }
@@ -463,11 +484,28 @@ void AnimationPanel::listClips() {
   const QSignalBlocker quiet(m_clips);
   m_clips->clear();
   for(qsizetype i = 0; i < labels.size(); ++i) {
-    auto* item = new QListWidgetItem((playing[size_t(i)] ? QStringLiteral("▶ ") : QStringLiteral("    ")) + labels[i]);
-    QFont font = item->font();
-    font.setBold(playing[size_t(i)]);
-    item->setFont(font);
+    // a row: its name (a click on it plays it, the list's), and a DAZ animation's × (the old app's), which
+    // takes it off without playing it
+    auto* row    = new QWidget;
+    auto* line   = new QHBoxLayout(row);
+    auto* text   = new QLabel((playing[size_t(i)] ? QStringLiteral("▶ ") : QStringLiteral("    ")) + labels[i]);
+    QFont strong = text->font();
+    strong.setBold(playing[size_t(i)]);
+    text->setFont(strong);
+    text->setAttribute(Qt::WA_TransparentForMouseEvents);  // the list's click
+    line->setContentsMargins(0, 0, 0, 0);
+    line->addWidget(text, 1);
+    if(const Row of = m_rows[size_t(i)]; of.clip == kFigureClip) {
+      QToolButton* off =
+          toolButton(QStringLiteral("×"), tr("Take this animation off the figure, back to the pose it had before"));
+      // after the click: taken off, the list is made again, this button with it
+      connect(off, &QToolButton::clicked, this, [this, of] { m_session.removeAnimation(of.prop); }, Qt::QueuedConnection);
+      line->addWidget(off);
+    }
+    auto* item = new QListWidgetItem;
+    item->setSizeHint(row->sizeHint());
     m_clips->addItem(item);
+    m_clips->setItemWidget(item, row);
   }
   m_clips->setCurrentRow(keep < m_clips->count() ? keep : -1);
   m_clips->setVisible(!m_rows.empty());
@@ -488,9 +526,12 @@ void AnimationPanel::showTime() {
   m_rest->setEnabled(moves);
   m_render->setEnabled(moves);
   if(!m_time->isSliderDown()) {
+    // to the millisecond; its arrows a frame, Page Up and Down a second
     const QSignalBlocker quiet(m_time);
-    m_time->setRange(0, frameAt(end, playback.fps));
-    m_time->setValue(frameAt(playback.time, playback.fps));
+    m_time->setRange(0, sliderOf(end));
+    m_time->setSingleStep(std::max(1, sliderOf(1.0f / playback.fps)));
+    m_time->setPageStep(kSliderPerSecond);
+    m_time->setValue(sliderOf(playback.time));
   }
   m_timeText->setText(playback.shown ? tr("%1 of %2 s").arg(timeText(playback.time, playback.fps)).arg(double(end), 0, 'f', 2) :
                                        tr("At rest"));
@@ -540,7 +581,7 @@ void AnimationPanel::takeOff(int row) {
 
 void AnimationPanel::importAnimation() {
   const uint32_t on = figure();
-  if(on == kNoProp)
+  if(on == kNoFigure)
     return;
   const std::vector<std::filesystem::path> library = contentLibrary();
   const QString start = library.empty() ? QString() : QString::fromStdWString((library.front() / kPeopleFolder).wstring());
@@ -567,7 +608,7 @@ std::optional<float> AnimationPanel::keyHere() const {
   if(!prop || !prop->animation)
     return std::nullopt;
   const auto& playback = m_session.playback();
-  return keyNear(prop->animation->keys.times(), playback.time, 0.5f / playback.fps);
+  return keyNear(prop->animation->keys.times(), playback.time, onKeyWithin(playback.fps));
 }
 
 void AnimationPanel::putAnimationWhenDrawn(const QString& file) {
@@ -579,7 +620,7 @@ void AnimationPanel::putAnimationWhenDrawn(const QString& file) {
     timer->stop();
     timer->deleteLater();
     const uint32_t on = figure();
-    if(on == kNoProp) {
+    if(on == kNoFigure) {
       LOGE("Animation: the scene has no DAZ figure to put %s on\n", file.c_str());
       return;
     }

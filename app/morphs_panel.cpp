@@ -61,8 +61,6 @@ constexpr int kSendIntervalMs = 16;
 constexpr char kFavouritesKey[] = "morphs/favorites";
 constexpr char kRecentKey[]     = "morphs/recent";
 constexpr char kTabKey[]        = "morphs/tab";
-// what a scene file calls a body, not a DAZ prop with dials: the figure the tab goes to by itself
-constexpr std::string_view kCharacterKind = "character";
 
 std::vector<std::string> stringsOf(const QStringList& list) {
   std::vector<std::string> out;

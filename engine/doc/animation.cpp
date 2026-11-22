@@ -110,8 +110,13 @@ const scene::Clip* playingClip(const Prop& prop) {
   return clip >= 0 && size_t(clip) < prop.model->clips.size() ? &prop.model->clips[size_t(clip)] : nullptr;
 }
 
+const FigureAnimation* movingFigure(const Prop& prop) {
+  const FigureAnimation* figure = prop.animation ? prop.animation->figure.get() : nullptr;
+  return figure && figure->clip ? figure : nullptr;
+}
+
 bool animated(const Prop& prop) {
-  return playingClip(prop) || (prop.animation && (prop.animation->figure || !prop.animation->keys.empty()));
+  return playingClip(prop) || movingFigure(prop) || (prop.animation && !prop.animation->keys.empty());
 }
 
 float timelineEnd(const Scene& scene) {

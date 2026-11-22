@@ -29,6 +29,7 @@ namespace fv::app {
 /// shows its time (a drag scrubs); a key is picked by a click on it, and dragged to another frame.
 class KeyStrip final : public QWidget {
 public:
+  /// An empty strip: show() gives it its keys and time
   KeyStrip();
   /// Shows `keys` (seconds, in order) and `time` on a timeline `end` seconds long, `fps` frames a second
   void show(std::vector<float> keys, float time, float end, float fps);
@@ -62,12 +63,13 @@ private:
 
 /// The sidebar's Animation tab (the old app's AnimationPanel, and the keys it hadn't): the clips in the
 /// scene, each with the prop it moves (a model's own, one playing at a time on it; a DAZ animation on a
-/// figure, imported or opened from the Library's Poses, taken off again); the transport (play and pause,
-/// a frame either way, the start and the end, the time scrubbed, Rest pose) and how it plays (speed, loop,
-/// frame rate, the timeline's length); the selected prop's keys on a strip (set, taken off, moved, gone to,
-/// auto-keyed as it is edited); and its frames rendered (FrameSequence). While the timeline plays, a timer
-/// moves it on (session::Session::tickAnimation) at the rate the frames are drawn. Play and Pause are kept
-/// between runs, and a scene opened plays as last chosen (the old app's).
+/// figure, imported or opened from the Library's Poses, taken off again by its row's ×); the transport
+/// (play and pause, a frame either way, the start and the end, the time scrubbed to the millisecond, Rest
+/// pose) and how it plays (speed, loop, frame rate, the timeline's length); the selected prop's keys on a
+/// strip (set, taken off, moved, gone to, auto-keyed as it is edited); and its frames rendered
+/// (FrameSequence). While the timeline plays, a timer moves it on (session::Session::tickAnimation) at the
+/// rate the frames are drawn. Play and Pause are kept between runs, and a scene opened plays as last chosen
+/// (the old app's).
 class AnimationPanel final : public QWidget {
 public:
   /// The panel of `session`'s timeline; `renderFrames` asks for the frames to save (File › Save Animation Frames)
@@ -87,7 +89,7 @@ public:
 
 private:
   /// The figure an animation goes on: the one selected, else the last selected, else the only character
-  /// or the only figure (the Pose tab's); 0 for none
+  /// or the only figure (morphTarget, the Morphs and Pose tabs'); kNoFigure for none
   uint32_t figure();
   /// The prop whose keys the strip shows: the one selected; 0 for none
   uint32_t keyed() const;
@@ -104,15 +106,15 @@ private:
 
   session::Session&     m_session;
   std::function<void()> m_renderFrames;
-  Controls              m_controls;  // speed, loop, frame rate, length
-  QTimer                m_ticker;    // while it plays
-  QTimer                m_scrub;     // the slider's newest frame, sent at most a frame apart
-  int                   m_scrubFrame = 0;
-  QLabel*               m_empty      = nullptr;
-  QListWidget*          m_clips      = nullptr;
-  QToolButton*          m_import     = nullptr;
-  QToolButton*          m_takeOff    = nullptr;
-  QPushButton*          m_play       = nullptr;
+  Controls              m_controls;     // speed, loop, frame rate, length
+  QTimer                m_ticker;       // while it plays
+  QTimer                m_scrub;        // the slider's newest time, sent at most a display's frame apart
+  int                   m_scrubTo = 0;  // that time, in the slider's steps (milliseconds)
+  QLabel*               m_empty   = nullptr;
+  QListWidget*          m_clips   = nullptr;
+  QToolButton*          m_import  = nullptr;
+  QToolButton*          m_takeOff = nullptr;
+  QPushButton*          m_play    = nullptr;
   QToolButton *         m_start = nullptr, *m_back = nullptr, *m_on = nullptr, *m_end = nullptr, *m_rest = nullptr;
   QSlider*              m_time     = nullptr;
   QLabel*               m_timeText = nullptr;

@@ -325,6 +325,8 @@ void Session::postLoad(std::string what, std::function<void(std::stop_token)> jo
 void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
   m_doc.scene = std::move(scene);
   m_saved     = m_doc.scene;
+  m_savedShown.reset();
+  m_animationReads.clear();
   ++m_jumps;
   m_history.clear();
   // the document before is gone: its restyles stop, and what its figures' materials were made from goes
@@ -393,6 +395,8 @@ void Session::thinHistory() {
   // the version saved stays the one it is
   if(const auto saved = thinned.find(m_saved.get()); saved != thinned.end())
     m_saved = saved->second;
+  if(const auto shown = thinned.find(m_savedShown.get()); shown != thinned.end())
+    m_savedShown = shown->second;
 }
 
 void Session::setScene(std::shared_ptr<const doc::Scene> scene) {
@@ -448,6 +452,7 @@ void Session::select(uint32_t prop, std::optional<uint32_t> node, std::optional<
 
 void Session::drawScene() {
   readUnread();
+  readAnimations();
   reshapeStale();
   // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn
   if(!m_drawing && m_doc.scene != m_sent) {
@@ -521,6 +526,7 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
       m_info  = {.loadingName = m_info.loadingName, .loading = m_info.loading, .importMs = m_info.importMs};
       m_drawn = emptyStage();
     }
+    pause();      // playing, the next frame would fail as this one did
     drawScene();  // a version made since may fare better
     return;
   }
@@ -634,6 +640,7 @@ void Session::takeModel(uint32_t                                   id,
   };
   const std::shared_ptr<const doc::Scene> current = patch(m_doc.scene);
   m_saved                                         = patch(m_saved);
+  m_savedShown                                    = patch(m_savedShown);
   m_history.patch(patch);
   if(current == m_doc.scene)
     return;  // a document opened since has no such prop
@@ -892,7 +899,7 @@ std::string Session::documentName() const {
 }
 
 bool Session::modified() const {
-  return !m_doc.scene->props.empty() && (m_doc.scene != m_saved || m_stageEdited);
+  return !m_doc.scene->props.empty() && ((m_doc.scene != m_saved && m_doc.scene != m_savedShown) || m_stageEdited);
 }
 
 std::string Session::save(const std::filesystem::path& path) {
@@ -934,7 +941,7 @@ std::string Session::save(const std::filesystem::path& path) {
                       .file      = prop.kind == doc::Prop::Kind::Daz ? std::filesystem::path() : prop.source,
                       .asset     = prop.kind == doc::Prop::Kind::Daz ? libraryPathOf(prop.source) : std::string()});
     detail::saveMaterials(prop, saved);
-    saved.animation = detail::sceneAnimationOf(prop, m_playback.time, m_playback.playing);
+    saved.animation = detail::sceneAnimationOf(prop, m_playback.playing);
     // a figure's dials as the old app saved them, those off where its file stands them, and those it
     // hasn't as they came (a product not installed here); its bones' channels the scene or a shape
     // preset set, as its pose. Each over the record's only where it changed since it was opened or saved.
@@ -966,13 +973,14 @@ std::string Session::save(const std::filesystem::path& path) {
     return written.error();
   }
   LOGI("Session: saved %s\n", path.filename().string().c_str());
-  m_file        = {.path         = path,
-                   .opened       = path,
-                   .json         = *written,
-                   .look         = save.stage.look,
-                   .surroundings = save.stage.surroundings,
-                   .view         = save.stage.view};
-  m_saved       = m_doc.scene;
+  m_file  = {.path         = path,
+             .opened       = path,
+             .json         = *written,
+             .look         = save.stage.look,
+             .surroundings = save.stage.surroundings,
+             .view         = save.stage.view};
+  m_saved = m_doc.scene;
+  m_savedShown.reset();
   m_stageEdited = false;
   documentChanged();
   return {};
@@ -1210,6 +1218,7 @@ void Session::reshaped(uint32_t                                   id,
     const std::string problem = std::format("{}: {}", now ? now->name : std::string("a figure"), failed);
     LOGW("Session: %s\n", problem.c_str());
     m_errors.push_back(problem);
+    pause();  // playing, the next frame's reshape would fail as this one did
     updateLoading();
     return;
   }
@@ -1259,10 +1268,11 @@ void Session::reshaped(uint32_t                                   id,
   };
   const std::shared_ptr<const doc::Scene> current = patch(m_doc.scene);
   m_saved                                         = patch(m_saved);
+  m_savedShown                                    = patch(m_savedShown);
   m_history.patch(patch);
   if(current != m_doc.scene) {
     m_doc.scene = current;
-    documentChanged();
+    documentShown();  // playing, ten times a second
   }
   drawScene();
 }

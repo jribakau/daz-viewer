@@ -31,6 +31,9 @@ constexpr uint32_t kSmokeTurntableFrames = 4;
 constexpr int kTurntableWaitMs = 120000;
 // --frames' frames: the timeline's first few, each refined to its still
 constexpr uint32_t kSmokeFrames = 4;
+// How long a --smoke run waits for --frames' frames past its end: each refined to its still first, a
+// figure reshaped before it (the turntable's wait, which turns no figure, and as long)
+constexpr int kFramesWaitMs = 120000;
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -261,7 +264,7 @@ int main(int argc, char* argv[]) {
       if(parser.isSet(frames)) {
         ++*waiting;
         QObject::connect(&window.frameSequence(), &fv::app::FrameSequence::finished, &window, done);
-        QTimer::singleShot(ms + kTurntableWaitMs, &window, [&window] {
+        QTimer::singleShot(ms + kFramesWaitMs, &window, [&window] {
           LOGE("Animation frames: they weren't saved in time\n");
           window.close();
         });

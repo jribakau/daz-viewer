@@ -24,6 +24,10 @@ constexpr float kDefaultPoseApart = 15.0f;
 // The longest gap between two of a file's keys left without keys of the figure's own, seconds: a mocap
 // file's frame. Over a longer one the figure's channels, easing on its own axes, would part from the source's.
 constexpr float kKeyStep = 1.0f / 30.0f;
+// The most such keys a file gets in all (each a step counted, kept or not): ten minutes of them. Past it
+// the file's own keys alone are retargeted, so a file of a key far off (a malformed time) costs no more
+// than a long take
+constexpr size_t kMostFillerKeys = 18000;
 // A bone fitted to a turn it lacks axes for (fitAxes): its Gauss-Newton steps at most, the nudge its
 // slopes are measured over (degrees), the damping that keeps a step finite, its largest step (degrees),
 // the step it stops below, and how much of the bone's roll weighs beside where it points
@@ -480,12 +484,21 @@ std::vector<BoneCurve> retargetCurves(std::span<const BoneCurve> source, const S
   }
   if(timeSet.empty())
     return out;
-  // keys of its own between the file's where they lie far apart (a hand-keyed file's)
+  // keys of its own between the file's where they lie far apart (a hand-keyed file's): each counted from
+  // the key before, as a float stepped on stops moving at a large time
   std::vector<float> times;
+  size_t             filled = 0;
   for(const float t : timeSet) {
-    if(!times.empty())
-      for(float gap = times.back() + kKeyStep; gap < t - kKeyStep / 2.0f; gap += kKeyStep)
-        times.push_back(gap);
+    if(!times.empty()) {
+      const double last = times.back();
+      for(int64_t k = 1; filled < kMostFillerKeys; ++k, ++filled) {
+        const double at = last + double(k) * double(kKeyStep);
+        if(at >= double(t) - double(kKeyStep) / 2.0)
+          break;
+        if(const float key = float(at); key > times.back())
+          times.push_back(key);
+      }
+    }
     times.push_back(t);
   }
 

@@ -29,6 +29,7 @@ fv_module(scene
     scene/math.hpp
     scene/model.cpp scene/model.hpp
     scene/photometry.hpp
+    scene/playback.hpp
     scene/scene.cpp scene/scene.hpp
     scene/shared_vector.hpp
     scene/stage.hpp

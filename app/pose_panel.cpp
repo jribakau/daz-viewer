@@ -1,6 +1,7 @@
 #include "app/pose_panel.hpp"
 
 #include "app/folders.hpp"
+#include "app/morph_list.hpp"
 #include "engine/daz/editable.hpp"
 #include "engine/daz/library.hpp"
 #include "engine/session/session.hpp"
@@ -50,11 +51,6 @@ constexpr char kWorldKey[]    = "pose/world";
 constexpr char kSnapKey[]     = "pose/snap";
 constexpr char kTurnStepKey[] = "pose/snapRotate";
 constexpr char kMoveStepKey[] = "pose/snapMove";
-// what a scene file calls a body, which the tab goes to by itself among other figures (the Morphs tab's)
-constexpr std::string_view kCharacterKind = "character";
-constexpr uint32_t         kNoProp        = 0;
-// the library folder Load… opens in, as the old app's did
-constexpr char kPeopleFolder[] = "People";
 
 QToolButton* toolButton(const QString& text, const QString& tip) {
   auto* button = new QToolButton;
@@ -182,7 +178,7 @@ PosePanel::PosePanel(session::Session& session)
            },
        .pick =
            [this](uint32_t bone) {
-             if(m_prop != kNoProp && m_listedFigure == m_figure)
+             if(m_prop != kNoFigure && m_listedFigure == m_figure)
                m_session.selectBone(m_prop, bone);
            },
        .reset =
@@ -283,7 +279,7 @@ void PosePanel::setShown(bool shown) {
 }
 
 const daz::ShapeValues* PosePanel::values() const {
-  const doc::Prop* prop = m_prop != kNoProp ? m_session.document().scene->find(m_prop) : nullptr;
+  const doc::Prop* prop = m_prop != kNoFigure ? m_session.document().scene->find(m_prop) : nullptr;
   return prop && prop->figure == m_figure && prop->shaping ? prop->shaping.get() : nullptr;
 }
 
@@ -313,7 +309,7 @@ void PosePanel::refresh() {
 }
 
 void PosePanel::takeFigure() {
-  uint32_t target = kNoProp;
+  uint32_t target = kNoFigure;
   {
     // read before anything is sent: a send makes another version of the document, and may let this one go
     const doc::Scene&     scene = *m_session.document().scene;
@@ -329,10 +325,10 @@ void PosePanel::takeFigure() {
     if(std::ranges::contains(figures, selected))
       m_lastFigure = selected;
     for(const uint32_t chosen : {selected, m_lastFigure})
-      if(target == kNoProp && chosen != kNoProp && std::ranges::contains(figures, chosen))
+      if(target == kNoFigure && chosen != kNoFigure && std::ranges::contains(figures, chosen))
         target = chosen;
-    if(target == kNoProp)
-      target = characters.size() == 1 ? characters.front() : figures.size() == 1 ? figures.front() : kNoProp;
+    if(target == kNoFigure)
+      target = characters.size() == 1 ? characters.front() : figures.size() == 1 ? figures.front() : kNoFigure;
 
     if(figures != m_targets) {
       m_targets = figures;
@@ -353,7 +349,7 @@ void PosePanel::takeFigure() {
     flush();
   // the document's version as it is now, the send's if one was made
   const doc::Prop* prop = m_session.document().scene->find(target);
-  m_prop                = prop ? prop->id : kNoProp;
+  m_prop                = prop ? prop->id : kNoFigure;
   if(!prop || prop->figure != m_figure)
     m_pending.reset();  // a channel of the figure it was, which this one numbers otherwise
   m_figure = prop ? prop->figure : nullptr;
@@ -362,8 +358,8 @@ void PosePanel::takeFigure() {
 }
 
 void PosePanel::readPose() {
-  const doc::Prop*                        prop = m_prop != kNoProp ? m_session.document().scene->find(m_prop) : nullptr;
-  std::shared_ptr<const daz::ShapeValues> now  = prop && m_figure && prop->figure == m_figure ? prop->shaping : nullptr;
+  const doc::Prop* prop = m_prop != kNoFigure ? m_session.document().scene->find(m_prop) : nullptr;
+  std::shared_ptr<const daz::ShapeValues> now = prop && m_figure && prop->figure == m_figure ? prop->shaping : nullptr;
   if(now == m_readValues && m_figure == m_readFigure)
     return;  // the same values of the same figure: read already
   m_readValues = now;

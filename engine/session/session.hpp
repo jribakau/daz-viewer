@@ -5,6 +5,7 @@
 #include "engine/doc/history.hpp"
 #include "engine/scene/gizmo.hpp"
 #include "engine/scene/material_edits.hpp"
+#include "engine/scene/playback.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/transform.hpp"
 #include "engine/session/gizmo_options.hpp"
@@ -387,23 +388,23 @@ public:
 
   // ---- animation (session_animation.cpp)
   /// Where the timeline is and how it plays: not an edit, though a save keeps it. While it shows the
-  /// document at `time`, each prop that moves (doc::animated) is posed, placed and shaped as its clip, its
-  /// DAZ animation and its keys stand it there, in the document's version itself but as no undo step
-  /// (the old app's way: a figure's pose is the one its animation shows, which a save keeps)
+  /// document at `time`, each prop that moves (doc::animated) is posed, placed and shaped as its clip and
+  /// its keys stand it there, in the document's version itself but as no undo step (the old app's way: a
+  /// figure's pose is the one its animation shows, which a save keeps). A figure's DAZ animation is put
+  /// at the time as the timeline moves (a seek, a step, a frame played); shown again after an undo or an
+  /// edit, a figure stays as its version poses it, so what the user posed of it stays theirs.
   struct Playback {
-    float time    = 0.0f;   ///< seconds
-    bool  playing = false;  ///< its time runs on with the clock (tickAnimation)
-    float speed   = 1.0f;   ///< times real time
-    bool  loop    = true;   ///< at its end it starts again, else it stops there
-    float fps     = 30.0f;  ///< the frames a second a step goes by and a sequence renders
+    float time    = 0.0f;                ///< seconds
+    bool  playing = false;               ///< its time runs on with the clock (tickAnimation)
+    float speed   = 1.0f;                ///< times real time
+    bool  loop    = true;                ///< at its end it starts again, else it stops there
+    float fps     = scene::kDefaultFps;  ///< the frames a second a step goes by and a sequence renders
     bool  shown   = false;  ///< the document shows it at `time`; not at rest (restPose), nor before anything moves
     /// How long it runs at least while keys move the scene, or nothing does, seconds: room to key past the
     /// last key (DAZ Studio's play range); a clip or a DAZ animation runs its own length
-    float length = kDefaultLength;
-
-    /// A timeline's length before one is set: a few seconds of motion to key, as a new scene has
-    static constexpr float kDefaultLength = 5.0f;
+    float length = scene::kDefaultTimeline;
   };
+  /// Where the timeline is and how it plays
   const Playback& playback() const { return m_playback; }
   /// How long the document's timeline is, seconds: its longest clip or DAZ animation (doc::timelineEnd), and
   /// with keys, or nothing that plays, at least Playback::length
@@ -435,19 +436,24 @@ public:
   bool frameDrawn() const;
   /// Whether an edit of a prop with keys keys what it changed at the time shown (DAZ Studio's way)
   void setAutoKey(bool on) { m_autoKey = on; }
+  /// Whether an edit of a prop with keys keys what it changed (setAutoKey)
   bool autoKey() const { return m_autoKey; }
   /// Whether a document opened with something that moves plays, unless its file says otherwise (the old
   /// app played a model's clip as it opened, as the user last chose)
   void setPlayOnOpen(bool on) { m_playOnOpen = on; }
-  /// Plays clip `clip` of prop `id`'s model (scene::Model::clips; doc::kNoClip for none): an undo step
+  /// Plays clip `clip` of prop `id`'s model (scene::Model::clips; doc::kNoClip for none): no undo step,
+  /// nor a change to save, though a save keeps it (the old app's anim.select); an undo doesn't take it back
   void setClip(uint32_t id, int32_t clip);
   /// Puts the DAZ animation at library path `file` (UTF-8: a pose preset whose keys run over time; with a
   /// `library` folder, from there, the library's after it) on figure `id`, playing from its start (the
   /// old app's Import): read on the loader, its channels on the figure's (one made for another Genesis
-  /// retargeted), an undo step, said in a notice. If it can't be put on, takeErrors says why.
+  /// retargeted; one it had before taken off first), an undo step, said in a notice. If it can't be put
+  /// on, takeErrors says why.
   void openAnimation(uint32_t id, const std::string& file, const std::filesystem::path& library = {});
   /// Takes figure `id`'s DAZ animation off it, its channels back where they stood before it came: an undo step
   void removeAnimation(uint32_t id);
+  /// Whether figure `id`'s DAZ animation, as a scene file named it, is being read (readAnimations)
+  bool readingAnimation(uint32_t id) const;
   /// Keys prop `id` at the time shown: where it stands, and a DAZ figure's bones the user posed (those its
   /// DAZ animation doesn't move) and those keyed before: an undo step
   void setKey(uint32_t id);
@@ -607,8 +613,28 @@ private:
   scene::RayFrame viewRay() const;
   // animation (session_animation.cpp)
   /// The document as its timeline stands it at Playback::time, put in place of its version as no undo
-  /// step (a version saved stays saved), and drawn
-  void showAnimation();
+  /// step (a version saved stays saved), and drawn. `moved`: the timeline moved (a seek, a frame played),
+  /// so its DAZ animations are put at the time too; else each figure stays as its version poses it.
+  void showAnimation(bool moved = false);
+  /// What shows the document told it changed: at once, but at most ten times a second while the timeline
+  /// plays (a frame's figure reshaped, a frame shown)
+  void documentShown();
+  /// Puts `change`'s version (none: the same) in place of every version it changes, each once: the
+  /// document's, the saved one and the history's, as for what is no undo step (a figure's DAZ animation
+  /// read late, a model's clip chosen)
+  /// @return whether the document's version changed
+  bool patchEvery(const doc::History::Rebase& change);
+  /// Reads each figure's DAZ animation that a scene file named and isn't read yet, once its figure is (a
+  /// hidden one once shown), on the loader; one an open of another stopped is read again
+  void readAnimations();
+  /// Figure `id`'s DAZ animation `wanted` read as `clip` (none when it couldn't be: `problem` says why),
+  /// in a content folder of its own `library` (empty: the library's): into every version that has it
+  void animationRead(uint32_t                                           id,
+                     const std::shared_ptr<const daz::EditableFigure>&  figure,
+                     const std::shared_ptr<const doc::FigureAnimation>& wanted,
+                     std::shared_ptr<const daz::FigureClip>             clip,
+                     const std::filesystem::path&                       library,
+                     const std::string&                                 problem);
   /// `after`, an edit's version of `before`, with what the edit changed of a prop with keys keyed at the
   /// time shown (setAutoKey)
   std::shared_ptr<const doc::Scene> autoKeyed(const doc::Scene& before, std::shared_ptr<const doc::Scene> after) const;
@@ -633,8 +659,9 @@ private:
                       const std::filesystem::path&               library,
                       std::shared_ptr<const daz::FigureClip>     clip,
                       uint64_t                                   asked);
-  /// An opened document's timeline, as its file (none for a glTF) keeps it, shown; its figures' DAZ
-  /// animations read once their figures are
+  /// An opened document's timeline, as its file (none for a glTF) keeps it, shown, each figure as the file
+  /// poses it (its DAZ animation's own time); its figures' DAZ animations are read once their figures are
+  /// (readAnimations)
   void takeTimeline(const io::SceneFile* file);
   /// Prop `id`'s keys made `keys`: an undo step named `label`, then shown
   void changeKeys(uint32_t id, doc::Keys keys, std::string label);
@@ -665,6 +692,7 @@ private:
   std::function<void()>    m_selectionListener;                 // setSelectionListener's
   uint32_t                 m_importsUnderWay = 0;               // files asked for and not yet in the document
   std::shared_ptr<const doc::Scene>     m_saved;                // the version as it was opened or saved
+  std::shared_ptr<const doc::Scene>     m_savedShown;           // that one as the timeline shows it: no change to save
   bool                                  m_stageEdited = false;  // the stage set since then
   uint32_t                              m_selected    = 0;      // the prop selected, 0 for none
   std::optional<uint32_t>               m_selectedNode;         // the node of it a click met
@@ -729,6 +757,9 @@ private:
   bool                                  m_playOnOpen = false;
   std::chrono::steady_clock::time_point m_toldPlaying;
   std::function<void()>                 m_animationListener;
+  // the figures' DAZ animations a scene file named, each read or being read: done, or the loads it was
+  // asked for in (read again if those were stopped while the document stayed)
+  std::map<std::shared_ptr<const doc::FigureAnimation>, std::stop_token> m_animationReads;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
   // their own, so a slider's drag doesn't wait behind one either; and a click's bone is looked for on

@@ -190,24 +190,33 @@ behind; the Pose tab's gizmo is drawn after it), off in a smoke run unless `--gr
 show them in a smoke run and log what they say.
 
 What moves over time is document data (`doc/animation.*`, a prop's `doc::Animation`): the clip of its model that
-plays (a glTF's animations, read by `io::importGltf` into `scene::Model::clips` and posed by `scene::clipPose`; its first
-unless the prop says another or none), a DAZ animation on a figure (`doc::FigureAnimation`: a pose preset whose keys run
-over time, read and resolved on the loader by `daz/pose_clip.*`, one made for another Genesis retargeted from that
-figure's skeleton by `daz/retarget.*`, the old app's retargetClip; with where its channels stood before it came), and the
-user's keys (`doc::Keys`: placement keys, and each bone channel a `scene::Curve` of its own). The session's timeline
-(`session/session_animation.cpp`, `Session::Playback`) shows the document at its time by putting a version evaluated there
-(`detail::animatedAt`) in place of the document's as no undo step (the old app's way: the pose shown is the figure's,
-which a save keeps; a saved version stays saved), so figures reshape and models flatten through the usual draw: while it
-plays (`tickAnimation`, the Animation tab's timer) a frame waits only for the reshape of the one before, and frames shown
-while one builds coalesce into the newest. Undo and redo show the timeline again at its time; an edit of a prop with keys
-keys what it changed there (`autoKeyed`, in the edit's own step). A pose preset from the Library whose keys run over time
-is held on its figure at its end; one made for another Genesis goes on retargeted. A scene file keeps a figure's
-animation as the old app did (`figure.animation`: its file, time, playing and `before`) and this app's own beside it
-(`model.clip`, a prop's `keys`, the file's `animation` timeline; `io/scene_animation.*`). The Animation tab
-(`app/animation_panel.*`, its frames and strip `app/timeline.*`) lists the clips, plays and scrubs them and keys the
-selected prop; File › Save Animation Frames (`app/frame_sequence.*`) saves a range of frames, each refined to its still as
-the turntable does. `--play` plays a smoke run's scene and logs its frames drawn a second, `--animation <library path>`
-puts a DAZ animation on its first figure, and `--frames folder` saves its first four frames.
+plays (a glTF's animations, every one read by `io::importGltf` into `scene::Model::clips` in the file's order and posed
+by `scene::clipPose`; its first unless the prop says another or none, chosen as no undo step), a DAZ animation on a
+figure (`doc::FigureAnimation`: a pose preset whose keys run over time, read and resolved on the loader by
+`daz/pose_clip.*`, one made for another Genesis retargeted from that figure's skeleton by `daz/retarget.*`, the old app's
+retargetClip; with where its channels stood before it came and a time of its own on it), and the user's keys
+(`doc::Keys`: placement keys, and each bone channel a `scene::Curve` of its own). The session's timeline
+(`session/session_animation.cpp`, `Session::Playback`, its limits `scene/playback.hpp`) shows the document at its time by
+putting a version evaluated there (`detail::animatedAt`) in place of the document's as no undo step (the old app's way:
+the pose shown is the figure's, which a save keeps, written against what the file holds, `m_saved`; a saved version
+shown stays unmodified, `m_savedShown`), so figures reshape and models flatten through the usual draw: while it plays
+(`tickAnimation`, the Animation tab's timer) a frame waits only for the reshape of the one before, frames shown while
+one builds coalesce into the newest, the panels read it ten times a second, and a frame that can't be built or shaped
+stops it. A figure's DAZ animation is put at the time only as the timeline moves (a seek, a step, a frame played);
+shown again after an undo or an edit, a figure stays as its version poses it, so what the user posed stays theirs. An
+edit of a prop with keys keys what it changed there (`autoKeyed`, in the edit's own step). A pose preset from the
+Library whose keys run over time is held on its figure at its end, the timeline and the rest staying where they are;
+one put on another takes that one off first; one made for another Genesis goes on retargeted. A scene file keeps a
+figure's animation as the old app did (`figure.animation`: its file, its own time, playing and `before`; a VaM Timeline
+clip the old app played is kept as it came, not played) and this app's own beside it (`model.clip`, a prop's `keys`,
+the file's `animation` timeline; `io/scene_animation.*`); a figure's is in the document as the file names it from the
+open, and read from its file once its figure is (`Session::readAnimations`: a hidden one once shown, one an open of
+another stopped read again), so a save keeps one never read. The Animation tab (`app/animation_panel.*`, its frames and
+strip `app/timeline.*`) lists the clips (a DAZ animation's × takes it off), plays and scrubs them to the millisecond and
+keys the selected prop; File › Save Animation Frames (`app/frame_sequence.*`) saves a range of frames, the timeline
+divided evenly at the rate chosen (the old app's clipTimes), each refined to its still as the turntable does (both a
+`StillSequence`, `app/still_sequence.*`). `--play` plays a smoke run's scene and logs its frames drawn a second,
+`--animation <library path>` puts a DAZ animation on its first figure, and `--frames folder` saves its first four frames.
 
 ## Conventions for `engine/` and `app/`
 

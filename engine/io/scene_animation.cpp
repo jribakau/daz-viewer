@@ -3,9 +3,11 @@
 #include "engine/io/pose_names.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <optional>
+#include <string_view>
 
 namespace fv::io::animation {
 
@@ -36,22 +38,15 @@ constexpr char kSpeed[]  = "speed";
 constexpr char kLoop[]   = "loop";
 constexpr char kFps[]    = "fps";
 constexpr char kLength[] = "length";
-// what a prop's transform is kept as (scene_file.cpp's): its move, its rotation's quaternion x y z w, its
-// angles, its scale
-constexpr char kMove[]   = "t";
-constexpr char kTurn[]   = "r";
-constexpr char kAngles[] = "e";
-constexpr char kScale[]  = "s";
+// the old app's VaM Timeline clip on a figure: the person and the clip it played, beside its scene's path,
+// and the extensions of a VaM scene (a .json, or a .var package holding one)
+constexpr char             kVamPerson[]     = "person";
+constexpr char             kVamClip[]       = "clip";
+constexpr std::string_view kVamExtensions[] = {".json", ".var"};
 // The places a value is kept to (the old app's five, std::round(value * 1e5) / 1e5), and a DAZ animation's
 // time's (the old app's three)
 constexpr double kValuePlaces = 1e5;
 constexpr double kTimePlaces  = 1e3;
-// The slowest and fastest a timeline plays, and the fewest and most frames a second it steps by: a file's
-// outside them is held to them
-constexpr float kSlowest = 0.01f, kFastest = 100.0f;
-constexpr float kFewestFps = 1.0f, kMostFps = 240.0f;
-// The shortest and longest a timeline's length is kept, seconds: a frame at the fastest rate, an hour
-constexpr float kShortestLength = 1.0f / kMostFps, kLongestLength = 3600.0f;
 
 const Json* member(const Json& object, std::string_view key) {
   if(!object.is_object())
@@ -87,58 +82,30 @@ double rounded(float value, double places) {
   return std::round(double(value) * places) / places;
 }
 
-std::optional<glm::vec3> vec3Of(const Json* value) {
-  if(!value || !value->is_array() || value->size() != 3)
-    return std::nullopt;
-  glm::vec3 out(0.0f);
-  for(glm::length_t i = 0; i < 3; ++i) {
-    const auto n = numberOf(&(*value)[size_t(i)]);
-    if(!n)
-      return std::nullopt;
-    out[i] = *n;
-  }
-  return out;
-}
-
-Json vec3Json(const glm::vec3& v) {
-  return Json::array({rounded(v.x, kValuePlaces), rounded(v.y, kValuePlaces), rounded(v.z, kValuePlaces)});
-}
-
-// A placement key ({time, t, r, e, s}): its rotation's quaternion, its angles where they agree with it
+// A placement key ({time, t, r, e, s}): its placement as a prop's transform is kept (transformIn)
 std::optional<SceneAnimation::PlacementKey> placementKeyOf(const Json& entry) {
   const auto time = numberOf(member(entry, kTime));
-  if(!time || *time < 0.0f)
+  if(!time || *time < 0.0f || !entry.is_object())
     return std::nullopt;
-  SceneAnimation::PlacementKey key{.time = *time};
-  key.placement.translation = vec3Of(member(entry, kMove)).value_or(glm::vec3(0.0f));
-  key.placement.scale       = vec3Of(member(entry, kScale)).value_or(glm::vec3(1.0f));
-  if(const Json* r = member(entry, kTurn); r && r->is_array() && r->size() == 4) {
-    std::array<float, 4> q{};
-    for(size_t i = 0; i < q.size(); ++i)
-      q[i] = numberOf(&(*r)[i]).value_or(i == 3 ? 1.0f : 0.0f);
-    const glm::quat turn(q[3], q[0], q[1], q[2]);
-    if(glm::length(turn) > 0.0f)
-      key.placement.setRotation(glm::normalize(turn));
-  }
-  if(const auto angles = vec3Of(member(entry, kAngles))) {
-    scene::Transform typed;
-    typed.setEuler(*angles);
-    if(std::abs(glm::dot(typed.rotation, key.placement.rotation)) > 1.0f - 1e-6f)
-      key.placement.eulerDeg = *angles;  // as typed, the same turn
-  }
-  return key;
+  return SceneAnimation::PlacementKey{.time = *time, .placement = transformIn(entry)};
 }
 
 Json placementKeyJson(const SceneAnimation::PlacementKey& key) {
-  Json out           = Json::object();
-  out[kTime]         = rounded(key.time, kValuePlaces);
-  out[kMove]         = vec3Json(key.placement.translation);
-  const glm::quat& r = key.placement.rotation;
-  out[kTurn]         = Json::array(
-      {rounded(r.x, kValuePlaces), rounded(r.y, kValuePlaces), rounded(r.z, kValuePlaces), rounded(r.w, kValuePlaces)});
-  out[kAngles] = vec3Json(key.placement.eulerDeg);
-  out[kScale]  = vec3Json(key.placement.scale);
+  Json out   = Json::object();
+  out[kTime] = rounded(key.time, kValuePlaces);
+  writeTransformIn(key.placement, out);
   return out;
+}
+
+// Whether a figure's animation is the old app's VaM Timeline clip: a person and a clip it played, or a
+// path to a VaM scene
+bool isVamClip(const Json& record, std::string_view path) {
+  const auto ends = [&](std::string_view extension) {
+    return path.size() >= extension.size()
+           && std::ranges::equal(path.substr(path.size() - extension.size()), extension,
+                                 [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); });
+  };
+  return member(record, kVamPerson) || member(record, kVamClip) || std::ranges::any_of(kVamExtensions, ends);
 }
 
 // A bone channel's name as a scene file's pose writes it ("l_forearm/rotation/z"), the old app's
@@ -206,6 +173,8 @@ std::optional<SceneAnimation::Figure> figureAnimationOf(const Json* record) {
   SceneAnimation::Figure out{.asset = stringOf(member(*record, kRel)), .path = stringOf(member(*record, kPath))};
   if(out.asset.empty() && out.path.empty())
     return std::nullopt;
+  out.vam     = out.asset.empty() && isVamClip(*record, out.path);
+  out.vamClip = out.vam ? stringOf(member(*record, kVamClip)) : std::string();
   if(const auto time = numberOf(member(*record, kTime)); time && *time >= 0.0f)
     out.time = *time;
   out.playing = boolOf(member(*record, kPlaying)).value_or(false);
@@ -225,6 +194,8 @@ std::optional<SceneAnimation::Figure> figureAnimationOf(const Json* record) {
 }
 
 void writeFigureAnimation(const SceneAnimation::Figure& figure, Json& out) {
+  if(figure.vam)
+    return;  // a VaM clip this app doesn't play: as the file has it
   // its file as the old app said it: by its library path, else by its path, the other not there
   if(!figure.asset.empty()) {
     out[kRel] = figure.asset;
@@ -310,11 +281,11 @@ void readPlayback(const Json& file, SceneFile& out) {
   playback.playing = boolOf(member(*timeline, kPlaying)).value_or(false);
   playback.loop    = boolOf(member(*timeline, kLoop)).value_or(true);
   if(const auto speed = numberOf(member(*timeline, kSpeed)))
-    playback.speed = std::clamp(*speed, kSlowest, kFastest);
+    playback.speed = std::clamp(*speed, scene::kSlowestPlayback, scene::kFastestPlayback);
   if(const auto fps = numberOf(member(*timeline, kFps)))
-    playback.fps = std::clamp(*fps, kFewestFps, kMostFps);
+    playback.fps = std::clamp(*fps, scene::kFewestFps, scene::kMostFps);
   if(const auto length = numberOf(member(*timeline, kLength)))
-    playback.length = std::clamp(*length, kShortestLength, kLongestLength);
+    playback.length = std::clamp(*length, scene::kShortestTimeline, scene::kLongestTimeline);
   out.playback = std::make_shared<const ScenePlayback>(playback);
 }
 

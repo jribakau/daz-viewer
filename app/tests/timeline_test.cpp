@@ -5,16 +5,22 @@
 
 using namespace fv::app;
 
-TEST(Timeline, AFrameIsTheNearestAtItsRateAndASequenceOfALoopLeavesItsLastFrameOut) {
+TEST(Timeline, AFrameIsTheNearestAtItsRateAndASequenceDividesItsLengthEvenlyItsEndLeftOut) {
   EXPECT_EQ(frameAt(1.0f, 30.0f), 30);
   EXPECT_EQ(frameAt(0.049f, 30.0f), 1);
   EXPECT_FLOAT_EQ(onFrame(0.049f, 30.0f), 1.0f / 30.0f);
-  EXPECT_EQ(frameTimes(-2, 2, 24.0f), (std::vector<float>{0.0f, 1.0f / 24.0f, 2.0f / 24.0f}));
-  EXPECT_TRUE(frameTimes(5, 4, 24.0f).empty());
-  // two seconds at 12 fps: 24 frames of a loop (its end is its start again), 25 of one that stops
-  EXPECT_EQ(lastFrame(2.0f, 12.0f, true), 23);
-  EXPECT_EQ(lastFrame(2.0f, 12.0f, false), 24);
-  EXPECT_EQ(lastFrame(0.0f, 12.0f, true), 0);
+  EXPECT_FLOAT_EQ(onKeyWithin(25.0f), 0.02f);
+  // the old app's clipTimes: two seconds at 24 fps are 48 files, the end (a loop's start again) left out
+  EXPECT_EQ(sequenceFrames(2.0f, 24.0f), 48);
+  EXPECT_EQ(sequenceFrames(0.0f, 24.0f), 1);  // a still: its one frame
+  const std::vector<float> times = sequenceTimes(-2, 99, 2.0f, 48);
+  ASSERT_EQ(times.size(), 48u);
+  EXPECT_FLOAT_EQ(times[1], 1.0f / 24.0f);
+  EXPECT_FLOAT_EQ(times.back(), 47.0f / 24.0f);
+  // a length of no whole number of frames divided evenly all the same: 0.3 s at 24 fps, 7 frames
+  EXPECT_EQ(sequenceFrames(0.3f, 24.0f), 7);
+  EXPECT_FLOAT_EQ(sequenceTimes(1, 1, 0.3f, 7)[0], 0.3f / 7.0f);
+  EXPECT_TRUE(sequenceTimes(5, 4, 2.0f, 48).empty());
   EXPECT_EQ(timeText(1.25f, 24.0f), QStringLiteral("1.25 s · frame 30"));
 }
 

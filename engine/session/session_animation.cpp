@@ -30,13 +30,8 @@ constexpr auto kPlayingRefresh = std::chrono::milliseconds(100);
 // timeline on by this, not by all it took, so a slow figure plays slower rather than skipping its motion
 // (the old app's quarter of a second)
 constexpr float kLongestStep = 0.25f;
-// The slowest and fastest a timeline plays, and the fewest and most frames a second it steps by
-constexpr float kSlowest = 0.01f, kFastest = 100.0f;
-constexpr float kFewestFps = 1.0f, kMostFps = 240.0f;
 // How near its end a timeline stands to be at its end, seconds: what Play from there starts over from
 constexpr float kAtEnd = 1e-3f;
-// The shortest and longest a timeline's length may be set, seconds: a frame at the fastest rate, an hour
-constexpr float kShortestLength = 1.0f / kMostFps, kLongestLength = 3600.0f;
 
 // Whether `prop` is a DAZ figure whose model is behind its dials (session.cpp's `behind`)
 bool stillShaping(const doc::Prop& prop) {
@@ -72,6 +67,53 @@ void putBack(daz::ShapeValues& values, const daz::EditableFigure& figure, const 
     setDial(values, figure, name, value);
 }
 
+// `values` with `clip`'s channels as it stands them `time` seconds in (held at its ends)
+void putClipAt(daz::ShapeValues& values, const daz::EditableFigure& figure, const daz::FigureClip& clip, float time) {
+  const float at = std::clamp(time, 0.0f, clip.duration);
+  daz::applyPose(values, figure.poseRig(), clip.poseAt(at));
+  for(const auto& [name, value] : clip.dialsAt(at))
+    setDial(values, figure, name, value);
+}
+
+// Where each channel `clip` moves stands in `values`, onto `animation`'s before lists where they haven't
+// it yet: what a DAZ animation put on finds, which Rest pose and taking it off put back
+void recordBefore(doc::FigureAnimation& animation, const daz::ShapeValues& values, const daz::EditableFigure& figure, const daz::FigureClip& clip) {
+  const daz::PoseRig&        rig = figure.poseRig();
+  const daz::PoseReading     reading(values, rig);
+  std::set<doc::BoneChannel> listed;
+  for(const doc::BoneValue& value : animation.bonesBefore)
+    listed.insert(value.channel);
+  for(const daz::BoneCurve& c : clip.bones)
+    if(const daz::PoseBone* bone = rig.find(c.bone))
+      if(const daz::PoseAxis* axis = bone->find(c.motion, c.axis)) {
+        const doc::BoneChannel channel{.bone = bone->id, .motion = uint8_t(c.motion), .axis = uint8_t(c.axis)};
+        if(listed.insert(channel).second)
+          animation.bonesBefore.push_back(
+              {.channel = channel, .value = reading.value(uint32_t(bone - rig.bones.data()), size_t(axis - bone->axes.data()))});
+      }
+  for(const auto& [dial, curve] : clip.dials)
+    if(!std::ranges::contains(animation.dialsBefore, dial, &std::pair<std::string, float>::first)) {
+      const auto set = values.dials.find(dial);
+      animation.dialsBefore.emplace_back(dial, set != values.dials.end() ? set->second : figure.loadedValue(dial).value_or(0.0f));
+    }
+}
+
+// `animation` with its DAZ animation `figure` in place of the one it has
+std::shared_ptr<const doc::Animation> withFigure(const doc::Animation& animation, std::shared_ptr<const doc::FigureAnimation> figure) {
+  doc::Animation with = animation;
+  with.figure         = std::move(figure);
+  return std::make_shared<const doc::Animation>(std::move(with));
+}
+
+// `animation`'s DAZ animation standing at `time` on it; itself when it stands there already
+std::shared_ptr<const doc::Animation> figureTimed(const std::shared_ptr<const doc::Animation>& animation, float time) {
+  if(!animation || !animation->figure || animation->figure->time == time)
+    return animation;
+  auto figure  = std::make_shared<doc::FigureAnimation>(*animation->figure);
+  figure->time = time;
+  return withFigure(*animation, std::move(figure));
+}
+
 // An edit landing of itself that can't go beneath a drag begun since: a step of its own after it
 std::shared_ptr<const doc::Scene> ownStep(const std::shared_ptr<const doc::Scene>&) {
   return nullptr;
@@ -79,14 +121,14 @@ std::shared_ptr<const doc::Scene> ownStep(const std::shared_ptr<const doc::Scene
 
 // The name of a scene file's library path's file, without its folders and its extension
 std::string stemOf(std::string_view file) {
-  const std::string_view base = file.substr(file.find_last_of('/') + 1);
+  const std::string_view base = file.substr(file.find_last_of("/\\") + 1);
   return std::string(base.substr(0, base.rfind('.')));
 }
 }  // namespace
 
 namespace detail {
 
-std::shared_ptr<const doc::Scene> animatedAt(const doc::Scene& scene, float time) {
+std::shared_ptr<const doc::Scene> animatedAt(const doc::Scene& scene, float time, bool figures) {
   std::shared_ptr<doc::Scene> out;
   for(size_t i = 0; i < scene.props.size(); ++i) {
     const doc::Prop& prop = scene.props[i];
@@ -98,26 +140,23 @@ std::shared_ptr<const doc::Scene> animatedAt(const doc::Scene& scene, float time
       next.pose = scene::clipPose(*prop.model, *clip, time);
     if(animation && !animation->keys.placement.empty())
       next.placement = doc::placementAt(animation->keys.placement, time);
-    const bool figureMoves = animation && animation->figure && animation->figure->clip;
-    if(prop.figure && prop.shaping && animation && (figureMoves || !animation->keys.pose.empty())) {
-      auto                        values = std::make_shared<daz::ShapeValues>(*prop.shaping);
-      std::vector<daz::PoseValue> pose;
-      if(figureMoves) {
-        const daz::FigureClip& clip = *animation->figure->clip;
-        const float            at   = std::min(time, clip.duration);
-        pose                        = clip.poseAt(at);
-        for(const auto& [name, value] : clip.dialsAt(at))
-          setDial(*values, *prop.figure, name, value);
+    const doc::FigureAnimation* moving = figures ? doc::movingFigure(prop) : nullptr;
+    if(prop.figure && prop.shaping && (moving || (animation && !animation->keys.pose.empty()))) {
+      auto values = std::make_shared<daz::ShapeValues>(*prop.shaping);
+      if(moving) {
+        putClipAt(*values, *prop.figure, *moving->clip, time);
+        next.animation = figureTimed(prop.animation, std::clamp(time, 0.0f, moving->duration));
       }
       // the user's keys over its DAZ animation's
+      std::vector<daz::PoseValue> keyed;
       for(const auto& [channel, curve] : animation->keys.pose)
-        pose.push_back(
+        keyed.push_back(
             {.bone = channel.bone, .motion = daz::Motion(channel.motion), .axis = channel.axis, .value = curve.at(time)});
-      daz::applyPose(*values, prop.figure->poseRig(), pose);
+      daz::applyPose(*values, prop.figure->poseRig(), keyed);
       if(!(*values == *prop.shaping))
         next.shaping = std::move(values);
     }
-    if(next.pose == prop.pose && next.placement == prop.placement && next.shaping == prop.shaping)
+    if(next.pose == prop.pose && next.placement == prop.placement && next.shaping == prop.shaping && next.animation == prop.animation)
       continue;
     if(!out)
       out = std::make_shared<doc::Scene>(scene);
@@ -127,10 +166,25 @@ std::shared_ptr<const doc::Scene> animatedAt(const doc::Scene& scene, float time
 }
 
 std::shared_ptr<const doc::Animation> animationOf(const io::SceneProp& prop) {
-  if(!prop.animation || (!prop.animation->clip && prop.animation->placementKeys.empty() && prop.animation->poseKeys.empty()))
+  if(!prop.animation || prop.animation->empty())
     return nullptr;
   const io::SceneAnimation& read = *prop.animation;
   doc::Animation            out{.clip = read.clip.value_or(0)};
+  if(read.figure) {
+    // as the file has it, read from its file once its figure is (Session::readAnimations); a VaM clip never
+    const io::SceneAnimation::Figure& saved = *read.figure;
+    const std::string                 name =
+        saved.vam && !saved.vamClip.empty() ? saved.vamClip : stemOf(saved.asset.empty() ? saved.path : saved.asset);
+    auto figure = std::make_shared<doc::FigureAnimation>(
+        doc::FigureAnimation{.name = name, .asset = saved.asset, .time = saved.time, .vam = saved.vam});
+    if(saved.asset.empty())
+      figure->file = std::filesystem::path(std::u8string(saved.path.begin(), saved.path.end()));
+    for(const io::SceneProp::PoseValue& value : saved.bonesBefore)
+      figure->bonesBefore.push_back(
+          {.channel = {.bone = value.bone, .motion = uint8_t(value.kind), .axis = uint8_t(value.axis)}, .value = value.value});
+    figure->dialsBefore = saved.dialsBefore;
+    out.figure          = std::move(figure);
+  }
   for(const io::SceneAnimation::PlacementKey& key : read.placementKeys)
     out.keys.placement.push_back({.time = key.time, .placement = key.placement});
   for(const io::SceneAnimation::PoseCurve& curve : read.poseKeys) {
@@ -140,20 +194,24 @@ std::shared_ptr<const doc::Animation> animationOf(const io::SceneProp& prop) {
     if(at == out.keys.pose.end() || at->first != channel)
       out.keys.pose.insert(at, {channel, scene::Curve{.keys = curve.keys}});
   }
+  if(out == doc::Animation{})
+    return nullptr;
   return std::make_shared<const doc::Animation>(std::move(out));
 }
 
-std::shared_ptr<const io::SceneAnimation> sceneAnimationOf(const doc::Prop& prop, float time, bool playing) {
+std::shared_ptr<const io::SceneAnimation> sceneAnimationOf(const doc::Prop& prop, bool playing) {
   if(!prop.animation)
     return nullptr;
   const doc::Animation& animation = *prop.animation;
   io::SceneAnimation    out;
   if(const doc::FigureAnimation* figure = animation.figure.get()) {
-    const std::u8string        path = figure->file.generic_u8string();
-    io::SceneAnimation::Figure saved{.asset   = figure->asset,
-                                     .path    = std::string(path.begin(), path.end()),
-                                     .time    = std::clamp(time, 0.0f, figure->duration),
-                                     .playing = playing};
+    // where it stands on it, its own time (one not read, or not found, as the file had it)
+    const std::u8string path = figure->file.generic_u8string();
+    io::SceneAnimation::Figure saved{.asset = figure->asset,
+                                     .path  = std::string(path.begin(), path.end()),
+                                     .time = figure->clip ? std::clamp(figure->time, 0.0f, figure->duration) : figure->time,
+                                     .playing = playing && figure->clip,
+                                     .vam     = figure->vam};
     for(const doc::BoneValue& value : figure->bonesBefore)
       saved.bonesBefore.push_back({.bone  = value.channel.bone,
                                    .kind  = io::SceneProp::PoseValue::Kind(value.channel.motion),
@@ -162,7 +220,8 @@ std::shared_ptr<const io::SceneAnimation> sceneAnimationOf(const doc::Prop& prop
     saved.dialsBefore = figure->dialsBefore;
     out.figure        = std::move(saved);
   }
-  if(prop.model && animation.clip != 0)
+  // a hidden model's, or one its file couldn't give, too: as the file had it
+  if(animation.clip != 0)
     out.clip = animation.clip;
   for(const doc::PlacementKey& key : animation.keys.placement)
     out.placementKeys.push_back({.time = key.time, .placement = key.placement});
@@ -195,7 +254,7 @@ float Session::timelineEnd() const {
     return prop.animation && !prop.animation->keys.empty();
   });
   const bool plays = std::ranges::any_of(scene.props, [](const doc::Prop& prop) {
-    return doc::playingClip(prop) || (prop.animation && prop.animation->figure);
+    return doc::playingClip(prop) || doc::movingFigure(prop);
   });
   return keyed || !plays ? std::max(end, m_playback.length) : end;
 }
@@ -209,23 +268,50 @@ void Session::animationChanged() {
     m_animationListener();
 }
 
-void Session::showAnimation() {
+void Session::documentShown() {
+  const auto now = Clock::now();
+  if(m_playback.playing && now - m_toldPlaying < kPlayingRefresh)
+    return;
+  m_toldPlaying = now;
+  documentChanged();
+}
+
+bool Session::patchEvery(const doc::History::Rebase& change) {
+  std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>> patched;
+  const auto once = [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+    if(!version)
+      return version;
+    const auto [at, added] = patched.try_emplace(version.get(), version);
+    if(added)
+      if(std::shared_ptr<const doc::Scene> made = change(version))
+        at->second = std::move(made);
+    return at->second;
+  };
+  const std::shared_ptr<const doc::Scene> current = once(m_doc.scene);
+  m_saved                                         = once(m_saved);
+  m_savedShown                                    = once(m_savedShown);
+  m_history.patch(once);
+  if(current == m_doc.scene)
+    return false;
+  m_doc.scene    = current;
+  m_versionSince = Clock::now();
+  return true;
+}
+
+void Session::showAnimation(bool moved) {
   if(!m_playback.shown)
     return;
-  std::shared_ptr<const doc::Scene> shown = detail::animatedAt(*m_doc.scene, m_playback.time);
+  std::shared_ptr<const doc::Scene> shown = detail::animatedAt(*m_doc.scene, m_playback.time, moved);
   if(!shown)
     return;
-  // no undo step, and no change to save: a version saved shows its timeline wherever it stands
-  if(m_doc.scene == m_saved)
-    m_saved = shown;
+  // no undo step, and no change to save: a version saved shows its timeline wherever it stands (m_saved
+  // stays what the file holds, which a save writes what changed against)
+  if(m_doc.scene == m_saved || m_doc.scene == m_savedShown)
+    m_savedShown = shown;
   m_doc.scene    = std::move(shown);
   m_versionSince = Clock::now();
   drawScene();
-  const auto now = Clock::now();
-  if(!m_playback.playing || now - m_toldPlaying >= kPlayingRefresh) {
-    m_toldPlaying = now;
-    documentChanged();
-  }
+  documentShown();
 }
 
 void Session::tickAnimation() {
@@ -252,7 +338,7 @@ void Session::tickAnimation() {
   }
   m_playback.time  = time;
   m_playback.shown = true;
-  showAnimation();
+  showAnimation(true);
   if(!m_playback.playing)
     documentChanged();  // stopped at its end: what shows the document reads where
   animationChanged();
@@ -267,7 +353,7 @@ void Session::play() {
   m_playback.playing = true;
   m_playback.shown   = true;
   m_playedAt         = Clock::now();
-  showAnimation();
+  showAnimation(true);
   animationChanged();
 }
 
@@ -283,7 +369,7 @@ void Session::seek(float time) {
   m_playback.playing = false;
   m_playback.time    = std::clamp(time, 0.0f, timelineEnd());
   m_playback.shown   = true;
-  showAnimation();
+  showAnimation(true);
   animationChanged();
 }
 
@@ -296,7 +382,7 @@ void Session::restPose() {
   m_playback.playing = false;
   m_playback.time    = 0.0f;
   m_playback.shown   = false;
-  // what moves back at rest, as no undo step (the old app's Stop)
+  // what moves back at rest, as no undo step (the old app's Stop): a figure's DAZ animation at its start
   std::shared_ptr<doc::Scene> rest;
   for(size_t i = 0; i < m_doc.scene->props.size(); ++i) {
     const doc::Prop& prop = m_doc.scene->props[i];
@@ -308,16 +394,18 @@ void Session::restPose() {
       putBack(*values, *prop.figure, *prop.animation->figure);
       if(!(*values == *prop.shaping))
         next.shaping = std::move(values);
+      if(doc::movingFigure(prop))
+        next.animation = figureTimed(prop.animation, 0.0f);  // one not read yet stays the one its read lands on
     }
-    if(next.pose == prop.pose && next.shaping == prop.shaping)
+    if(next.pose == prop.pose && next.shaping == prop.shaping && next.animation == prop.animation)
       continue;
     if(!rest)
       rest = std::make_shared<doc::Scene>(*m_doc.scene);
     rest->props[i] = std::move(next);
   }
   if(rest) {
-    if(m_doc.scene == m_saved)
-      m_saved = rest;
+    if(m_doc.scene == m_saved || m_doc.scene == m_savedShown)
+      m_savedShown = rest;
     m_doc.scene    = std::move(rest);
     m_versionSince = Clock::now();
     drawScene();
@@ -327,14 +415,14 @@ void Session::restPose() {
 }
 
 void Session::setPlaybackOptions(float speed, bool loop, float fps) {
-  m_playback.speed = std::clamp(speed, kSlowest, kFastest);
+  m_playback.speed = std::clamp(speed, scene::kSlowestPlayback, scene::kFastestPlayback);
   m_playback.loop  = loop;
-  m_playback.fps   = std::clamp(fps, kFewestFps, kMostFps);
+  m_playback.fps   = std::clamp(fps, scene::kFewestFps, scene::kMostFps);
   animationChanged();
 }
 
 void Session::setTimelineLength(float seconds) {
-  m_playback.length = std::clamp(seconds, kShortestLength, kLongestLength);
+  m_playback.length = std::clamp(seconds, scene::kShortestTimeline, scene::kLongestTimeline);
   m_playback.time   = std::min(m_playback.time, timelineEnd());
   animationChanged();
 }
@@ -355,7 +443,7 @@ std::shared_ptr<const doc::Scene> Session::autoKeyed(const doc::Scene& before, s
     const doc::Prop& now = after->props[i];
     if(!now.animation || now.animation->keys.empty())
       continue;
-    // an edit of its animation itself (a key set, a clip chosen) isn't keyed again
+    // an edit of its animation itself (a key set, a DAZ animation put on) isn't keyed again
     const doc::Prop* was = before.find(now.id);
     if(!was || was->animation != now.animation)
       continue;
@@ -411,8 +499,8 @@ void Session::setKey(uint32_t id) {
   if(prop->figure && prop->shaping) {
     // the bones the user posed, not those its DAZ animation moves, and those keyed before
     std::set<doc::BoneChannel> moved, keyed;
-    if(animation && animation->figure && animation->figure->clip)
-      for(const daz::BoneCurve& c : animation->figure->clip->bones)
+    if(const doc::FigureAnimation* figure = doc::movingFigure(*prop))
+      for(const daz::BoneCurve& c : figure->clip->bones)
         moved.insert({.bone = c.bone, .motion = uint8_t(c.motion), .axis = uint8_t(c.axis)});
     for(const auto& [channel, curve] : keys.pose)
       keyed.insert(channel);
@@ -450,18 +538,27 @@ void Session::setClip(uint32_t id, int32_t clip) {
   const doc::Prop* prop = m_doc.scene->find(id);
   if(!prop || !prop->model || clip >= int32_t(prop->model->clips.size()) || clip < doc::kNoClip)
     return;
-  doc::Animation animation = prop->animation ? *prop->animation : doc::Animation{};
-  if(animation.clip == clip)
+  const auto clipOf = [](const doc::Prop& p) { return p.animation ? p.animation->clip : 0; };
+  if(clipOf(*prop) == clip)
     return;
-  animation.clip = clip;
-  doc::Prop next = *prop;
-  next.animation = std::make_shared<const doc::Animation>(std::move(animation));
-  if(!doc::playingClip(next))
-    next.pose.clear();  // none plays: the model's own pose
-  const std::string label = clip == doc::kNoClip ?
-                                std::format("Stop {}'s clip", prop->name) :
-                                std::format("Play {} on {}", prop->model->clips[size_t(clip)].name, prop->name);
-  edit(doc::withProp(*m_doc.scene, next), label);
+  // the old app's anim.select: no undo step, nor a change to save, though a save keeps it. Into every
+  // version, so an undo doesn't take it back.
+  const bool changed = patchEvery([&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+    const doc::Prop* was = version->find(id);
+    if(!was || !was->model || clipOf(*was) == clip)
+      return nullptr;
+    doc::Animation animation = was->animation ? *was->animation : doc::Animation{};
+    animation.clip           = clip;
+    doc::Prop next           = *was;
+    next.animation = animation == doc::Animation{} ? nullptr : std::make_shared<const doc::Animation>(std::move(animation));
+    if(!doc::playingClip(next))
+      next.pose.clear();  // none plays: the model's own pose
+    return doc::withProp(*version, next);
+  });
+  if(changed) {
+    drawScene();
+    documentChanged();
+  }
   showAnimation();
   animationChanged();
 }
@@ -528,44 +625,38 @@ void Session::putAnimation(uint32_t                                   id,
     m_errors.push_back(std::move(said));
     return;
   }
-  auto animation =
-      std::make_shared<doc::FigureAnimation>(doc::FigureAnimation{.name = name, .clip = clip, .duration = clip->duration});
+  // where it stands on its figure: its start when it plays, its end held (a pose preset's last frame)
+  auto animation = std::make_shared<doc::FigureAnimation>(
+      doc::FigureAnimation{.name = name, .clip = clip, .duration = clip->duration, .time = play ? 0.0f : clip->duration});
   if(library.empty())
     animation->asset = file;
   else {
     animation->file    = library / std::filesystem::path(std::u8string(file.begin(), file.end()));
     animation->library = library;
   }
-  // where its channels stand without the animation on now: what Rest pose and taking it off put back
-  daz::ShapeValues now = *prop->shaping;
+  // the one on it before taken off first (the old app's dropAnimation): its channels back where they stood
+  // before it came, those the new one doesn't move too; where the new one's channels stand then is what
+  // Rest pose and taking it off put back
+  auto values = std::make_shared<daz::ShapeValues>(*prop->shaping);
   if(prop->animation && prop->animation->figure)
-    putBack(now, *figure, *prop->animation->figure);
-  const daz::PoseRig&    rig = figure->poseRig();
-  const daz::PoseReading reading(now, rig);
-  for(const daz::BoneCurve& c : clip->bones)
-    if(const daz::PoseBone* bone = rig.find(c.bone))
-      if(const daz::PoseAxis* axis = bone->find(c.motion, c.axis))
-        animation->bonesBefore.push_back(
-            {.channel = {.bone = bone->id, .motion = uint8_t(c.motion), .axis = uint8_t(c.axis)},
-             .value   = reading.value(uint32_t(bone - rig.bones.data()), size_t(axis - bone->axes.data()))});
-  for(const auto& [dial, curve] : clip->dials) {
-    const auto set = now.dials.find(dial);
-    animation->dialsBefore.emplace_back(dial, set != now.dials.end() ? set->second : figure->loadedValue(dial).value_or(0.0f));
+    putBack(*values, *figure, *prop->animation->figure);
+  recordBefore(*animation, *values, *figure, *clip);
+  putClipAt(*values, *figure, *clip, animation->time);
+  doc::Prop next = *prop;
+  next.animation = withFigure(prop->animation ? *prop->animation : doc::Animation{}, std::move(animation));
+  if(!(*values == *prop->shaping))
+    next.shaping = std::move(values);
+  // the figure alone: the timeline, and what else it moves, stay where they stand (each figure's DAZ
+  // animation has its own time, as the old app's), so the edit keys nothing of another prop
+  editLanded(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, prop->name), asked, ownStep);
+  if(play) {
+    // played from Import: the timeline from its start
+    m_playback.time    = 0.0f;
+    m_playback.playing = true;
+    m_playback.shown   = true;
+    m_playedAt         = Clock::now();
+    showAnimation(true);
   }
-  doc::Animation with = prop->animation ? *prop->animation : doc::Animation{};
-  with.figure         = std::move(animation);
-  doc::Prop next      = *prop;
-  next.animation      = std::make_shared<const doc::Animation>(std::move(with));
-  // the pose it shows: its start when it plays, its end held (a pose preset's last frame)
-  const float                       time  = play ? 0.0f : clip->duration;
-  std::shared_ptr<const doc::Scene> scene = doc::withProp(*m_doc.scene, next);
-  if(auto shown = detail::animatedAt(*scene, time))
-    scene = std::move(shown);
-  m_playback.time    = time;
-  m_playback.playing = play;
-  m_playback.shown   = true;
-  m_playedAt         = Clock::now();
-  editLanded(std::move(scene), std::format("Put {} on {}", name, prop->name), asked, ownStep);
   // said as the old app said it: played from Import; held from the Library as its pose preset was put on
   const doc::Prop*  on    = m_doc.scene->find(id);
   const std::string owner = on ? on->name : std::string();
@@ -574,14 +665,17 @@ void Session::putAnimation(uint32_t                                   id,
   const std::string skipped = clip->skipped == 0 ?
                                   std::string() :
                                   std::format("{} of its controls aren't on this figure and were skipped.", clip->skipped);
-  std::string said;
+  const std::string length = std::format("{:.1f} s", clip->duration);
+  std::string       said;
   if(play)
-    said = std::format("Playing {} on {} ({:.1f} s){}. The Animation tab has its controls.{}{}", name, owner,
-                       clip->duration, fitted, skipped.empty() ? "" : " ", skipped);
-  else if(!skipped.empty())
-    said = std::format("Applied {} at its last frame{}. {}", name, fitted, skipped);
-  else
-    said = std::format("Applied {} to {} at its last frame{}", name, owner, fitted);
+    said = std::format("Playing {} on {} ({}){}. The Animation tab has its controls.{}{}", name, owner, length, fitted,
+                       skipped.empty() ? "" : " ", skipped);
+  else {
+    const std::string held =
+        std::format(" at its last frame{}. It's an animation ({}): the Animation tab plays it.", fitted, length);
+    said = skipped.empty() ? std::format("Applied {} to {}{}", name, owner, held) :
+                             std::format("Applied {}{} {}", name, held, skipped);
+  }
   LOGI("Session: %s\n", said.c_str());
   m_notices.push_back({.about = play ? Notice::About::Animation : Notice::About::PosePreset, .text = std::move(said)});
   animationChanged();
@@ -606,9 +700,7 @@ bool Session::takePresetClip(uint32_t                                   id,
   if(!prop || prop->figure != figure || !prop->shaping)
     return false;
   auto values = std::make_shared<daz::ShapeValues>(*prop->shaping);
-  daz::applyPose(*values, figure->poseRig(), clip->poseAt(clip->duration));
-  for(const auto& [dial, value] : clip->dialsAt(clip->duration))
-    setDial(*values, *figure, dial, value);
+  putClipAt(*values, *figure, *clip, clip->duration);
   std::string said = std::format("Applied {} to {}, fitted from the {} it was made for", name, prop->name, clip->madeFor);
   if(clip->skipped > 0)
     said += std::format(". {} of its controls aren't on this figure and were skipped.", clip->skipped);
@@ -643,28 +735,43 @@ void Session::removeAnimation(uint32_t id) {
   animationChanged();
 }
 
+bool Session::readingAnimation(uint32_t id) const {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || !prop->animation || !prop->animation->figure)
+    return false;
+  const auto read = m_animationReads.find(prop->animation->figure);
+  return read != m_animationReads.end() && read->second.stop_possible() && !read->second.stop_requested();
+}
+
 void Session::takeTimeline(const io::SceneFile* file) {
-  // the version opened, held: shown at its time, the document's version is another
-  const std::shared_ptr<const doc::Scene> opened = m_doc.scene;
-  const doc::Scene&                       scene  = *opened;
   // where it stood and whether it played, as the file keeps it: its timeline, else its first figure's
   // DAZ animation (the old app's); how it plays stays as it was where the file doesn't say
   bool                                      figures = false;
   std::optional<io::SceneAnimation::Figure> first;
   if(file)
-    for(const io::SceneProp& prop : file->props)
-      if(prop.animation && prop.animation->figure) {
-        figures = true;
-        if(!first)
-          first = *prop.animation->figure;
+    for(const io::SceneProp& prop : file->props) {
+      if(!prop.animation || !prop.animation->figure)
+        continue;
+      const io::SceneAnimation::Figure& saved = *prop.animation->figure;
+      if(saved.vam) {
+        // the old app's VaM Timeline clip: kept as the file has it, said once
+        std::string said = std::format("{}'s VaM Timeline clip {} isn't played by this app: the scene file keeps it",
+                                       prop.name, saved.vamClip.empty() ? stemOf(saved.path) : saved.vamClip);
+        LOGI("Session: %s\n", said.c_str());
+        m_notices.push_back({.about = Notice::About::Open, .text = std::move(said)});
+        continue;
       }
+      figures = true;
+      if(!first)
+        first = saved;
+    }
   m_playback.time    = 0.0f;
   m_playback.playing = m_playOnOpen && animated();
-  m_playback.length  = Playback::kDefaultLength;
+  m_playback.length  = scene::kDefaultTimeline;
   if(file && file->playback) {
     m_playback.time    = file->playback->time;
     m_playback.playing = file->playback->playing;
-    m_playback.length  = std::clamp(file->playback->length, kShortestLength, kLongestLength);
+    m_playback.length  = std::clamp(file->playback->length, scene::kShortestTimeline, scene::kLongestTimeline);
     setPlaybackOptions(file->playback->speed, file->playback->loop, file->playback->fps);
   } else if(first) {
     m_playback.time    = first->time;
@@ -672,122 +779,105 @@ void Session::takeTimeline(const io::SceneFile* file) {
   }
   m_playback.shown = figures || animated();
   m_playedAt       = Clock::now();
+  // its clips and keys at its time; each figure as the file poses it, at its own DAZ animation's time
   showAnimation();
   animationChanged();
-  if(!file)
-    return;
+}
 
-  // each figure's DAZ animation, read again from its file once its figure is, as the old app put it back
-  for(size_t i = 0; i < file->props.size() && i < scene.props.size(); ++i) {
-    const io::SceneProp& record = file->props[i];
-    const doc::Prop&     prop   = scene.props[i];
-    if(!record.animation || !record.animation->figure || !prop.figure)
+void Session::readAnimations() {
+  for(const doc::Prop& prop : m_doc.scene->props) {
+    const std::shared_ptr<const doc::FigureAnimation> wanted = prop.animation ? prop.animation->figure : nullptr;
+    if(!prop.figure || !wanted || wanted->clip || wanted->vam)
       continue;
-    const io::SceneAnimation::Figure saved = *record.animation->figure;
-    // by its library path in the library's folders, else where it is on disk in a content folder of its own
-    std::string                      path = saved.asset;
-    std::filesystem::path            library;
-    std::shared_ptr<daz::AssetStore> store = m_daz;
-    if(path.empty() && m_daz)
-      if(const auto place = m_daz->library().placeOf(std::filesystem::path(std::u8string(saved.path.begin(), saved.path.end())))) {
-        path = place->path;
-        if(!place->ours) {
-          library                                  = place->root;
-          std::vector<std::filesystem::path> roots = {library};
-          std::ranges::copy(m_daz->library().roots(), std::back_inserter(roots));
-          store = std::make_shared<daz::AssetStore>(daz::Library(std::move(roots)));
-        }
-      }
-    const std::string name = stemOf(path.empty() ? saved.path : path);
+    // under way, or tried: not asked for again, unless an open of another stopped it and failed
+    if(const auto tried = m_animationReads.find(wanted); tried != m_animationReads.end() && !tried->second.stop_requested())
+      continue;
+    m_animationReads[wanted] = m_loads.get_token();
     ++m_importsUnderWay;
-    postLoad(name, [this, id = prop.id, figure = prop.figure, saved, path, library, name, store](std::stop_token stop) {
-      std::string                            problem;
-      std::shared_ptr<const daz::FigureClip> clip;
-      if(!store || path.empty())
-        problem = std::format("{}'s animation {} isn't in a DAZ content library", name,
-                              saved.path.empty() ? saved.asset : saved.path);
-      else if(const auto read = daz::readPoseFile(*store, path); !read)
-        problem = std::format("its animation {}: {}", name, read.error());
-      else
-        clip = std::make_shared<const daz::FigureClip>(daz::clipOnFigure(*store, *read, path, *figure));
-      core::throwIfStopped(stop);
-      toUiUnlessStopped(stop, [this, id, figure, saved, path, library, name, clip, problem] {
-        --m_importsUnderWay;
-        updateLoading();
-        if(!problem.empty()) {
-          LOGW("Session: %s\n", problem.c_str());
-          m_errors.push_back(problem);  // kept all the same, so a save writes it back as it came
-        }
-        // as the file has it: where its channels stood before it came, over where they stand now
-        auto animation = std::make_shared<doc::FigureAnimation>(
-            doc::FigureAnimation{.name = name, .asset = saved.asset, .clip = clip, .duration = clip ? clip->duration : 0.0f});
-        if(saved.asset.empty()) {
-          animation->file    = std::filesystem::path(std::u8string(saved.path.begin(), saved.path.end()));
-          animation->library = library;
-        }
-        for(const io::SceneProp::PoseValue& value : saved.bonesBefore)
-          animation->bonesBefore.push_back(
-              {.channel = {.bone = value.bone, .motion = uint8_t(value.kind), .axis = uint8_t(value.axis)},
-               .value   = value.value});
-        animation->dialsBefore = saved.dialsBefore;
-        if(clip) {
-          const doc::Prop* prop = m_doc.scene->find(id);
-          if(prop && prop->figure == figure && prop->shaping) {
-            const daz::PoseRig&        rig = figure->poseRig();
-            const daz::PoseReading     reading(*prop->shaping, rig);
-            std::set<doc::BoneChannel> listed;
-            for(const doc::BoneValue& value : animation->bonesBefore)
-              listed.insert(value.channel);
-            for(const daz::BoneCurve& c : clip->bones)
-              if(const daz::PoseBone* bone = rig.find(c.bone))
-                if(const daz::PoseAxis* axis = bone->find(c.motion, c.axis);
-                   axis && !listed.contains({.bone = bone->id, .motion = uint8_t(c.motion), .axis = uint8_t(c.axis)}))
-                  animation->bonesBefore.push_back(
-                      {.channel = {.bone = bone->id, .motion = uint8_t(c.motion), .axis = uint8_t(c.axis)},
-                       .value   = reading.value(uint32_t(bone - rig.bones.data()), size_t(axis - bone->axes.data()))});
-            for(const auto& [dial, curve] : clip->dials)
-              if(!std::ranges::contains(animation->dialsBefore, dial, &std::pair<std::string, float>::first)) {
-                const auto set = prop->shaping->dials.find(dial);
-                animation->dialsBefore.emplace_back(
-                    dial, set != prop->shaping->dials.end() ? set->second : figure->loadedValue(dial).value_or(0.0f));
-              }
+    postLoad(wanted->name, [this, id = prop.id, who = prop.name, figure = prop.figure, wanted, daz = m_daz](std::stop_token stop) {
+      // by its library path in the library's folders, else where it is on disk in a content folder of its
+      // own (Library::placeOf reads the disk: here, not on the UI thread)
+      std::string                      path = wanted->asset;
+      std::filesystem::path            library;
+      std::shared_ptr<daz::AssetStore> store = daz;
+      if(path.empty() && daz)
+        if(const auto place = daz->library().placeOf(wanted->file)) {
+          path = place->path;
+          if(!place->ours) {
+            library                                  = place->root;
+            std::vector<std::filesystem::path> roots = {library};
+            std::ranges::copy(daz->library().roots(), std::back_inserter(roots));
+            store = std::make_shared<daz::AssetStore>(daz::Library(std::move(roots)));
           }
         }
-        // into every version with this figure and no DAZ animation on it yet: what it opened as, saved as it is
-        std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>> patched;
-        const auto patch = [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
-          if(!version)
-            return version;
-          const auto [at, added] = patched.try_emplace(version.get(), version);
-          if(!added)
-            return at->second;
-          const doc::Prop* prop = version->find(id);
-          if(!prop || prop->figure != figure || (prop->animation && prop->animation->figure))
-            return version;
-          doc::Animation with = prop->animation ? *prop->animation : doc::Animation{};
-          with.figure         = animation;
-          doc::Prop next      = *prop;
-          next.animation      = std::make_shared<const doc::Animation>(std::move(with));
-          at->second          = doc::withProp(*version, next);
-          return at->second;
-        };
-        const std::shared_ptr<const doc::Scene> current = patch(m_doc.scene);
-        m_saved                                         = patch(m_saved);
-        m_history.patch(patch);
-        if(current != m_doc.scene) {
-          m_doc.scene      = current;
-          m_versionSince   = Clock::now();
-          m_playedAt       = Clock::now();
-          m_playback.shown = true;
-          showAnimation();
-          drawScene();
-          documentChanged();
-        }
-        animationChanged();
+      std::string                            problem;
+      std::shared_ptr<const daz::FigureClip> clip;
+      // what fails is said, and the read is over all the same: it isn't asked for again
+      try {
+        if(!store || path.empty()) {
+          const std::u8string where = wanted->file.u8string();
+          problem = std::format("{}'s animation {} isn't in a DAZ content library", who,
+                                wanted->asset.empty() ? std::string(where.begin(), where.end()) : wanted->asset);
+        } else if(const auto read = daz::readPoseFile(*store, path); !read)
+          problem = std::format("{}'s animation {}: {}", who, wanted->name, read.error());
+        else
+          clip = std::make_shared<const daz::FigureClip>(daz::clipOnFigure(*store, *read, path, *figure));
+      } catch(const std::bad_alloc&) {
+        problem = std::format("{}'s animation {}: there isn't the memory to read it", who, wanted->name);
+      } catch(const std::exception& e) {
+        problem = std::format("{}'s animation {}: {}", who, wanted->name, e.what());
+      }
+      core::throwIfStopped(stop);
+      toUiUnlessStopped(stop, [this, id, figure, wanted, clip, library, problem] {
+        animationRead(id, figure, wanted, clip, library, problem);
       });
     });
   }
+}
+
+void Session::animationRead(uint32_t                                           id,
+                            const std::shared_ptr<const daz::EditableFigure>&  figure,
+                            const std::shared_ptr<const doc::FigureAnimation>& wanted,
+                            std::shared_ptr<const daz::FigureClip>             clip,
+                            const std::filesystem::path&                       library,
+                            const std::string&                                 problem) {
+  --m_importsUnderWay;
+  m_animationReads[wanted] = {};  // tried: not asked for again
   updateLoading();
+  if(!problem.empty()) {
+    LOGW("Session: %s\n", problem.c_str());
+    m_errors.push_back(problem);  // listed all the same, and a save writes it back as it came
+  }
+  if(!clip) {
+    documentChanged();  // listed as not found
+    animationChanged();
+    return;
+  }
+  // as the file has it: its own time, where its channels stood before it came, and the rest of them as
+  // the figure stands now (the old app's)
+  auto read      = std::make_shared<doc::FigureAnimation>(*wanted);
+  read->clip     = clip;
+  read->duration = clip->duration;
+  read->time     = std::clamp(wanted->time, 0.0f, clip->duration);
+  if(!library.empty())
+    read->library = library;
+  if(const doc::Prop* prop = m_doc.scene->find(id); prop && prop->figure == figure && prop->shaping)
+    recordBefore(*read, *prop->shaping, *figure, *clip);
+  // into every version that has it, the one saved too: what the file opened as, saved as it is
+  const std::shared_ptr<const doc::FigureAnimation> made = read;
+  const bool changed = patchEvery([&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+    const doc::Prop* prop = version->find(id);
+    if(!prop || prop->figure != figure || !prop->animation || prop->animation->figure != wanted)
+      return nullptr;
+    doc::Prop next = *prop;
+    next.animation = withFigure(*prop->animation, made);
+    return doc::withProp(*version, next);
+  });
+  if(changed) {
+    drawScene();
+    documentChanged();
+  }
+  animationChanged();
 }
 
 }  // namespace fv::session

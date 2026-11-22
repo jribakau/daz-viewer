@@ -3,6 +3,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -71,22 +72,24 @@ struct ClipChannel {
 
 /// A model's animation, as a glTF holds one: its channels, from its first key to its last
 struct Clip {
-  std::string              name;
-  std::vector<ClipChannel> channels;
+  std::string              name;          ///< the file's, else "Clip <its place from 1>"
+  std::vector<ClipChannel> channels;      ///< what it moves; none when it moves nothing played
   float                    start = 0.0f;  ///< its first key's time, seconds
   float                    end   = 0.0f;  ///< its last key's
+  size_t unplayed = 0;  ///< its channels that aren't played (a glTF's morph weights: morph targets aren't read)
 
   /// How long it plays, seconds
   float duration() const { return end > start ? end - start : 0.0f; }
 };
 
+/// A node's transform taken apart: the translation, rotation and scale that make it
+struct NodeRest {
+  glm::vec3 translation = glm::vec3(0.0f);                    ///< in its parent
+  glm::quat rotation    = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);  ///< about its origin
+  glm::vec3 scale       = glm::vec3(1.0f);                    ///< along its own axes
+};
 /// `local` taken apart into the translation, rotation and scale that make it (Transform's order: scaled,
 /// then turned, then moved); a mirroring scale's sign on its x
-struct NodeRest {
-  glm::vec3 translation = glm::vec3(0.0f);
-  glm::quat rotation    = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-  glm::vec3 scale       = glm::vec3(1.0f);
-};
 NodeRest restOf(const glm::mat4& local);
 
 /// `model`'s nodes as `clip` stands them `time` seconds into it (from its first key, held at its last):

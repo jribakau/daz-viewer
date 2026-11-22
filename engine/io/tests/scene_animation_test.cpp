@@ -151,3 +151,48 @@ TEST(SceneAnimation, WrittenItIsTheOldAppsAgainAndThisAppsOwnIsReadBack) {
   EXPECT_FALSE(none["props"][3]["model"].contains("clip"));
   EXPECT_TRUE(none.contains("animation"));  // the timeline, which no save says otherwise of, stays
 }
+
+TEST(SceneAnimation, AVamClipOfTheOldAppsIsReadAsOneAndWrittenBackAsItCame) {
+  Json json                               = Json::parse(kOldScene);
+  Json vam                                = {{"path", "C:/VaM/Saves/scene/Dance.json"},
+                                             {"person", "Person"},
+                                             {"people", {"Person"}},
+                                             {"clip", "Dance 1"},
+                                             {"time", 1.5},
+                                             {"playing", true},
+                                             {"before", {{"bones", Json::object()}}}};
+  json["props"][1]["figure"]["animation"] = vam;
+  const std::filesystem::path path        = writeFile("vam.fvscene", json.dump());
+  const auto                  file        = readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_TRUE(file.props[1].animation && file.props[1].animation->figure);
+  const SceneAnimation::Figure& read = *file.props[1].animation->figure;
+  EXPECT_TRUE(read.vam);
+  EXPECT_EQ(read.vamClip, "Dance 1");
+  EXPECT_FALSE(file.props[0].animation->figure->vam);  // a DAZ animation's isn't
+  // written over with this app's view of it (its time moved): the old app's record stays as it was
+  fv::io::SceneSave save    = saveOf(file);
+  SceneAnimation    changed = *file.props[1].animation;
+  changed.figure->time      = 9.0f;
+  save.props[1].animation   = std::make_shared<const SceneAnimation>(changed);
+  ASSERT_TRUE(fv::io::writeSceneFile(path, save));
+  EXPECT_EQ(jsonOf(path)["props"][1]["figure"]["animation"], vam);
+}
+
+TEST(SceneAnimation, APlacementKeyIsKeptAsAPropsTransformIs) {
+  Json json                = Json::parse(kOldScene);
+  json["props"][3]["keys"] = {
+      {"placement",
+       {{{"time", 1}, {"t", {1, 2, 3}}, {"r", {0, 0.7071068, 0, 0.7071068}}, {"e", {0, 90, 0}}, {"s", {2, 2, 2}}},
+        {{"time", 2}, {"t", {0, 0, 0}}, {"r", {0, 0, 0, 1}}, {"e", {0, 45, 0}}, {"s", {1, 1, 1}}}}}};
+  const auto file = readSceneFile(writeFile("keys.fvscene", json.dump()));
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_TRUE(file.props[3].animation);
+  const auto& keys = file.props[3].animation->placementKeys;
+  ASSERT_EQ(keys.size(), 2u);
+  EXPECT_EQ(keys[0].placement.translation, glm::vec3(1, 2, 3));
+  EXPECT_EQ(keys[0].placement.scale, glm::vec3(2));
+  EXPECT_NEAR(keys[0].placement.eulerDeg.y, 90.0f, 1e-4f);
+  // angles that aren't its rotation's are worked out from it
+  EXPECT_NEAR(keys[1].placement.eulerDeg.y, 0.0f, 1e-4f);
+}
