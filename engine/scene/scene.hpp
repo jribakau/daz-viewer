@@ -215,6 +215,9 @@ struct Placement {
   /// The part's place among its model's parts (Model::parts), which a pick reports: the surface a
   /// click met is that part's material
   uint32_t modelPart = 0;
+  /// It may cast no shadow: a planet's grass, whose shadows the renderer leaves out unless asked
+  /// (RenderSettings::grassShadows), a shadow ray passing through it
+  bool shadowless = false;
 };
 
 struct Strands;

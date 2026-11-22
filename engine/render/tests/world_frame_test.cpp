@@ -133,3 +133,15 @@ TEST(WorldFrame, ThePathsStartInTheLakeTheEyeIsIn) {
   // a step under a hand's breadth isn't looked at again
   EXPECT_EQ(frame.frame(planetBackdrop(), &w, fv::scene::Sun{}, glm::vec3(0.0f, -1.0f, 0.05f), true).sea.w, 12.0f);
 }
+
+TEST(WorldFrame, AShadowRayMeetsTheGrassOnlyWhenItsShadowsAreAskedFor) {
+  WorldFrame               frame;
+  const shaderio::GpuWorld none = frame.frame(Backdrop{}, nullptr, fv::scene::Sun{}, glm::vec3(0.0f), true);
+  EXPECT_EQ(none.shadowMask, shaderio::kWorldAllInstances) << "every instance, without a planet too";
+  const WorldDraw          w     = planet();
+  const shaderio::GpuWorld drawn = frame.frame(planetBackdrop(), &w, fv::scene::Sun{}, glm::vec3(0.0f), true);
+  EXPECT_EQ(WorldFrame::withShadows(drawn, true).shadowMask, shaderio::kWorldAllInstances);
+  const uint32_t off = WorldFrame::withShadows(drawn, false).shadowMask;
+  EXPECT_EQ(off & shaderio::kWorldShadowlessMask, 0u);
+  EXPECT_NE(off & 0x01u, 0u) << "the rest still shadows";
+}

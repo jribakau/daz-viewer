@@ -25,6 +25,9 @@ public:
   const render::RenderSettings& settings() const { return m_settings; }
   /// The defaults from now on, kept nowhere: an unattended run's numbers don't hang on what was last chosen
   void useDefaults();
+  /// A planet's grass casting shadows, as the World tab's switch sets it (RenderSettings::grassShadows): kept
+  /// with the rest
+  void setGrassShadows(bool on);
 
 private:
   /// One of a setting's choices: its value, its name in the saved settings, and its label

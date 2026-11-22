@@ -28,6 +28,8 @@ public:
 
   /// Whether the water moves: a planet stands under the scene and the wind blows over it
   static bool moves(const scene::Backdrop& backdrop, const scene::WorldDraw* world);
+  /// `frame` with its shadow rays meeting what may cast no shadow (a planet's grass) only when `grassShadows`
+  static shaderio::GpuWorld withShadows(shaderio::GpuWorld frame, bool grassShadows);
   /// Whether the sky has the planet's other bodies in it (the old renderer's skyHasWorld): the physical
   /// sky's alone, whose sun's disk they cover and whose air they are seen through. Under a studio, a
   /// photograph or a colour none is seen, nor dims the sun: the same scene file drew none there.

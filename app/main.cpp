@@ -147,6 +147,10 @@ int main(int argc, char* argv[]) {
                                     "Once the scene opened stands on a planet (World > Backdrop > Planet; samples/00.fvscene's), "
                                     "list Go to's places, go to the furthest and back, draw its map, add a body and take it "
                                     "off and calm its sea, each said in the log with how the planet was made and drawn.");
+  const QCommandLineOption plantsRun("plants",
+                                     "Once the scene opened's backdrop is planted (a meadow, a forest, a planet's biomes: World > "
+                                     "Plants, with the kit downloaded), say in the log how many plants stand and how long they "
+                                     "took to read and plant, then plant it again thicker and as it was, each timed.");
   const QCommandLineOption play("play",
                                 "Play what moves in the scene opened (a model's clip, a DAZ animation, keys) for the run, "
                                 "and say in the log, as the window closes, how many of its frames were drawn a second.");
@@ -175,7 +179,7 @@ int main(int argc, char* argv[]) {
   parser.addOptions({validation, smoke,   sceneFile,   saveImage,      timeEdit, pickAt,    addDaz,
                      library,    dial,    pose,        materialPreset, wear,     exportGlb, stats,
                      grid,       readout, turntable,   dragSteps,      display,  cameras,   play,
-                     animation,  frames,  renderImage, renderSize,     worldRun});
+                     animation,  frames,  renderImage, renderSize,     worldRun, plantsRun});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -289,6 +293,8 @@ int main(int argc, char* argv[]) {
       window.camerasWhenDrawn();
     if(parser.isSet(worldRun))
       window.worldPanel().exerciseWhenReady();
+    if(parser.isSet(plantsRun))
+      window.worldPanel().exercisePlantsWhenReady();
     if(parser.isSet(animation))
       window.animationPanel().putAnimationWhenDrawn(parser.value(animation));
     if(parser.isSet(frames))

@@ -765,7 +765,7 @@ float visibility(PathFrame frame, float3 origin, float3 direction, float tMax, f
   ray.TMin      = 0.0;
   ray.TMax      = tMax;
   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-  query.TraceRayInline(g_tlas, RAY_FLAG_NONE, kAllInstances, ray);
+  query.TraceRayInline(g_tlas, RAY_FLAG_NONE, frame.world.shadowMask, ray);  // (a planet's grass only when asked)
   float through = 1.0;
   while(query.Proceed())
   {

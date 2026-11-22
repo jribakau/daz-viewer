@@ -173,6 +173,8 @@ MainWindow::MainWindow(render::Device& device)
                        "map"),
                     m_worldPanel);
   m_session->setPlanetListener([this] { m_worldPanel->planetChanged(); });
+  m_worldPanel->setGrassShadows([this] { return m_renderPanel->settings().grassShadows; },
+                                [this](bool on) { m_renderPanel->setGrassShadows(on); });
   m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
   m_sidebar->addTab("material", tr("Material"),
                     tr("The selected figure's or prop's surfaces: click one in the viewport to pick it"), m_materialPanel);

@@ -9,6 +9,7 @@
 #include <nvutils/logger.hpp>
 
 #include <QComboBox>
+#include <QMetaObject>
 #include <QCoreApplication>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -109,7 +110,10 @@ void logSlider(Controls&                   controls,
 WorldPanel::WorldPanel(session::Session& session, std::function<void(const QString&)> tell, QWidget* parent)
     : QWidget(parent)
     , m_session(session)
-    , m_tell(std::move(tell)) {
+    , m_tell(std::move(tell))
+    , m_download(
+          [this](std::function<void()> job) { QMetaObject::invokeMethod(this, std::move(job), Qt::QueuedConnection); },
+          [this] { plantsChanged(); }) {
   // the planet files there are: a few small files, read once
   const std::filesystem::path planets = findFolderAbove(QCoreApplication::applicationDirPath().toStdWString(), kPlanetsFolder);
   m_planets = world::planetNames(planets);
@@ -137,25 +141,25 @@ WorldPanel::WorldPanel(session::Session& session, std::function<void(const QStri
   m_controls.buttons(
       form, {tr("None"), tr("Meadow"), tr("Forest"), tr("Planet")},
       {tr("Nothing beyond the scene but the environment"),
-       tr("Grass and flowers round the scene, bushes and firs beyond, and rolling ground out to wooded hills at the horizon: "
-          "planted land, the plants' to draw. Its own ground takes the floor's place"),
-       tr("A glade in a fir wood that runs to the horizon: planted land, the plants' to draw. Its own ground takes the "
-          "floor's place"),
-       tr("A small world under the scene, with land, sea, rivers, lakes and climate: stand on it, or fly up until it is seen "
-          "whole. Its own ground takes the floor's place")},
+       tr("Grass and flowers round the scene, bushes and firs beyond, and rolling ground out to wooded hills at the horizon. "
+          "Its own ground takes the floor's place"),
+       tr("A glade in a fir wood that runs to the horizon: ferns, bushes, mossy rocks, stumps and dead wood on a floor of "
+          "needles. Its own ground takes the floor's place"),
+       tr("A small world under the scene, with land, sea, rivers, lakes and climate, planted by that climate once the plants "
+          "are downloaded: stand on it, or fly up until it is seen whole. Its own ground takes the floor's place")},
       4, [this] { return int(shown().kind); }, [this](int kind) { change([kind](Backdrop& b) { b.kind = Kind(kind); }); });
   m_hint = hintLabel();
   form->addRow(m_hint);
   m_controls.onRefresh([this] {
     switch(shown().kind) {
       case Kind::None:
-        m_hint->setText(tr("Land round the scene, out to the horizon, or a small planet to stand on and fly round."));
+        m_hint->setText(
+            tr("Land round the scene, out to the horizon: a meadow among wooded hills, or a glade in a fir "
+               "forest. Or a small planet to stand on and fly round."));
         break;
       case Kind::Meadow:
       case Kind::Forest:
-        m_hint->setText(
-            tr("Planted land: its plants and its ground are the plants' to draw, which this app doesn't yet. What "
-               "is set here is kept and saved with the scene."));
+        m_hint->clear();  // (the Plants section says how it stands)
         break;
       case Kind::Planet:
         m_hint->clear();
@@ -275,6 +279,9 @@ WorldPanel::WorldPanel(session::Session& session, std::function<void(const QStri
   m_controls.action(
       form, tr("Arrangement"), tr("Other hills, and other places for every plant"), [] { return tr("Shuffle"); },
       [this] { change([](Backdrop& b) { b.seed = scene::nextBackdropSeed(b.seed); }); });
+
+  // ---- what is planted on it (world_plants.cpp)
+  addPlants(column);
 
   // ---- the bodies in a planet's sky
   m_bodies           = section(tr("Bodies"), QStringLiteral("world.bodies"));

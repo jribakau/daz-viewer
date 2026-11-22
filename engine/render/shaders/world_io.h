@@ -19,6 +19,11 @@ static const uint32_t kWorldBodies = 4;
 static const float kNoWorldWater = -1.0e30F;
 /// GpuWorld's material indices for none
 static const uint32_t kNoWorldMaterial = 0xFFFFFFFFu;
+/// A TLAS instance's mask bits: every ray of the path tracer's (all of them), and what may cast no shadow (a
+/// planet's grass: scene::Placement::shadowless), which a shadow ray leaves out unless its shadows are asked
+/// for (GpuWorld::shadowMask)
+static const uint32_t kWorldAllInstances   = 0xFFu;
+static const uint32_t kWorldShadowlessMask = 0x04u;
 
 struct GpuWorld {
   /// xyz: the point of the sea's surface straight up (+y) from the planet's centre, which keeps a float's
@@ -41,7 +46,7 @@ struct GpuWorld {
   uint32_t waterMaterial;   ///< the lakes' and rivers' material, of the scene's; kNoWorldMaterial for none
   uint32_t groundMaterial;  ///< the ground's, whose colour is its vertices'
   uint32_t bodyCount;
-  uint32_t pad;
+  uint32_t shadowMask;  ///< the instances a shadow ray meets: kWorldAllInstances, or that but kWorldShadowlessMask
 };
 
 #ifdef __cplusplus

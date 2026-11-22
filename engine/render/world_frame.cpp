@@ -19,6 +19,11 @@ bool WorldFrame::moves(const scene::Backdrop& backdrop, const scene::WorldDraw* 
   return world && backdrop.isPlanet() && backdrop.wind > 0.0;
 }
 
+shaderio::GpuWorld WorldFrame::withShadows(shaderio::GpuWorld frame, bool grassShadows) {
+  frame.shadowMask = grassShadows ? shaderio::kWorldAllInstances : shaderio::kWorldAllInstances & ~shaderio::kWorldShadowlessMask;
+  return frame;
+}
+
 void WorldFrame::advance(double seconds) {
   if(seconds > 0.0 && std::isfinite(seconds))
     m_seconds = std::fmod(m_seconds + seconds, kClockWrap);
@@ -30,6 +35,7 @@ shaderio::GpuWorld WorldFrame::frame(const scene::Backdrop&  backdrop,
                                      const glm::vec3&        eye,
                                      bool                    bodiesSeen) {
   shaderio::GpuWorld g{};
+  g.shadowMask     = shaderio::kWorldAllInstances;
   g.sea            = glm::vec4(0.0f, 0.0f, 0.0f, shaderio::kNoWorldWater);
   g.waterMaterial  = shaderio::kNoWorldMaterial;
   g.groundMaterial = shaderio::kNoWorldMaterial;

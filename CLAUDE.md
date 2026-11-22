@@ -446,6 +446,27 @@ come in. Go to (`world::goToSpots`, `Session::goToSpot`, its horizon levelled by
 `Session::drawPlanetMap`, its marks over it, a click copying a latitude and longitude) are the tab's. `--world`
 exercises a smoke run's planet (samples/00.fvscene stands on one).
 
+The backdrop's plants are `engine/plants` (the old renderer's fv_backdrop.cpp and fv_world_plants.cpp, their numbers
+kept): a meadow's or a forest's land (`plants/land.*`: its height and ground mesh, its layers scattered, its grass and
+drifts as tiles laid round the figures and the eye, kept clear of what stands in the scene, `plants::Standing`), and what
+grows on a planet by its biomes (`plants/planet_plants.*`: each quad's stands with their reach, a far wood's canopy as
+its ground's lift, the grass tiled on its cube's faces). The kit is a folder of Poly Haven's models and ground maps
+(`plants/kit.*`, the app's assets/backdrop, kit.json and the user's kit.local.json); its plants are read on the
+session's reader, only those the backdrop plants, into one table (`plants/garden.*`: every model's materials, images,
+sets and parts, each role's variants, each tile's plants merged into one mesh). The session plants on a worker of its
+own (`session/session_plants.*`, `detail::Plants`) and hands each cut to the UI thread, which appends it to the draw
+after the planet's (`Session::addPlants`): the garden's parts placed many times (each such part a BLAS of its own, an
+instance a place: `blas_layout`), their objects shared draw to draw so the GPU keeps them and its memory check counts
+them once; a land's own ground with `WorldDraw::land`, which takes the floor's place. A planet's quads are made with
+the plants' plan (`world::ChunkPlan`: their stands as `world::ChunkExtra`, the canopy's lift; `Planet::plant`), each
+plant shown from as near as its reach, grown in by steps. A planet's grass is `Placement::shadowless`, an instance of
+`kWorldShadowlessMask` that a shadow ray leaves out unless the World tab's Grass shadows asks
+(`RenderSettings::grassShadows`, `GpuWorld::shadowMask`). The World tab's Plants section (`app/world_plants.cpp`)
+has the old one's controls and its Download the plants (`app/kit_download.*`, `plants/kit_fetch.*`: the old
+backdrop_kit.rs over WinHTTP, `plants/kit_http.cpp`; its images UASTC KTX2s, which the reader transcodes to BC7; its
+tests serve a Poly Haven of their own, never the network). `--plants` logs a smoke run's planting and plants it again,
+timed; `FV_BACKDROP_KIT` names the kit for the test that reads the real one.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is

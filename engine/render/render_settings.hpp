@@ -90,6 +90,10 @@ struct RenderSettings {
   HdrSignal hdrSignal     = HdrSignal::ScRgb;  ///< how the HDR display is sent the picture
   uint32_t  hdrPaperWhite = 0;                 ///< nits SDR white is shown at; 0: Windows' SDR content brightness
   uint32_t  hdrPeak       = 0;                 ///< nits the display's highlights reach; 0: as the display reports it
+  /// A planet's grass shades itself in the sun, its blades casting shadows (the old app's planetGrassShadows,
+  /// off as there: a blade's shadow rays crossing the blades round it were much of a meadow's frame, for a
+  /// shade the bounces still give; the trees' shadows fall on it either way). The World tab's.
+  bool grassShadows = false;
   // for measuring
   bool shadowRoulette = true;   ///< a light sample's shadow ray only as often as it can matter
   bool keepDrawing    = false;  ///< moving frames on a view that stands, so its frame rate reads
@@ -138,7 +142,8 @@ struct RenderSettings {
 
   /// Whether going from `from` to `to` changes what a still's samples hold, so it starts over
   static bool restartsStill(const RenderSettings& from, const RenderSettings& to) {
-    return from.maxBounces != to.maxBounces || from.bounceClamp != to.bounceClamp || from.shadowRoulette != to.shadowRoulette;
+    return from.maxBounces != to.maxBounces || from.bounceClamp != to.bounceClamp
+           || from.shadowRoulette != to.shadowRoulette || from.grassShadows != to.grassShadows;
   }
   /// Whether going from `from` to `to` changes the moving view's network, so it is made again
   static bool remakesMovingNetwork(const RenderSettings& from, const RenderSettings& to) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/controls.hpp"
+#include "app/kit_download.hpp"
 #include "engine/scene/backdrop.hpp"
 #include "engine/world/planet.hpp"
 
@@ -15,6 +16,7 @@ class QComboBox;
 class QFormLayout;
 class QLabel;
 class QPushButton;
+class QVBoxLayout;
 
 namespace fv::session {
 class Session;
@@ -40,11 +42,18 @@ public:
   void refresh();
   /// The planet's state changed (made, drawn, gone): its state, Go to's places and the map follow
   void planetChanged();
+  /// The plants' state changed (read, planted, gone): their section follows (world_plants.cpp)
+  void plantsChanged();
+  /// Where a planet's Grass shadows switch reads and sets its renderer setting (the Render tab keeps it)
+  void setGrassShadows(std::function<bool()> get, std::function<void(bool)> set);
 
   /// --world's run: once the planet stands, lists Go to's places, goes to the nearest of them and back,
   /// draws its map, adds a body and takes it off and calms its sea (nothing made again), each said in the
   /// log
   void exerciseWhenReady();
+  /// --plants' run: once the backdrop is planted, says in the log how many plants stand and how long they took
+  /// to read and plant, then plants it thicker and as it was, each timed (world_plants.cpp)
+  void exercisePlantsWhenReady();
 
 private:
   /// The backdrop with `edit` made, drawn at once
@@ -58,6 +67,11 @@ private:
   void rebuildBodies();
   /// Lists Go to's places again where the planet is another
   void askSpots();
+  /// The Plants section: the kit's state and its download, how thickly and how far round it is planted,
+  /// Mature woods, Grass shadows (world_plants.cpp)
+  void addPlants(QVBoxLayout* column);
+  /// Fetches the kit into its folder (with `mature`, the grown firs too), the plants read again once it is
+  void fetchKit(bool mature);
   void openMap();
 
   session::Session&                   m_session;
@@ -88,6 +102,16 @@ private:
   bool                                m_spotsReady = false;
   uint64_t                            m_madeShown  = 0;  // the planet the places and the map are of
   PlanetMapDialog*                    m_mapDialog  = nullptr;
+  // the plants (world_plants.cpp)
+  Section*                  m_plants      = nullptr;
+  QLabel*                   m_kitHint     = nullptr;
+  QPushButton*              m_fetch       = nullptr;
+  QPushButton*              m_cancel      = nullptr;
+  QLabel*                   m_plantsHint  = nullptr;
+  bool                      m_matureAsked = false;  // Mature woods asked for, its firs being fetched
+  std::function<bool()>     m_grassShadows;
+  std::function<void(bool)> m_setGrassShadows;
+  KitDownload               m_download;  // last of them: its job reads them
 };
 
 }  // namespace fv::app

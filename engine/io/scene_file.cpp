@@ -535,13 +535,6 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
   }
 }
 
-void noteTheRest(SceneFile& out) {
-  // land planted with the downloaded plants: the plants' to draw
-  if(out.backdrop.kind == scene::Backdrop::Kind::Meadow || out.backdrop.kind == scene::Backdrop::Kind::Forest)
-    out.notes.push_back(std::format("its backdrop ({}) is planted land, which isn't drawn yet",
-                                    out.backdrop.kind == scene::Backdrop::Kind::Meadow ? "a meadow" : "a forest"));
-}
-
 // ---- Writing: each part beside where it is read, under the same keys
 
 // Whole numbers a JSON number holds exactly, as a double does (JavaScript's safe integers): 2^53
@@ -957,8 +950,7 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
   animation::readPlayback(json, out);
   readActiveCamera(json, out);
   out.backdrop = backdrop::read(json);
-  noteTheRest(out);
-  out.json = std::make_shared<const SceneJson>(SceneJson{std::move(json)});
+  out.json     = std::make_shared<const SceneJson>(SceneJson{std::move(json)});
   return out;
 }
 

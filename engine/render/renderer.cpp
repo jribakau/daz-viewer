@@ -1159,11 +1159,11 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
   // the ground: at the scene's lowest point, fading out over `fade` scene radii about its centre; with
   // no scene, at 0 and endless, as the app's empty stage
   const bool hasScene = this->hasScene();
-  // (a planet's own ground takes the floor's place)
-  const scene::WorldDraw* world     = hasScene && m_stage.backdrop.isPlanet() ? m_scene->world().get() : nullptr;
-  const bool              hasGround = ground.mode != scene::Ground::Mode::Off && !world;
-  const glm::vec3         centre    = hasScene ? m_sceneBounds.center() : glm::vec3(0.0f);
-  const float             height    = hasScene ? m_sceneBounds.min.y : 0.0f;
+  // (a planet's own ground takes the floor's place, and so does a meadow's or a forest's)
+  const scene::WorldDraw* world = hasScene && m_stage.backdrop.isPlanet() ? m_scene->world().get() : nullptr;
+  const bool      hasGround     = ground.mode != scene::Ground::Mode::Off && !world && !(hasScene && m_scene->world());
+  const glm::vec3 centre        = hasScene ? m_sceneBounds.center() : glm::vec3(0.0f);
+  const float     height        = hasScene ? m_sceneBounds.min.y : 0.0f;
   const float fadeRadius = hasScene && ground.fade > 0.0f ? std::max(m_sceneBounds.radius(), kMinSceneRadius) * ground.fade : 0.0f;
   // the sun's disk as 1 - cos of its half angle, as 2 sin^2 of half that, which keeps a small disk's
   const float halfSin     = std::sin(0.5f * sun.halfAngle());
@@ -1217,7 +1217,8 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .pixelTimeSlots = PixelTimeSums::kSlots,
       .wireScale      = 1.0f / std::max(m_stage.look.toneMapExposure(), kLeastWireExposure),
       .flatExposure   = m_stage.look.exposure,
-      .world          = m_worldFrame.frame(m_stage.backdrop, world, sun, ray.eye, WorldFrame::skyHasWorld(env)),
+      .world = WorldFrame::withShadows(m_worldFrame.frame(m_stage.backdrop, world, sun, ray.eye, WorldFrame::skyHasWorld(env)),
+                                       m_settings.grassShadows),
   };
 }
 

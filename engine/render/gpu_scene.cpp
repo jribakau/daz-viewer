@@ -1922,9 +1922,11 @@ void GpuScene::writeInstances() {
     VkAccelerationStructureInstanceKHR instance{};
     instance.transform           = nvvk::toTransformMatrixKHR(placed.toWorld);
     instance.instanceCustomIndex = m_layout.blases[placed.blas].firstEntry;
-    // what settles isn't seen by the strands' collisions (shaders/strand_settle.h); every ray of the
-    // path tracer sees both
-    instance.mask = settling ? shaderio::kSettlingMask : shaderio::kSettleCollisionMask;
+    // what settles isn't seen by the strands' collisions (shaders/strand_settle.h), nor is a planet's grass
+    // (which a shadow ray may leave out too: GpuWorld::shadowMask); every other ray of the path tracer sees them
+    instance.mask                                   = settling          ? shaderio::kSettlingMask :
+                                                      placed.shadowless ? shaderio::kWorldShadowlessMask :
+                                                                          shaderio::kSettleCollisionMask;
     instance.instanceShaderBindingTableRecordOffset = 0;
     instance.flags                                  = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
     instance.accelerationStructureReference = settling ? settleBlasAddress(blas & ~kSettleBit) : m_blases[blas]->accel.address;

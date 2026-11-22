@@ -6,11 +6,28 @@
 #include <glm/glm.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
 
 namespace fv::world {
+
+/// What else a quad holds beside its ground and water, made with them by whoever plants or builds on the
+/// planet (the session's plants: what stands on it, its roads), any thread; shared by the cuts that hold it
+struct ChunkExtra {
+  virtual ~ChunkExtra() = default;
+  /// The GPU memory it takes as uploaded, bytes, about: none where it shares what it draws
+  virtual uint64_t bytes() const { return 0; }
+};
+
+/// How a planet's quads are made beyond its ground: a lift of their ground (a far wood's canopy:
+/// groundMesh's), and what else each holds (ChunkExtra), made from its ground mesh before it is drawn. Both
+/// may be empty; any thread.
+struct ChunkPlan {
+  std::function<LiftOf(const World&, const Quad&)>                                              lift;
+  std::function<std::shared_ptr<const ChunkExtra>(const World&, const Quad&, const ChunkMesh&)> extra;
+};
 
 /// A quad's ground and its inland water as the renderer draws them: each a vertex set (its positions
 /// about its centre, its normals, its colours) and its triangles, made once and shared by every scene
@@ -28,12 +45,15 @@ struct Chunk {
   Mesh   water;          ///< its lakes' and rivers' surfaces; no vertices where it has none
   double lowest  = 0.0;  ///< its ground's elevations: under 0, the sea lies on it
   double highest = 0.0;
+  /// What else it holds (ChunkPlan::extra); none for none
+  std::shared_ptr<const ChunkExtra> extra;
   /// The GPU memory its meshes take as uploaded, bytes, about: their vertices and triangles
   uint64_t bytes() const;
 };
 
-/// A quad's chunk (groundMesh, waterMesh): a few milliseconds of noise, any thread
-Chunk makeChunk(const World& world, const Quad& quad);
+/// A quad's chunk (groundMesh, waterMesh), as `plan` makes it beyond its ground: a few milliseconds of
+/// noise, any thread
+Chunk makeChunk(const World& world, const Quad& quad, const ChunkPlan& plan = {});
 
 /// Which of a planet's quads draw as an eye moves, followed a step at a time (the old renderer's
 /// fv_host_world.cpp followPlanet, landPlanet, resolvePlanet): what is shown is always a whole cut of the

@@ -51,15 +51,17 @@ uint64_t bytesOf(const Chunk::Mesh& m) {
 }  // namespace
 
 uint64_t Chunk::bytes() const {
-  return bytesOf(ground) + bytesOf(water);
+  return bytesOf(ground) + bytesOf(water) + (extra ? extra->bytes() : 0);
 }
 
-Chunk makeChunk(const World& world, const Quad& quad) {
+Chunk makeChunk(const World& world, const Quad& quad, const ChunkPlan& plan) {
   Chunk     c;
-  ChunkMesh ground = groundMesh(world, quad);
+  ChunkMesh ground = groundMesh(world, quad, plan.lift ? plan.lift(world, quad) : LiftOf{});
   c.quad           = quad;
   c.lowest         = ground.lowest;
   c.highest        = ground.highest;
+  if(plan.extra)
+    c.extra = plan.extra(world, quad, ground);
   // a river's or a lake's water, cut at the ground's own points; the sea is no mesh (the path tracer's
   // sphere at its level)
   if(ground.inland)

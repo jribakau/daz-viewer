@@ -77,6 +77,10 @@ public:
   void readFileAgain(const scene::Backdrop& backdrop, const std::filesystem::path& planets);
   /// The eye is at `eye` in the planet's frame (the figures' floor at its origin): its ground follows
   void eyeAt(const glm::dvec3& eye);
+  /// Its quads are made by `plan` beyond their ground (what stands on them, a far wood's canopy: the
+  /// plants'; none: bare), on a planet whose plants are drawn (`planted`: World::planted) and whose far woods
+  /// are a canopy (`canopied`); the planet standing streamed again so. Kept for every planet made after.
+  void plant(std::shared_ptr<const world::ChunkPlan> plan, bool planted, bool canopied);
 
   /// Whether a planet is asked for
   bool asked() const { return m_key.has_value(); }
@@ -151,9 +155,11 @@ private:
   void make(const scene::Backdrop& backdrop, const std::filesystem::path& planets);
   /// Drops the planet: none asked for, its cut not drawn, and what the worker holds of it let go
   void drop();
-  /// Starts streaming `world`'s ground anew on the worker (the same planet levelled otherwise), as another
-  /// generation: the streaming under way stops
+  /// Starts streaming `world`'s ground anew on the worker (the same planet levelled or planted otherwise), as
+  /// another generation: the streaming under way stops
   void restream(std::shared_ptr<const world::World> world);
+  /// `w` planted as asked (plant()): itself where it is so
+  world::World plantedAs(world::World w) const;
   /// The streaming job: follows the eye and makes what it wants a batch at a time, handing each changed cut
   /// to the UI thread, until nothing is wanted and the eye stands with no speed (the worker's)
   void follow(uint64_t generation);
@@ -185,15 +191,19 @@ private:
   std::optional<double>                            m_reach;
   std::optional<std::map<uint32_t, scene::Bounds>> m_standingFor;  // the props' bounds last measured, or to be
   uint64_t                                         m_standingAsked = 0;
+  std::shared_ptr<const world::ChunkPlan>          m_plan;  // how its quads are made, the plants'
+  bool                                             m_planted  = false;
+  bool                                             m_canopied = false;
 
   // shared with the workers
   std::atomic<uint64_t> m_generation{0};       // of the planet asked for: a job of another is nobody's
   std::atomic<double>   m_clearingAsked{0.0};  // what a make levels its planet to once baked
   std::shared_ptr<Eye>  m_eye = std::make_shared<Eye>();
   // the worker's alone
-  std::shared_ptr<world::Stream> m_stream;
-  uint64_t                       m_streamGeneration = 0;
-  uint64_t                       m_streamPlanet     = 0;
+  std::shared_ptr<world::Stream>          m_stream;
+  std::shared_ptr<const world::ChunkPlan> m_streamPlan;  // what the stream's quads are made by
+  uint64_t                                m_streamGeneration = 0;
+  uint64_t                                m_streamPlanet     = 0;
 
   // last: their jobs read the rest
   core::Later  m_stillness;  // measures what stands once it has stood still

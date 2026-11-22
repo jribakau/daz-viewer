@@ -194,12 +194,24 @@ RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QW
   column->addLayout(buttons);
   column->addStretch();
 
+  // the World tab's Grass shadows: kept with the rest, its switch there (setGrassShadows)
+  m_load.push_back([this](QSettings& saved) {
+    m_settings.grassShadows = saved.value("grassShadows", m_settings.grassShadows).toBool();
+  });
+  m_save.push_back([this](QSettings& saved) { saved.setValue("grassShadows", m_settings.grassShadows); });
+
   QSettings saved;
   saved.beginGroup(kGroup);
   for(const auto& load : m_load)
     load(saved);
   m_settings = m_settings.sanitized();
   refresh();
+}
+
+void RenderPanel::setGrassShadows(bool on) {
+  RenderSettings settings = m_settings;
+  settings.grassShadows   = on;
+  apply(settings);
 }
 
 void RenderPanel::useDefaults() {

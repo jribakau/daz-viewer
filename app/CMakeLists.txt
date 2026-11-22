@@ -50,7 +50,7 @@ qt_add_executable(figure_viewer WIN32
   viewport_widget.cpp viewport_widget.hpp
   wardrobe_list.cpp wardrobe_list.hpp
   wardrobe_panel.cpp wardrobe_panel.hpp
-  world_panel.cpp world_panel.hpp)
+  world_panel.cpp world_panel.hpp world_plants.cpp kit_download.cpp kit_download.hpp)
 fv_target_defaults(figure_viewer)
 # a map of the exe's functions, which names the frames a crash's log lists (app/crash_log.*)
 if(MSVC)

@@ -13,8 +13,9 @@ namespace {
 struct SharedKey {
   uint32_t  prop = 0;
   glm::mat4 toWorld{1.0f};
-  int64_t   settling = -1;
-  int64_t   posed    = -1;
+  int64_t   settling   = -1;
+  int64_t   posed      = -1;
+  bool      shadowless = false;
 };
 struct SharedLess {
   bool operator()(const SharedKey& a, const SharedKey& b) const {
@@ -23,7 +24,9 @@ struct SharedLess {
     const int order = std::memcmp(&a.toWorld, &b.toWorld, sizeof(glm::mat4));
     if(order != 0)
       return order < 0;
-    return a.settling != b.settling ? a.settling < b.settling : a.posed < b.posed;
+    if(a.settling != b.settling)
+      return a.settling < b.settling;
+    return a.posed != b.posed ? a.posed < b.posed : a.shadowless < b.shadowless;
   }
 };
 }  // namespace
@@ -52,14 +55,16 @@ BlasLayout layOutBlases(const scene::RenderScene& scene) {
     const uint32_t set     = scene.parts[placement.part].vertices;
     const bool     posed   = set < scene.vertices.size() && scene.vertices[set].posed;
     if(placedCount[placement.part] == 1) {
-      const SharedKey key{.prop     = placement.prop,
-                          .toWorld  = placement.toWorld,
-                          .settling = settlingOf[placement.part],
-                          .posed    = posed ? int64_t(set) : -1};
+      const SharedKey key{.prop       = placement.prop,
+                          .toWorld    = placement.toWorld,
+                          .settling   = settlingOf[placement.part],
+                          .posed      = posed ? int64_t(set) : -1,
+                          .shadowless = placement.shadowless};
       auto [it, added] = sharedByTransform.try_emplace(key, uint32_t(layout.blases.size()));
       if(added) {
         layout.blases.push_back({.settles = settles});
-        layout.instances.push_back({.blas = it->second, .toWorld = placement.toWorld, .placement = p});
+        layout.instances.push_back(
+            {.blas = it->second, .toWorld = placement.toWorld, .placement = p, .shadowless = placement.shadowless});
       }
       layout.blases[it->second].parts.push_back(placement.part);
       layout.blases[it->second].placements.push_back(p);
@@ -68,7 +73,10 @@ BlasLayout layOutBlases(const scene::RenderScene& scene) {
         ownBlas[placement.part] = int64_t(layout.blases.size());
         layout.blases.push_back({.parts = {placement.part}, .settles = settles});
       }
-      layout.instances.push_back({.blas = uint32_t(ownBlas[placement.part]), .toWorld = placement.toWorld, .placement = p});
+      layout.instances.push_back({.blas       = uint32_t(ownBlas[placement.part]),
+                                  .toWorld    = placement.toWorld,
+                                  .placement  = p,
+                                  .shadowless = placement.shadowless});
     }
   }
 

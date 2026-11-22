@@ -8,7 +8,7 @@
 namespace fv::scene {
 
 /// What the renderer draws of a planet that stands under the scene (scene::Backdrop's planet, made by
-/// world::make) beyond its ground and inland water, which are a RenderScene's parts: its sea, the sphere
+/// world::make), or of land round it (`land`), beyond its ground and inland water, which are a RenderScene's parts: its sea, the sphere
 /// at its level that a ray meets by itself (shaders/world_sea.h), and what the sky's bodies and the light
 /// round it need of it. Made by the session with the scene it rides on (RenderScene::world); the look of
 /// it the stage's backdrop gives (its waves, wind, bodies).
@@ -30,6 +30,9 @@ struct WorldDraw {
   /// dry ground, over the sea, or over water it is not under): where a camera's paths start, which no
   /// sphere says. Any thread; may be empty.
   std::function<double(const glm::dvec3& point)> waterAt;
+  /// Land round the scene (a meadow, a forest: the plants'), not a planet: its own ground in the floor's
+  /// place, and no sea (its radius 0)
+  bool land = false;
 };
 
 }  // namespace fv::scene

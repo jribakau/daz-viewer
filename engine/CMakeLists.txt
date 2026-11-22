@@ -72,6 +72,22 @@ fv_test(world
     world/tests/stream_test.cpp world/tests/world_test.cpp
   DEPS fv_world fv_core)
 
+# The backdrop's plants: planted land round the scene (a meadow, a forest), what grows on a planet by its
+# biomes, the kit of plant models and ground maps they are planted with (read, and fetched when the user asks)
+fv_module(plants
+  SOURCES
+    plants/garden.cpp plants/garden.hpp
+    plants/kit.cpp plants/kit.hpp
+    plants/kit_fetch.cpp plants/kit_fetch.hpp plants/kit_http.cpp
+    plants/land.cpp plants/land.hpp
+    plants/planet_plants.cpp plants/planet_plants.hpp
+  DEPS glm fv_scene fv_world
+  PRIVATE_DEPS fv_core fv_io nlohmann_json nvpro2::nvimageformats winhttp)  # WinHTTP: the kit's fetch, on the system's stack
+fv_test(plants
+  SOURCES plants/tests/garden_test.cpp plants/tests/kit_fetch_test.cpp plants/tests/kit_fixture.hpp plants/tests/kit_test.cpp
+    plants/tests/land_test.cpp plants/tests/planet_plants_test.cpp
+  DEPS fv_plants fv_world fv_core fv_io nlohmann_json)
+
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
 # nvpro_core2's nlohmann_json for scene files)
 fv_module(io
@@ -241,7 +257,8 @@ fv_module(session
     session/session_materials.cpp session/session_materials.hpp
     session/session_wardrobe.cpp session/session_wardrobe.hpp
     session/session_world.cpp session/session_world.hpp
+    session/plants_info.hpp session/session_plants.cpp session/session_plants.hpp
     session/view_presets.cpp session/view_presets.hpp
-  DEPS fv_core fv_doc fv_scene fv_world
+  DEPS fv_core fv_doc fv_scene fv_world fv_plants
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/animation_test.cpp session/tests/cameras_test.cpp session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/props_test.cpp session/tests/view_presets_test.cpp session/tests/wardrobe_test.cpp session/tests/world_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)
+fv_test(session SOURCES session/tests/animation_test.cpp session/tests/cameras_test.cpp session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/plants_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/props_test.cpp session/tests/view_presets_test.cpp session/tests/wardrobe_test.cpp session/tests/world_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)

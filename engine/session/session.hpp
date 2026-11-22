@@ -11,6 +11,7 @@
 #include "engine/scene/transform.hpp"
 #include "engine/session/gizmo_options.hpp"
 #include "engine/session/orbit_camera.hpp"
+#include "engine/session/plants_info.hpp"
 #include "engine/world/planet.hpp"
 
 #include <glm/glm.hpp>
@@ -53,6 +54,7 @@ class DrawCache;
 struct DrawStats;
 class Planet;
 struct PlanetMade;
+class Plants;
 }  // namespace detail
 
 /// What a session draws its document with: the window's viewport (render::Viewport, through the
@@ -365,6 +367,21 @@ public:
   /// Moves the view to `spot` (world::goToView): a move of the camera, as a standard view is, its
   /// horizon the planet's there
   void goToSpot(const world::Spot& spot);
+
+  // ---- the backdrop's plants (session_plants.cpp)
+  /// Where the backdrop's kit is (the app's assets/backdrop: the plants' models and the grounds' maps), read
+  /// as it is now the next time the backdrop plants anything: a meadow, a forest, a planet's biomes. Its
+  /// plants are read off the UI thread, only those the backdrop plants, and planted on a worker of their own
+  /// for the eye (session_plants.hpp).
+  void                         setKitFolder(std::filesystem::path folder);
+  const std::filesystem::path& kitFolder() const { return m_kitFolder; }
+  /// The kit as it is on disk now: read again (a fetch has filled it)
+  void kitChanged();
+  /// The plants as the World tab says them
+  PlantsInfo plants() const;
+  /// What to call, on the UI thread, once the plants' state has changed (read, planted, gone)
+  void setPlantsListener(std::function<void()> listener) { m_plantsListener = std::move(listener); }
+
   /// How DAZ assets are read (the app's Preferences)
   struct Loading {
     /// The widest a texture is kept, pixels (daz::LoadOptions::maxTextureSize): a larger one keeps its
@@ -720,6 +737,17 @@ private:
   /// The view moved: the planet's ground follows it
   void planetFollows();
   void stopPlanet();
+  // the plants (session_plants.cpp)
+  /// Asks the plants for what the document's backdrop plants, and gives the planet their plan
+  void plantsWanted();
+  /// Adds the plants' cut to `scene` (after the planet's), on the planet's floor or the land's own, and has
+  /// what stands in it measured for them once it stands still
+  void addPlants(const std::shared_ptr<scene::RenderScene>& scene,
+                 const scene::Bounds&                       bounds,
+                 const std::shared_ptr<const doc::Scene>&   version);
+  bool plantsStale() const;
+  /// The view moved: the plants follow it
+  void plantsFollow();
 
   void openModel(const std::filesystem::path& path);
   void openSceneFile(const std::filesystem::path& path);
@@ -1066,6 +1094,13 @@ private:
   double                          m_planetMadeMs = 0.0;
   std::string                     m_planetError;
   std::function<void()>           m_planetListener;
+  // the backdrop's plants (session_plants.cpp): read and planted on workers of their own, made the first time
+  // something planted is asked for; the land's floor, taken as props come and go (as the planet's)
+  std::unique_ptr<detail::Plants>      m_plants;
+  std::filesystem::path                m_kitFolder;
+  std::function<void()>                m_plantsListener;
+  float                                m_landFloor = 0.0f;
+  std::optional<std::vector<uint32_t>> m_landFloorFor;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
   // their own, so a slider's drag doesn't wait behind one either; versions are flattened for drawing on

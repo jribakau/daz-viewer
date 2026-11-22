@@ -12,6 +12,7 @@
 #include "engine/io/scene_file.hpp"
 #include "engine/session/pose_gizmo.hpp"
 #include "engine/session/session_animation.hpp"
+#include "engine/session/session_plants.hpp"
 #include "engine/session/session_world.hpp"
 #include "engine/session/session_draw.hpp"
 #include "engine/session/session_materials.hpp"
@@ -487,7 +488,7 @@ void Session::drawScene() {
   // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn; a
   // light mix of the lamps or the glow other than the one it was flattened with is drawn again
   const bool mixed  = m_sentMix.sameInScene(m_doc.stage.surroundings.mix) && m_sentIsolated == isolated();
-  const bool planet = planetStale();  // the planet's ground streamed in another cut
+  const bool planet = planetStale() || plantsStale();  // the planet's ground streamed in another cut, or the plants
   if(!m_drawing && (m_doc.scene != m_sent || !mixed || planet)) {
     if(mixed && !planet && drawnAlike(*m_doc.scene, *m_sent))
       m_sent = m_doc.scene;
@@ -542,6 +543,7 @@ void Session::startDraw() {
       m_sentIsolated = solo;
       m_propBounds   = *perProp;
       addPlanet(flattened, bounds, version);  // the planet's ground under it, as streamed for the eye
+      addPlants(flattened, bounds, version);  // and what grows on it, or on the land round the scene
       m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since](Display::Built built) {
         m_toUi([this, sent, built = std::move(built), bounds, stats, since] {
           sceneDrawn(sent, bounds, stats, since, built);
@@ -988,6 +990,7 @@ void Session::takeSceneFile(const io::SceneFile& read, File& file) {
   file.backdrop        = read.backdrop;
   m_display.setStage(m_doc.stage);
   planetWanted();
+  plantsWanted();
   if(m_stageListener)
     m_stageListener();
   if(read.view && m_viewListener)
@@ -1607,6 +1610,7 @@ void Session::viewMoved() {
   m_doc.stage.view = m_camera.view();
   m_display.setStage(m_doc.stage);
   planetFollows();
+  plantsFollow();
   if(m_viewListener)
     m_viewListener();
 }
