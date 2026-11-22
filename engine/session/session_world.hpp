@@ -160,6 +160,13 @@ private:
   void restream(std::shared_ptr<const world::World> world);
   /// `w` planted as asked (plant()): itself where it is so
   world::World plantedAs(world::World w) const;
+  /// How the quads are made and the planet planted, as last asked (plant()): any thread
+  struct Planting {
+    std::shared_ptr<const world::ChunkPlan> plan;
+    bool                                    planted  = false;
+    bool                                    canopied = false;
+  };
+  Planting plantingAsked() const;
   /// The streaming job: follows the eye and makes what it wants a batch at a time, handing each changed cut
   /// to the UI thread, until nothing is wanted and the eye stands with no speed (the worker's)
   void follow(uint64_t generation);
@@ -196,6 +203,8 @@ private:
   bool                                             m_canopied = false;
 
   // shared with the workers
+  mutable std::mutex    m_plantingMutex;
+  Planting              m_planting;            // plant()'s, which a make reads once its planet is baked
   std::atomic<uint64_t> m_generation{0};       // of the planet asked for: a job of another is nobody's
   std::atomic<double>   m_clearingAsked{0.0};  // what a make levels its planet to once baked
   std::shared_ptr<Eye>  m_eye = std::make_shared<Eye>();

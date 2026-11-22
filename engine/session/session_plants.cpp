@@ -134,7 +134,8 @@ struct Plants::Made {
   std::shared_ptr<const plants::Garden> garden;
   std::vector<plants::TileKind>         kinds;  // a planet's tiles, as the garden's tiles are (Garden::tiles)
   // the land's ground
-  std::optional<plants::Land>               groundFor;
+  std::optional<plants::Land>               groundFor;  // the land's shape it is made for
+  plants::KitGround                         groundOf;   // and the kit's ground it is coloured by
   std::shared_ptr<const plants::GroundMaps> groundMaps;
   std::shared_ptr<const PlantsCut::Ground>  ground;
   // the land's layers, scattered
@@ -484,9 +485,13 @@ void Plants::plant() {
           .figures   = m_figures,
           .planetCut = m_planetCut,
           .planet    = m_planet};
-  if(!m_backdrop.isPlanet())
+  if(!m_backdrop.isPlanet()) {
     if(const auto found = m_grounds.find(groundKindOf(m_backdrop.kind)); found != m_grounds.end())
       ask.ground = found->second;
+    if(m_kit)
+      if(const auto found = m_kit->ground.find(groundKindOf(m_backdrop.kind)); found != m_kit->ground.end())
+        ask.kitGround = found->second;
+  }
   m_askedEye           = m_eye;
   const uint64_t asked = ++m_asked;
   m_planter.post([this, ask = std::move(ask), asked] { planting(ask, asked); });
@@ -547,16 +552,16 @@ void Plants::planting(const Ask& ask, uint64_t asked) {
 
   if(!planet) {
     // the land's ground: its mesh for its shape, its colours the kit's tints by its drier drifts and woods
-    if(made.groundFor != land || made.groundMaps != ask.ground) {
-      made.groundFor  = land;
-      made.groundMaps = ask.ground;
-      plants::KitGround kitGround;
-      if(m_kit)
-        if(const auto found = m_kit->ground.find(groundKindOf(land.kind)); found != m_kit->ground.end())
-          kitGround = found->second;
-      const plants::Terrain t = plants::terrain(land, kitGround.tile);
-      auto                  g = std::make_shared<PlantsCut::Ground>();
-      scene::Vertices       v;
+    // (its shape is its kind's, its seed's, its hills' and its clearing's: the rest plants on it)
+    plants::Land shape{.kind = land.kind, .seed = land.seed, .relief = land.relief, .clearing = land.clearing};
+    if(made.groundFor != shape || made.groundMaps != ask.ground || !(made.groundOf == ask.kitGround)) {
+      made.groundFor                     = shape;
+      made.groundMaps                    = ask.ground;
+      made.groundOf                      = ask.kitGround;
+      const plants::KitGround& kitGround = ask.kitGround;
+      const plants::Terrain    t         = plants::terrain(land, kitGround.tile);
+      auto                     g         = std::make_shared<PlantsCut::Ground>();
+      scene::Vertices          v;
       v.positions           = t.positions;
       v.normals             = t.normals;
       v.texCoords           = t.uvs;

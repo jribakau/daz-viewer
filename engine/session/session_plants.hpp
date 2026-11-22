@@ -134,6 +134,7 @@ private:
     scene::Backdrop                           backdrop;
     std::shared_ptr<const plants::Garden>     base;  // the kit's models read
     std::shared_ptr<const plants::GroundMaps> ground;
+    plants::KitGround                         kitGround;  // the land's ground as the kit lists it
     std::shared_ptr<const plants::Standing>   standing;
     double                                    clearing = 5.0;
     glm::dvec3                                eye{0.0, 1.7, 0.0};

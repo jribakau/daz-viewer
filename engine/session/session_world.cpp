@@ -187,7 +187,7 @@ void Planet::make(const scene::Backdrop& backdrop, const std::filesystem::path& 
   const uint64_t generation = ++m_generation;
   const uint64_t planet     = ++m_asking;
   wake();
-  m_maker.post([this, backdrop, planets, generation, planet, stop = m_stop, plan = m_plan, planted = m_planted, canopied = m_canopied] {
+  m_maker.post([this, backdrop, planets, generation, planet, stop = m_stop] {
     if(m_generation.load() != generation)
       return;
     m_stream.reset();  // the last planet's ground and its base map: the UI keeps what it draws of it
@@ -211,22 +211,23 @@ void Planet::make(const scene::Backdrop& backdrop, const std::filesystem::path& 
     // level as far as the scene asks by now (its props measured while the base map was baked)
     if(const double level = levelledOn(baked, m_clearingAsked.load()); level != baked.spec.clearing)
       baked = world::withClearing(baked, level);
-    // planted as asked when it was (the UI plants it again when that changed meanwhile)
-    baked.planted  = planted;
-    baked.canopied = canopied;
-    auto w         = std::make_shared<const world::World>(std::move(baked));
-    made.ms        = msSince(started);
-    made.world     = w;
+    // planted as asked by now (the UI plants it again when that changes meanwhile)
+    const Planting planting = plantingAsked();
+    baked.planted           = planting.planted;
+    baked.canopied          = planting.canopied;
+    auto w                  = std::make_shared<const world::World>(std::move(baked));
+    made.ms                 = msSince(started);
+    made.world              = w;
     LOGI("Planet: made in %.0f ms (%.0f km in radius, %u map cells a face, %u lakes, %zu river pieces)\n", made.ms,
          w->spec.radius / 1000.0, w->base ? w->base->grid.cells() : 0u, w->base ? w->base->lakes : 0u,
          w->base ? w->base->pieces.size() : size_t(0));
-    m_toUi([this, made, generation, planted, canopied, plan] {
+    m_toUi([this, made, generation, planting] {
       if(m_generation.load() != generation)
         return;
       m_world = made.world;
       m_file  = made.file;
       // planted otherwise in the meantime: streamed so
-      if(planted != m_planted || canopied != m_canopied || plan != m_plan) {
+      if(planting.planted != m_planted || planting.canopied != m_canopied || planting.plan != m_plan) {
         m_world = std::make_shared<const world::World>(plantedAs(*m_world));
         restream(m_world);
       }
@@ -239,11 +240,16 @@ void Planet::make(const scene::Backdrop& backdrop, const std::filesystem::path& 
         m_made(made);
     });
     m_stream           = std::make_shared<world::Stream>(w);
-    m_streamPlan       = plan;
+    m_streamPlan       = planting.plan;
     m_streamGeneration = generation;
     m_streamPlanet     = planet;
     follow(generation);
   });
+}
+
+Planet::Planting Planet::plantingAsked() const {
+  std::scoped_lock lock(m_plantingMutex);
+  return m_planting;
 }
 
 void Planet::readFileAgain(const scene::Backdrop& backdrop, const std::filesystem::path& planets) {
@@ -270,7 +276,7 @@ void Planet::restream(std::shared_ptr<const world::World> w) {
   const uint64_t generation = ++m_generation;
   const uint64_t planet     = m_asking;
   wake();
-  m_maker.post([this, w = std::move(w), generation, planet, plan = m_plan] {
+  m_maker.post([this, w = std::move(w), generation, planet, plan = plantingAsked().plan] {
     if(m_generation.load() != generation)
       return;
     m_stream           = std::make_shared<world::Stream>(w);
@@ -293,6 +299,11 @@ void Planet::plant(std::shared_ptr<const world::ChunkPlan> plan, bool planted, b
   m_plan     = std::move(plan);
   m_planted  = planted;
   m_canopied = canopied;
+  {
+    // (what a planet being made reads once it is baked)
+    std::scoped_lock lock(m_plantingMutex);
+    m_planting = {.plan = m_plan, .planted = planted, .canopied = canopied};
+  }
   // the planet standing, planted so: its quads made again, the cut drawn staying until the new one is whole
   if(m_world) {
     m_world = std::make_shared<const world::World>(plantedAs(*m_world));

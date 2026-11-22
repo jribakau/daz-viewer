@@ -465,7 +465,9 @@ plant shown from as near as its reach, grown in by steps. A planet's grass is `P
 has the old one's controls and its Download the plants (`app/kit_download.*`, `plants/kit_fetch.*`: the old
 backdrop_kit.rs over WinHTTP, `plants/kit_http.cpp`; its images UASTC KTX2s, which the reader transcodes to BC7; its
 tests serve a Poly Haven of their own, never the network). `--plants` logs a smoke run's planting and plants it again,
-timed; `FV_BACKDROP_KIT` names the kit for the test that reads the real one.
+timed; `FV_BACKDROP_KIT` names the kit for the test that reads the real one (with `FV_PLANET_FILES`, resources/planets,
+the one that plants samples/00.fvscene's planet). A planet's places (the old fv_world_places*: estates, farms, the roads
+between them) aren't settled yet: the backdrop's `places` is kept and saved.
 
 ## Conventions for `engine/` and `app/`
 
