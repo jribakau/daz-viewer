@@ -46,13 +46,32 @@ inline constexpr int kMostSubdivision = 2;
 session::Session::Loading savedLoading();
 void                      setSavedLoading(const session::Session::Loading& loading);
 
+/// The cache's jobs Preferences asks for (counted, cleared), one at a time on a thread of their own that
+/// is the window's, not the dialog's: a clear asked for is done once the dialog is closed, and closing it
+/// waits for none. The window's going lets the job under way finish.
+class CacheJobs final : public QObject {
+  Q_OBJECT
+
+public:
+  /// `window`'s, made the first time it is asked for
+  static CacheJobs& of(QObject& window);
+  /// Runs `job` once those before it are done
+  void post(std::function<void()> job) { m_worker.post(std::move(job)); }
+
+private:
+  explicit CacheJobs(QObject& window)
+      : QObject(&window) {}
+
+  core::Worker m_worker;
+};
+
 /// File › Preferences (the old app's PreferencesDialog.svelte, and its Render tab's Detail): how the app
 /// works, not how the scene looks. The DAZ content library's folders in search order (added, removed,
 /// moved, browsed in the Library), how its assets are read (the largest texture, the subdivision where a
 /// scene doesn't say), the cache of what is slow to make of its files (its size, cleared, moved), and
 /// the interface's size. Each is kept in the settings as it changes and applied at once, where it can
 /// be: the library is indexed again and read from, what loads next is read as chosen; the interface's
-/// size from the next start. The cache is counted and cleared on a thread of its own.
+/// size from the next start. The cache is counted and cleared on its window's CacheJobs.
 class PreferencesDialog final : public QDialog {
   Q_OBJECT
 
@@ -64,10 +83,13 @@ public:
     std::function<void()>                                 browseLibrary;  ///< shows the Library
   };
 
-  PreferencesDialog(QWidget* parent, Hooks hooks);
-  ~PreferencesDialog() override;
+  /// The dialog of `parent`, the window whose CacheJobs it gives the cache's jobs to
+  PreferencesDialog(QWidget& parent, Hooks hooks);
 
 private:
+  /// Runs `work` on the cache's jobs, and `done` with what it came to, back here, unless the dialog has
+  /// gone meanwhile
+  void onJobs(std::function<CacheCount()> work, std::function<void(CacheCount)> done);
   /// The folders' list as the settings keep them, and its buttons as they apply
   void showFolders();
   /// Keeps the list's folders, and has them read
@@ -79,6 +101,7 @@ private:
 
   Hooks        m_hooks;
   QListWidget* m_folders     = nullptr;
+  int          m_firstSaved  = 0;  // m_folders' row of the first folder kept: 1 below the repository's
   QPushButton* m_remove      = nullptr;
   QPushButton* m_up          = nullptr;
   QPushButton* m_down        = nullptr;
@@ -87,9 +110,9 @@ private:
   QLabel*      m_cache       = nullptr;
   QPushButton* m_clear       = nullptr;
   QPushButton* m_default     = nullptr;
-  bool         m_working     = false;  // the worker counts or clears
+  bool         m_working     = false;  // a clear or a move's clear is under way
   uint64_t     m_inUse       = 0;      // files a clear left, said with the next count
-  core::Worker m_worker;               // last, so it stops first: what it is doing is done
+  CacheJobs&   m_jobs;                 // the window's: they outlive the dialog
 };
 
 }  // namespace fv::app

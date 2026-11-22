@@ -5,16 +5,32 @@
 
 #include <gtest/gtest.h>
 
-#include <QCoreApplication>
+#include <QApplication>
 #include <QSettings>
+#include <QWidget>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
+#include <vector>
 
 using namespace fv::app;
 
 namespace {
+// The one application widgets need, made on the test thread the first time a test asks (another file's
+// tests may have made it first)
+QApplication& application() {
+  if(auto* made = qobject_cast<QApplication*>(QCoreApplication::instance()))
+    return *made;
+  static int          argc   = 1;
+  static char         name[] = "fv_app_tests";
+  static char*        argv[] = {name, nullptr};
+  static QApplication app(argc, argv);
+  return app;
+}
+
 // A folder of the test's own, emptied (ctest runs tests side by side, each its own)
 std::filesystem::path folderOf(const std::string& test) {
   const std::filesystem::path folder = std::filesystem::path(testing::TempDir()) / "fv_preferences" / test;
@@ -115,9 +131,10 @@ TEST(Preferences, TheContentLibraryAndItsCacheAreKeptAndTheDefaultsStandInForNon
   const std::vector<std::filesystem::path> folders = {folderOf("lib a"), folderOf("lib b")};
   setContentLibrary(folders);
   EXPECT_EQ(savedContentLibrary(), folders);
-  EXPECT_EQ(contentLibrary(), folders);  // in search order
+  EXPECT_EQ(contentLibrary(), searchOrder(repositoryLibrary(), folders));  // in search order, after the repository's
   setContentLibrary({});
   EXPECT_TRUE(savedContentLibrary().empty());
+  EXPECT_EQ(contentLibrary(), searchOrder(repositoryLibrary(), {}));
 
   EXPECT_EQ(contentCache(), defaultContentCache());
   const std::filesystem::path moved = folderOf("cache moved");
@@ -126,4 +143,49 @@ TEST(Preferences, TheContentLibraryAndItsCacheAreKeptAndTheDefaultsStandInForNon
   setContentCache({});  // the default again
   EXPECT_EQ(contentCache(), defaultContentCache());
   EXPECT_FALSE(QSettings().contains(QStringLiteral("daz/cache")));
+}
+
+TEST(Preferences, TheRepositorysLibraryIsSearchedFirstWhateverElseIsKept) {
+  const std::filesystem::path repository = folderOf("search repository");
+  const std::filesystem::path mine       = folderOf("search mine");
+  // the old app's contentDirs: the products it installed, then the user's library
+  EXPECT_EQ(searchOrder(repository, {mine}), (std::vector{repository, mine}));
+  EXPECT_EQ(searchOrder(repository, {}), std::vector{repository});
+  EXPECT_EQ(searchOrder({}, {mine}), std::vector{mine});
+  // each folder once, however it is spelled: in other case, with a separator after it
+  const std::filesystem::path shouted(QString::fromStdWString(repository.wstring()).toUpper().toStdWString());
+  std::filesystem::path       slashed = mine;
+  slashed += std::filesystem::path::preferred_separator;
+  EXPECT_EQ(searchOrder(repository, {mine, shouted, slashed}), (std::vector{repository, mine}));
+  // one that isn't there, by its name as Windows reads it
+  EXPECT_TRUE(sameFolder("F:/gone/library", R"(f:\GONE\library\)"));
+  EXPECT_FALSE(sameFolder("F:/gone/library", "F:/gone/other"));
+}
+
+TEST(Preferences, ClosingPreferencesWaitsForNoneOfTheCachesJobsAndDropsNone) {
+  application();
+  OwnSettings                 own("jobs");
+  const std::filesystem::path cache = folderOf("jobs cache");
+  writeBytes(fv::daz::cacheFile(cache, "morphs", "a"), 10);
+  setContentCache(cache);
+  QWidget    window;  // the main window, as it stands for the dialog
+  CacheJobs& jobs = CacheJobs::of(window);
+  EXPECT_EQ(&jobs, &CacheJobs::of(window));  // one a window
+
+  // a job under way that the dialog's count waits behind, and the folder's clear behind that (a move's)
+  std::promise<void>             release;
+  const std::shared_future<void> released = release.get_future().share();
+  jobs.post([released] { released.wait(); });
+  const auto before = std::chrono::steady_clock::now();
+  {
+    PreferencesDialog dialog(window, {});
+  }  // closed before its count is done: it waits for none of it
+  EXPECT_LT(std::chrono::steady_clock::now() - before, std::chrono::seconds(5));
+  jobs.post([cache] { clearCache(cache); });
+  release.set_value();
+  std::promise<void> done;
+  jobs.post([&done] { done.set_value(); });
+  ASSERT_EQ(done.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
+  EXPECT_EQ(countCache(cache).files, 0u);  // the clear asked for is done
+  QCoreApplication::processEvents();       // the count, told to no dialog
 }

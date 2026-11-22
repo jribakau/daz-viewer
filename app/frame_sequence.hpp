@@ -37,10 +37,9 @@ protected:
   void waiting() override;
 
 private:
-  std::vector<float> m_times;                 // its frames' times
-  float              m_timeBefore    = 0.0f;  // where the timeline stood, set back at its end
-  bool               m_playingBefore = false;
-  bool               m_shownBefore   = false;
+  std::vector<float> m_times;               // its frames' times
+  float              m_timeBefore  = 0.0f;  // where the timeline stood, set back at its end
+  bool               m_shownBefore = false;
   QString            m_whenDrawnFolder;  // startWhenDrawn's, until the scene is drawn
   uint32_t           m_whenDrawnFrames = 0;
 };

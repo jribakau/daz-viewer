@@ -39,10 +39,12 @@
 #include <QSettings>
 #include <QStatusBar>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fv::app {
 
@@ -300,9 +302,9 @@ void MainWindow::showCommands() {
 
 void MainWindow::preferences() {
   PreferencesDialog dialog(
-      this, {.libraryChanged = [this] { libraryChanged(); },
-             .loadingChanged = [this](const session::Session::Loading& loading) { m_session->setLoading(loading); },
-             .browseLibrary  = [this] { showLibrary(); }});
+      *this, {.libraryChanged = [this] { libraryChanged(); },
+              .loadingChanged = [this](const session::Session::Loading& loading) { m_session->setLoading(loading); },
+              .browseLibrary  = [this] { showLibrary(); }});
   dialog.exec();
 }
 
@@ -627,13 +629,21 @@ void MainWindow::updateStatus() {
   // old app's notices, where modal message boxes stood)
   for(const session::Session::Notice& notice : notices) {
     const QString text = QString::fromStdString(notice.text);
-    m_notices->notify(text, NoticeKind::Info, kSessionNote);
-    using About = session::Session::Notice::About;
+    using About        = session::Session::Notice::About;
     if(notice.about == About::ShapePreset || notice.about == About::PosePreset)
       m_library->showNote(text);
+    if(!std::ranges::contains(errors, notice.text))  // a failure told where it was asked for: its error says it
+      m_notices->notify(text, NoticeKind::Info, kSessionNote);
   }
+  // an open's problems one notice, as the old app told them: how many, the first few, the rest in the log
+  std::vector<QString> told;
   for(const std::string& error : errors)
-    m_notices->notify(QString::fromStdString(error), NoticeKind::Error);
+    told.push_back(QString::fromStdString(error));
+  const FoldedErrors folded = foldErrors(told);
+  for(const QString& error : folded.unshown)
+    LOGW("Notice (error, counted): %s\n", error.toStdString().c_str());
+  for(const QString& error : folded.notices)
+    m_notices->notify(error, NoticeKind::Error);
   // the drawing stopped for good: said once, and kept in the status bar (the log has it too)
   if(const std::string failure = m_viewport->viewport().failure(); !failure.empty()) {
     const QString text = QString::fromStdString(failure);

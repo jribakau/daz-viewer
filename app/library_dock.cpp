@@ -218,7 +218,7 @@ void LibraryDock::setLibrary(std::vector<std::filesystem::path> roots, std::file
   if(m_roots.empty())
     m_status->setText(tr("There is no DAZ content library: add its folders in File › Preferences"));
   if(m_indexing)
-    m_reindex = changed;  // the index under way is of the folders before
+    m_reindex = m_reindex || changed;  // the index under way is of the folders before
   else if((isVisible() && !m_started) || (m_started && changed))
     startIndex();
 }

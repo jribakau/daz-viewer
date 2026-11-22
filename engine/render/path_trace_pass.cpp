@@ -1,6 +1,7 @@
 #include "engine/render/path_trace_pass.hpp"
 
 #include "engine/render/images.hpp"
+#include "engine/render/picture.hpp"
 #include "engine/render/scene_textures.hpp"
 
 #include "engine/render/shaders/shader_io.h"
@@ -20,6 +21,8 @@ namespace fv::render {
 
 namespace {
 constexpr uint32_t kGroupSize = 16;  // path_trace.slang's numthreads, in x and y
+// a band's rows end on a group's: the dispatch's last group traces none of the next band's
+static_assert(kBandRowStep % kGroupSize == 0);
 
 constexpr uint32_t kTlasBinding             = 0;
 constexpr uint32_t kLightBinding            = 1;  // DlssFrame: the sample

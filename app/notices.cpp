@@ -149,14 +149,25 @@ void Notices::setUnattended(bool unattended) {
 }
 
 void Notices::rebuild() {
-  while(QLayoutItem* item = m_layout->takeAt(0)) {
-    if(QWidget* card = item->widget())
-      card->deleteLater();
-    delete item;
+  // the cards of notices gone come down; the others stay as they are, so the one under the pointer keeps
+  // its hold and gets the leave that lets it go (a card made again never would)
+  for(auto card = m_cards.begin(); card != m_cards.end();) {
+    if(std::ranges::contains(m_list.notices(), card->first, &NoticeList::Notice::id)) {
+      ++card;
+      continue;
+    }
+    QWidget* gone = card->second;
+    card          = m_cards.erase(card);
+    m_layout->removeWidget(gone);
+    gone->hide();
+    gone->deleteLater();
   }
+  // a card for each new one, the newest last: ids grow, so the cards' order is the list's
   for(const NoticeList::Notice& notice : m_list.notices()) {
-    const uint64_t id   = notice.id;
-    auto*          card = new NoticeCard(
+    const uint64_t id = notice.id;
+    if(m_cards.contains(id))
+      continue;
+    auto* card = new NoticeCard(
         notice,
         [this, id] {
           // after the click that asked for it is done with the card
@@ -177,6 +188,7 @@ void Notices::rebuild() {
           schedule();
         });
     m_layout->addWidget(card, 0, Qt::AlignRight);
+    m_cards.emplace(id, card);
   }
   place();
 }

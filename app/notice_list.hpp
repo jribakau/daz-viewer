@@ -60,4 +60,18 @@ private:
   uint64_t            m_nextId = 1;
 };
 
+/// The most of one subject's errors a folded notice lists (foldErrors): a card's few lines, the rest counted
+inline constexpr size_t kMostFoldedLines = 3;
+
+/// A batch of errors told at once, as notices (foldErrors)
+struct FoldedErrors {
+  std::vector<QString> notices;  ///< one a subject, in the order they came
+  std::vector<QString> unshown;  ///< those a folded notice only counts, whole: for the log
+};
+/// What a batch of errors told at once puts up: those that begin with the same subject (what comes before
+/// their first ": ", an open's problems' file) folded into one notice that counts them and lists the first
+/// kMostFoldedLines without it, the rest counted (the old app told an open's problems as one notice of how
+/// many there were); the others as they came
+FoldedErrors foldErrors(const std::vector<QString>& errors);
+
 }  // namespace fv::app

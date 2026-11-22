@@ -698,8 +698,12 @@ void Renderer::prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, 
     m_stillGuided = false;
     return;
   }
-  if(m_stillGuided && m_samples > 0)
+  if(m_stillGuided && (m_samples > 0 || m_band > 0))
     return;  // its guides go on with the still
+  // partway through a large picture's sample: its guides begin with the next, or the bands traced before
+  // them would have none of their first sample's (which each band's first writes rather than blends)
+  if(m_band > 0)
+    return;
   // a new still, or the denoiser come up midway: its guides begin, the light goes on; a finished
   // still adds no samples they could begin with
   if(m_samples >= m_settings.stillSamples || !m_still.ensure(cmd, m_rr, extent)) {

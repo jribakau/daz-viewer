@@ -1,9 +1,12 @@
 #include "app/folders.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStringList>
+
+#include <algorithm>
 
 namespace fv::app {
 
@@ -44,13 +47,32 @@ void setContentLibrary(const std::vector<std::filesystem::path>& folders) {
     settings.setValue(kLibrariesKey, saved);
 }
 
-std::vector<std::filesystem::path> contentLibrary() {
-  std::vector<std::filesystem::path> folders = savedContentLibrary();
-  if(folders.empty())
-    if(std::filesystem::path assets = findFolderAbove(QCoreApplication::applicationDirPath().toStdWString(), kAssetsLibrary);
-       !assets.empty())
-      folders.push_back(std::move(assets));
+bool sameFolder(const std::filesystem::path& a, const std::filesystem::path& b) {
+  std::error_code unreadable;  // one that isn't there: by its name alone
+  if(std::filesystem::equivalent(a, b, unreadable))
+    return true;
+  // as Windows compares names: either case, either separator, a trailing one or not
+  return QDir::cleanPath(QString::fromStdWString(a.wstring())).compare(QDir::cleanPath(QString::fromStdWString(b.wstring())), Qt::CaseInsensitive)
+         == 0;
+}
+
+std::vector<std::filesystem::path> searchOrder(const std::filesystem::path&              repository,
+                                               const std::vector<std::filesystem::path>& saved) {
+  std::vector<std::filesystem::path> folders;
+  if(!repository.empty())
+    folders.push_back(repository);
+  for(const std::filesystem::path& folder : saved)
+    if(std::ranges::none_of(folders, [&](const std::filesystem::path& before) { return sameFolder(before, folder); }))
+      folders.push_back(folder);
   return folders;
+}
+
+std::filesystem::path repositoryLibrary() {
+  return findFolderAbove(QCoreApplication::applicationDirPath().toStdWString(), kAssetsLibrary);
+}
+
+std::vector<std::filesystem::path> contentLibrary() {
+  return searchOrder(repositoryLibrary(), savedContentLibrary());
 }
 
 std::filesystem::path defaultContentCache() {

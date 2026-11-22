@@ -10,6 +10,7 @@
 using fv::render::bandCount;
 using fv::render::bandRows;
 using fv::render::fitInside;
+using fv::render::kBandRowStep;
 using fv::render::kLeastPictureSide;
 using fv::render::kMostDispatchPixels;
 using fv::render::kMostPictureSide;
@@ -61,9 +62,25 @@ TEST(Picture, ALargerPictureIsTracedInBandsOfRowsCoveringItWhole) {
   EXPECT_GE(uint64_t(rows) * bands, poster.height);        // every row
   EXPECT_LT(uint64_t(rows) * (bands - 1), poster.height);  // and no band past the last row
   EXPECT_EQ(bands, 9u);                                    // 67 MP in bands of up to 8.3
-  // a picture so wide a row is more than a dispatch: a row a band
-  EXPECT_EQ(bandRows({100, 10}, 50), 1u);
-  EXPECT_EQ(bandCount({100, 10}, 50), 10u);
+  // a picture so wide a step of rows is more than a dispatch: a step a band
+  EXPECT_EQ(bandRows({100, 100}, 50), kBandRowStep);
+  EXPECT_EQ(bandCount({100, 100}, 50), 7u);
+  EXPECT_EQ(bandRows({100, 10}, 50), 10u);  // fewer rows than a step: every one
+}
+
+TEST(Picture, ABandsRowsAreWholeGroupsSoNoRowIsTracedTwiceASample) {
+  // the dispatch rounds a band up to whole groups of kBandRowStep rows: a band of any other number would
+  // trace the next band's first rows too (8192 x 4608's 1012 rows a band, 12 of them twice)
+  for(const VkExtent2D extent : {VkExtent2D{8192, 4608}, VkExtent2D{3000, 4500}, VkExtent2D{5120, 2880}, VkExtent2D{7777, 5000}}) {
+    const uint32_t rows  = bandRows(extent);
+    const uint32_t bands = bandCount(extent);
+    EXPECT_EQ(rows % kBandRowStep, 0u) << extent.width << " x " << extent.height;
+    EXPECT_LE(uint64_t(rows) * extent.width, kMostDispatchPixels);
+    EXPECT_GE(uint64_t(rows) * bands, extent.height);
+    EXPECT_LT(uint64_t(rows) * (bands - 1), extent.height);
+  }
+  EXPECT_EQ(bandRows({8192, 4608}), 1008u);
+  EXPECT_EQ(bandCount({8192, 4608}), 5u);
 }
 
 TEST(Picture, APictureIsShownAsLargeAsFitsTheWindowCentred) {

@@ -222,20 +222,25 @@ File › Render Image (`app/image_render.*`, the old app's Export › Image) ren
 the view's own in the frame guide's shape, or one typed, at most `render::kMostPictureSide` a side (`render/picture.hpp`).
 `Viewport::setPictureSize` has the renderer draw at that extent offscreen (`Renderer::setStillOnly`: the still alone,
 framed by its own shape, no moving network, outline, grid or gizmo; drawn while the window is minimised too) and shows it
-scaled to fit the window; a sample past `kMostDispatchPixels` is traced a band of rows a dispatch (`PathTracePush::firstRow`),
-as many bands a frame as the pace allows. Before it begins the GPU's memory is checked for its images
+scaled to fit the window; a sample past `kMostDispatchPixels` is traced a band of rows a dispatch (`PathTracePush::firstRow`;
+whole `kBandRowStep`s, the work group's rows, so no row is traced twice a sample), as many bands a frame as the pace allows,
+the still denoiser's guides begun only with a sample's first band. Before it begins the GPU's memory is checked for its images
 (`Renderer::pictureBytes`, `render::roomForPicture` against `Device::memoryBudget`) and the dialog warns as a size is
 chosen. One picture, a turntable or the animation's frames at the size go through `StillSequence` (`setPictureSize`,
-`beginOne`); `--render-image f` (`--render-size WxH`) renders one in a smoke run. File › Preferences (`app/preferences.*`)
-keeps the content library's folders (`daz/libraries`, in search order; the session, the Library and the Material tab read
-them again at once), the cache folder (`daz/cache`; counted, cleared and moved on a worker, only `daz::isCacheFile`'s files),
+`beginOne`; every sequence stops the timeline while it runs and plays it again after, the old app's sequencePlayback);
+`--render-image f` (`--render-size WxH`) renders one in a smoke run. File › Preferences (`app/preferences.*`)
+keeps the content library's folders (`daz/libraries`, in search order after the repository's assets/daz, which is always
+searched first as the old app's installed products were: `contentLibrary`, `searchOrder`; the session, the Library and the
+Material tab read them again at once), the cache folder (`daz/cache`; counted, cleared and moved on the window's
+`CacheJobs`, which outlive the dialog, only `daz::isCacheFile`'s files),
 the largest texture and the subdivision where a scene doesn't say (`Session::setLoading`: the document's level is its
 file's, else the preference's, and a save writes it as the old app did) and the interface's size (`QT_SCALE_FACTOR`, from
 the next start). Help › Commands (Ctrl+K, F1, ?; `app/command_palette.*`, its search `app/command_search.*`) lists every
 menu action and sidebar tab, found by words or letters in order. What the session and the window's parts tell the user is a
 notice over the viewport's bottom right (`app/notices.*`, `app/notice_list.*`, the old app's Notices: an error stays until
 dismissed, the rest go after their time, held while the pointer is on one), never a modal message box; a question still
-asks in one.
+asks in one. The session's errors taken at once that share a subject (an open's problems, each `<file>: ...`) are one
+notice that counts them (`foldErrors`), and a failure's notice of where it was asked for isn't told again beside its error.
 
 ## Conventions for `engine/` and `app/`
 

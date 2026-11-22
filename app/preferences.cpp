@@ -14,6 +14,7 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -130,9 +131,16 @@ void setSavedLoading(const session::Session::Loading& loading) {
   settings.setValue(kSubdivisionKey, loading.subdivision);
 }
 
-PreferencesDialog::PreferencesDialog(QWidget* parent, Hooks hooks)
-    : QDialog(parent)
-    , m_hooks(std::move(hooks)) {
+CacheJobs& CacheJobs::of(QObject& window) {
+  if(auto* jobs = window.findChild<CacheJobs*>(Qt::FindDirectChildrenOnly))
+    return *jobs;
+  return *new CacheJobs(window);
+}
+
+PreferencesDialog::PreferencesDialog(QWidget& parent, Hooks hooks)
+    : QDialog(&parent)
+    , m_hooks(std::move(hooks))
+    , m_jobs(CacheJobs::of(parent)) {
   setWindowTitle(tr("Preferences"));
   auto* column = new QVBoxLayout(this);
 
@@ -154,8 +162,9 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, Hooks hooks)
   buttons->addStretch();
   buttons->addWidget(browse);
   auto* hint =
-      new QLabel(tr("Where .duf figures, clothing, poses and their textures are found. Without any, the "
-                    "repository's assets/daz beside the app is read."));
+      new QLabel(tr("Where .duf figures, clothing, poses and their textures are found, in this order. The "
+                    "repository's assets/daz above the app, where the old app installed products, is "
+                    "always searched first."));
   hint->setWordWrap(true);
   hint->setEnabled(false);
   rows->addWidget(m_folders);
@@ -238,25 +247,29 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, Hooks hooks)
       return;
     std::vector<std::filesystem::path> folders = savedContentLibrary();
     const std::filesystem::path        folder(chosen.toStdWString());
-    if(!std::ranges::contains(folders, folder))
-      folders.push_back(folder);
+    // one searched already (the repository's, or listed) stays where it is
+    const std::filesystem::path repository = repositoryLibrary();
+    const auto searched = [&](const std::filesystem::path& listed) { return sameFolder(listed, folder); };
+    if((!repository.empty() && searched(repository)) || std::ranges::any_of(folders, searched))
+      return;
+    folders.push_back(folder);
     keepFolders(folders);
   });
   connect(m_remove, &QPushButton::clicked, this, [this] {
     std::vector<std::filesystem::path> folders = savedContentLibrary();
-    if(const int row = m_folders->currentRow(); row >= 0 && size_t(row) < folders.size()) {
+    if(const int row = m_folders->currentRow() - m_firstSaved; row >= 0 && size_t(row) < folders.size()) {
       folders.erase(folders.begin() + row);
       keepFolders(folders);
     }
   });
   const auto swap = [this](int by) {
     std::vector<std::filesystem::path> folders = savedContentLibrary();
-    const int                          row     = m_folders->currentRow();
+    const int                          row     = m_folders->currentRow() - m_firstSaved;
     if(row < 0 || row + by < 0 || size_t(row + by) >= folders.size())
       return;
     std::swap(folders[size_t(row)], folders[size_t(row + by)]);
     keepFolders(folders);
-    m_folders->setCurrentRow(row + by);
+    m_folders->setCurrentRow(m_firstSaved + row + by);
   };
   connect(m_up, &QPushButton::clicked, this, [swap] { swap(-1); });
   connect(m_down, &QPushButton::clicked, this, [swap] { swap(1); });
@@ -279,17 +292,12 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, Hooks hooks)
     m_working = true;
     m_cache->setText(tr("Clearing…"));
     m_clear->setEnabled(false);
-    m_worker.post([this, folder = contentCache()] {
-      const CacheCount left = clearCache(folder);
-      QMetaObject::invokeMethod(
-          this,
-          [this, left] {
-            m_working = false;
-            m_inUse   = left.files;  // said with the count
-            countCacheFiles();
-          },
-          Qt::QueuedConnection);
-    });
+    onJobs([folder = contentCache()] { return clearCache(folder); },
+           [this](CacheCount left) {
+             m_working = false;
+             m_inUse   = left.files;  // said with the count
+             countCacheFiles();
+           });
   });
   connect(move, &QPushButton::clicked, this, [this] {
     const QString chosen = QFileDialog::getExistingDirectory(this, tr("Folder for the cache"), nativeText(contentCache()));
@@ -302,30 +310,47 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, Hooks hooks)
   countCacheFiles();
 }
 
-PreferencesDialog::~PreferencesDialog() {
-  m_worker.stop();  // what it is doing is finished, and what it would tell this is dropped with it
+void PreferencesDialog::onJobs(std::function<CacheCount()> work, std::function<void(CacheCount)> done) {
+  // told through the jobs' own object, which lives while they run: the dialog may have gone by then
+  m_jobs.post([jobs = &m_jobs, dialog = QPointer<PreferencesDialog>(this), work = std::move(work), done = std::move(done)] {
+    const CacheCount count = work();
+    QMetaObject::invokeMethod(
+        jobs,
+        [dialog, done, count] {
+          if(dialog)
+            done(count);
+        },
+        Qt::QueuedConnection);
+  });
 }
 
 void PreferencesDialog::showFolders() {
-  const std::vector<std::filesystem::path> folders = savedContentLibrary();
-  const int                                row     = m_folders->currentRow();
-  if(m_folders->count() != int(folders.size()) || [&] {
-       for(size_t i = 0; i < folders.size(); ++i)
-         if(m_folders->item(int(i))->text() != nativeText(folders[i]))
+  const std::vector<std::filesystem::path> folders    = savedContentLibrary();
+  const std::filesystem::path              repository = repositoryLibrary();
+  // the repository's first, always searched: neither removed nor moved
+  QStringList rows;
+  if(!repository.empty())
+    rows << tr("%1 (the repository's, searched first)").arg(nativeText(repository));
+  for(const std::filesystem::path& folder : folders)
+    rows << nativeText(folder);
+  m_firstSaved  = repository.empty() ? 0 : 1;
+  const int row = m_folders->currentRow();
+  if(m_folders->count() != int(rows.size()) || [&] {
+       for(int i = 0; i < int(rows.size()); ++i)
+         if(m_folders->item(i)->text() != rows[i])
            return true;
        return false;
      }()) {
     const QSignalBlocker quiet(m_folders);
     m_folders->clear();
-    for(const std::filesystem::path& folder : folders)
-      m_folders->addItem(nativeText(folder));
-    if(folders.empty())
-      for(const std::filesystem::path& folder : contentLibrary())  // the repository's, standing in
-        m_folders->addItem(tr("%1 (the repository's)").arg(nativeText(folder)));
-    m_folders->setCurrentRow(std::min(row, m_folders->count() - 1));
+    m_folders->addItems(rows);
+    if(m_firstSaved > 0)
+      m_folders->item(0)->setFlags(Qt::NoItemFlags);
+    const int last = int(rows.size()) - 1;
+    m_folders->setCurrentRow(last < m_firstSaved ? -1 : std::clamp(row, m_firstSaved, last));
   }
-  const int  at    = m_folders->currentRow();
-  const bool saved = !folders.empty() && at >= 0;
+  const int  at    = m_folders->currentRow() - m_firstSaved;
+  const bool saved = at >= 0 && size_t(at) < folders.size();
   m_remove->setEnabled(saved);
   m_up->setEnabled(saved && at > 0);
   m_down->setEnabled(saved && size_t(at) + 1 < folders.size());
@@ -344,21 +369,16 @@ void PreferencesDialog::countCacheFiles() {
   if(m_working)
     return;
   m_cache->setText(tr("Counting what is in %1…").arg(nativeText(folder)));
-  m_worker.post([this, folder] {
-    const CacheCount count = countCache(folder);
-    QMetaObject::invokeMethod(
-        this,
-        [this, folder, count] {
-          if(folder != contentCache() || m_working)
-            return;  // moved, or being cleared, meanwhile: counted again
-          QString text = tr("%n file(s), %1, in %2", nullptr, int(count.files)).arg(sizeText(count.bytes), nativeText(folder));
-          if(const uint64_t inUse = std::exchange(m_inUse, 0); inUse > 0)
-            text += tr(" (%n in use stayed: cleared once they're let go)", nullptr, int(inUse));
-          m_cache->setText(text);
-          m_clear->setEnabled(count.files > 0);
-        },
-        Qt::QueuedConnection);
-  });
+  onJobs([folder] { return countCache(folder); },
+         [this, folder](CacheCount count) {
+           if(folder != contentCache() || m_working)
+             return;  // moved, or being cleared, meanwhile: counted again
+           QString text = tr("%n file(s), %1, in %2", nullptr, int(count.files)).arg(sizeText(count.bytes), nativeText(folder));
+           if(const uint64_t inUse = std::exchange(m_inUse, 0); inUse > 0)
+             text += tr(" (%n in use stayed: cleared once they're let go)", nullptr, int(inUse));
+           m_cache->setText(text);
+           m_clear->setEnabled(count.files > 0);
+         });
 }
 
 void PreferencesDialog::moveCache(const std::filesystem::path& folder) {
@@ -375,17 +395,13 @@ void PreferencesDialog::moveCache(const std::filesystem::path& folder) {
   m_working = true;
   m_cache->setText(tr("Moving…"));
   m_clear->setEnabled(false);
-  // what the folder before held goes, as the old app's did; read from the new one from now on
-  m_worker.post([this, from] {
-    clearCache(from);
-    QMetaObject::invokeMethod(
-        this,
-        [this] {
-          m_working = false;
-          countCacheFiles();
-        },
-        Qt::QueuedConnection);
-  });
+  // what the folder before held goes, as the old app's did, though the dialog is closed first; read from
+  // the new one from now on
+  onJobs([from] { return clearCache(from); },
+         [this](CacheCount) {
+           m_working = false;
+           countCacheFiles();
+         });
   if(m_hooks.libraryChanged)
     m_hooks.libraryChanged();
 }

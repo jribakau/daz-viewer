@@ -359,6 +359,13 @@ void Viewport::run(std::stop_token stop) {
   m_lastPresent      = started;
   m_longestMs        = 0;
   std::vector<std::function<void()>> commands;
+  // the picture settled: the GPU rests on it, finished or held while a scene builds (Stats::held), and the
+  // gap until the next frame isn't the display's
+  const auto rest = [this] {
+    const Rest resting = m_renderer.holding() ? Rest::Held : Rest::Finished;
+    if(m_statRest.exchange(resting, std::memory_order_relaxed) == Rest::Drawing)
+      m_renderer.idled();
+  };
 
   while(!stop.stop_requested()) {
     // the frame limit's slot, before the commands are taken: the frame draws the latest of them
@@ -380,7 +387,7 @@ void Viewport::run(std::stop_token stop) {
       // with: an image rendered goes on while the window is minimised
       if(m_pictureSize && !m_frames.empty()) {
         if(!changed && m_capture.idle() && m_renderer.settled()) {
-          m_statRest.store(Rest::Finished, std::memory_order_relaxed);
+          rest();
           m_commands.waitFor(kIdleWait);
           continue;
         }
@@ -447,9 +454,7 @@ void Viewport::run(std::stop_token stop) {
     // a finished picture isn't drawn again until something changes it: the GPU rests rather than
     // presenting the same image at the display's rate (or flat out, without vsync or a frame limit)
     if(!changed && m_capture.idle() && m_renderer.settled()) {
-      const Rest rest = m_renderer.holding() ? Rest::Held : Rest::Finished;
-      if(m_statRest.exchange(rest, std::memory_order_relaxed) == Rest::Drawing)
-        m_renderer.idled();
+      rest();
       m_commands.waitFor(kIdleWait);
       continue;
     }

@@ -113,10 +113,8 @@ void FrameSequence::start(const QString& folder, const QString& base, std::vecto
     return;
   const session::Session::Playback& playback = m_session.playback();
   m_timeBefore                               = playback.time;
-  m_playingBefore                            = playback.playing;
   m_shownBefore                              = playback.shown;
-  m_session.pause();
-  m_times = std::move(times);
+  m_times                                    = std::move(times);  // begin stops the timeline
   begin(folder, base, m_times.size(), format);
 }
 
@@ -136,13 +134,11 @@ bool FrameSequence::drawn() const {
 
 void FrameSequence::putBack() {
   m_times.clear();
-  // the timeline back where it stood, playing again if it played
+  // the timeline back where it stood (StillSequence plays it again if it played)
   if(m_shownBefore)
     m_session.seek(m_timeBefore);
   else
     m_session.restPose();
-  if(m_playingBefore)
-    m_session.play();
 }
 
 void FrameSequence::waiting() {

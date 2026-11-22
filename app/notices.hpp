@@ -8,7 +8,9 @@
 #include <QTimer>
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
+#include <map>
 
 class QLabel;
 class QMainWindow;
@@ -50,14 +52,15 @@ private:
   /// The timer set for the next notice to go
   void schedule();
 
-  QMainWindow&         m_window;
-  QWidget&             m_viewport;
-  OverlayPanel*        m_panel  = nullptr;
-  QVBoxLayout*         m_layout = nullptr;
-  NoticeList           m_list;
-  QTimer               m_expiry;
-  bool                 m_unattended = false;
-  std::function<int()> m_takenBelow;
+  QMainWindow&                 m_window;
+  QWidget&                     m_viewport;
+  OverlayPanel*                m_panel  = nullptr;
+  QVBoxLayout*                 m_layout = nullptr;
+  NoticeList                   m_list;
+  std::map<uint64_t, QWidget*> m_cards;  // each notice's card, by its id: in the order they came
+  QTimer                       m_expiry;
+  bool                         m_unattended = false;
+  std::function<int()>         m_takenBelow;
 };
 
 /// Puts up `text` as `kind` among `window`'s notices (Notices, a child of it), or says it in the log when

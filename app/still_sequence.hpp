@@ -36,7 +36,8 @@ namespace fv::app {
 /// on the render thread and written on a thread of the sequence's own, then the next. It steps on the UI
 /// thread's timer, never waiting on it. A progress window says which frame it is on and how far its
 /// still has come, and cancels it; once it ends what it moved goes back (putBack()), the picture to the
-/// view's size, and a notice says what came of it.
+/// view's size, and a notice says what came of it. The timeline is stopped while it runs, and plays again
+/// once it ends if it played (the old app's sequencePlayback).
 class StillSequence : public QObject {
   Q_OBJECT
 
@@ -148,6 +149,7 @@ private:
   uint32_t                              m_saved       = 0;
   uint32_t                              m_unconverged = 0;  // of those, saved before their still was done
   bool                                  m_cancelled   = false;
+  bool                                  m_resume = false;  // the timeline played as it began: it plays once it ends
   core::Worker                          m_writer;  // last, so it stops first: the file it is writing is finished
 };
 

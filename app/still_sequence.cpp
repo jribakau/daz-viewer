@@ -130,6 +130,10 @@ void StillSequence::begin(const QString& folder, const QString& base, size_t cou
   m_saved       = 0;
   m_unconverged = 0;
   m_cancelled   = false;
+  // the timeline stopped while it runs (the old app's sequencePlayback): played on, each of its frames would
+  // draw the scene again and start the still over, so none would finish refining. It plays on once it ends.
+  m_resume = m_session.playback().playing;
+  m_session.pause();
   LOGI("%s: %zu frames into %s%s\n", m_words.log.c_str(), m_count, QDir::toNativeSeparators(folder).toStdString().c_str(),
        m_drawnAt ? QStringLiteral(", %1 x %2").arg(m_drawnAt->width()).arg(m_drawnAt->height()).toStdString().c_str() : "");
   // at a size of its own from its first frame: the view goes on at its own once it ends
@@ -191,7 +195,8 @@ void StillSequence::step() {
       m_step  = Step::Drawing;
       [[fallthrough]];
     case Step::Drawing:
-      if(!drawn()) {
+      // stopped playing as it began, the frame shown last may still be on its way to the viewport
+      if(!drawn() || (m_resume && m_frame == 0 && !m_session.frameDrawn())) {
         m_waited = true;
         if(tooLong())
           save();  // never drawn: what shows, all the same
@@ -270,6 +275,8 @@ void StillSequence::end(const std::string& error) {
   m_timer.stop();
   m_count = 0;
   putBack();
+  if(std::exchange(m_resume, false))
+    m_session.play();  // from where putBack left it
   if(std::exchange(m_drawnAt, std::nullopt))
     m_viewport.setPictureSize(std::nullopt);  // the view's size and framing again
   if(m_progress) {
