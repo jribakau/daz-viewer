@@ -38,6 +38,7 @@ class MorphsPanel;
 class Notices;
 class PosePanel;
 class WardrobePanel;
+class PhysicsPanel;
 class RenderPanel;
 class ScenePanel;
 class Sidebar;
@@ -198,6 +199,7 @@ private:
   MorphsPanel*                                 m_morphsPanel    = nullptr;  // m_sidebar's
   PosePanel*                                   m_posePanel      = nullptr;  // m_sidebar's
   WardrobePanel*                               m_wardrobePanel  = nullptr;  // m_sidebar's
+  PhysicsPanel*                                m_physicsPanel   = nullptr;  // m_sidebar's
   AnimationPanel*                              m_animationPanel = nullptr;  // m_sidebar's
   FrameSequence*                               m_frameSequence  = nullptr;  // a child: File › Save Animation Frames
   ImageRender*                                 m_imageRender    = nullptr;  // a child: File › Render Image

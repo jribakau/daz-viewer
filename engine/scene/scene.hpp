@@ -214,6 +214,7 @@ struct Placement {
 };
 
 struct Strands;
+struct WaterTables;
 
 /// Strand hair the renderer settles under gravity (Strands::dynamics): a vertex set drawn as its
 /// strands' ribbons, posed into the world, which the renderer draws again as they settle
@@ -243,6 +244,9 @@ struct RenderScene {
     std::vector<std::shared_ptr<const Image>>    images;
   };
   Hidden hidden;  ///< its props hidden, kept as they were drawn
+  /// The water the rain left on its figures' skin and what each of its materials takes of the rain, one grid a
+  /// material (scene/skin_rain.hpp, the session's draw's); none: none
+  std::shared_ptr<const WaterTables> water;
 
   /// The placed triangles' bounds in world space
   Bounds bounds() const;

@@ -146,8 +146,13 @@ TEST(SceneFile, OtherSourcesAndGroundsAreReadOrStoodInForWithANote) {
   EXPECT_EQ(skyLight.environment.source, Environment::Source::Sky);  // the physical sky (scene_sky_test.cpp)
   EXPECT_FALSE(hasNote(sky, "sky environment"));
   EXPECT_EQ(skyLight.ground.mode, Ground::Mode::Catcher);
-  for(const char* words : {"catcher", "\"stars\"", "haze", "rain", "water"})
-    EXPECT_TRUE(hasNote(sky, words)) << words << "\n" << notesOf(sky);
+  EXPECT_TRUE(hasNote(sky, "\"stars\"")) << notesOf(sky);
+  // the haze, the rain, the catcher and the ground's water are drawn: read, not noted
+  for(const char* words : {"catcher", "haze", "rain", "water"})
+    EXPECT_FALSE(hasNote(sky, words)) << words << "\n" << notesOf(sky);
+  EXPECT_TRUE(skyLight.haze.on);
+  EXPECT_TRUE(skyLight.rain.on);
+  EXPECT_FLOAT_EQ(skyLight.ground.wet, 0.5f);
   // a colour without its hash, an elevation past the zenith and an unknown background change nothing
   EXPECT_EQ(skyLight.sun.color, Sun{}.color);
   EXPECT_EQ(skyLight.sun.elevationDeg, Sun{}.elevationDeg);

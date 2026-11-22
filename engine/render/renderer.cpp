@@ -234,6 +234,10 @@ std::string Renderer::init(Device& device) {
     return error;
   if(std::string error = m_sky.init(device); !error.empty())
     return error;
+  if(std::string error = m_rain.init(device); !error.empty())
+    return error;
+  if(std::string error = m_weatherBuffer.init(*m_alloc); !error.empty())
+    return error;
   m_pixelTimeSums.init(*m_alloc);
 
   // NGX takes 1.5 s to start: the first frames don't wait for it (startedRayReconstruction). It records
@@ -295,6 +299,8 @@ void Renderer::deinit() {
   m_pixelTimeSums.deinit();
   m_hdr.deinit();
   m_sky.deinit();
+  m_rain.deinit();
+  m_weatherBuffer.deinit();
   m_develop.deinit();
   m_strandSettle.deinit();
   m_timer.deinit();
@@ -543,8 +549,8 @@ bool Renderer::settled() const {
   // whatever the view's settings, and a pick waits for the view to come back (recordSelection isn't
   // recorded meanwhile)
   if((m_settings.keepDrawing && !m_stillOnly) || !m_ready || !m_retired.empty() || (!m_stillOnly && !m_selection.idle())
-     || m_compaction.pending() || m_redevelop || (m_skyDrawn && m_sky.owes()))
-    return false;
+     || m_compaction.pending() || m_redevelop || (m_skyDrawn && m_sky.owes()) || m_rain.falling())
+    return false;  // (the rain's drops fall: each frame draws them anew)
   if(m_holding)
     return true;  // the picture held is traced no further: only a setter (its look) changes it
   // Display › Time's pipeline made: a frame starts its still
@@ -652,6 +658,8 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
       m_compaction.done();
     retireReplaced();
   }
+  // the weather: the rain's shelter map over the TLAS as the frame draws it, and what the path tracer reads of it
+  recordWeather(cmd, extent, began);
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
   const bool moving     = !m_stillOnly && std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
@@ -699,7 +707,13 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   m_lastLightShare = lightShare;
   m_displayNote    = noteOf(moving);
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
-  const VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
+  VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
+  // the rain's drops over the light, before it is developed: the light the develop pass takes, whole
+  const VkImageView rained = m_holding ? VK_NULL_HANDLE : composeRain(cmd, still, denoised, lightShare);
+  if(rained) {
+    still      = rained;
+    lightShare = 1.0f;
+  }
   // the picture for an HDR display too, where frames are HDR and its images can be made
   m_hdrMade = m_hdrOutput && m_hdr.ensure(extent);
   if(m_hdrMade)
@@ -728,7 +742,9 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_hdrMade)
     m_hdr.keep(cmd, m_output.image, extent);  // before the overlays draw over the picture
   // what a capture of the picture reads (developed): the images the develop pass read above
-  const nvvk::Image& stillImage = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.outputImage() : m_light;
+  const nvvk::Image& stillImage = rained                                         ? m_rain.composed() :
+                                  m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.outputImage() :
+                                                                                   m_light;
   m_developed = {.picture    = {m_output.image, m_output.format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
                  .light      = {stillImage.image, stillImage.format, VK_IMAGE_LAYOUT_GENERAL},
                  .denoised   = {m_rrImages.output.image, m_rrImages.output.format, VK_IMAGE_LAYOUT_GENERAL},
@@ -1114,6 +1130,8 @@ void Renderer::writeFrameData(VkCommandBuffer cmd, const shaderio::PathFrame& fr
   vkCmdUpdateBuffer(cmd, m_frameData.buffer, 0, sizeof(frameData), &frameData);
   nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+  if(frameData.weather != 0)
+    m_weatherBuffer.record(cmd, m_weather);  // the weather it points at (renderer_weather.cpp)
 }
 
 bool Renderer::ensureImages(VkExtent2D extent) {
@@ -1236,6 +1254,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .flatExposure   = developed.exposure,
       .lightScale     = m_lightScale,
       .sky            = physical ? m_sky.frame() : 0,
+      .weather        = hasWeather(m_weather) ? m_weatherBuffer.address() : 0,
   };
 }
 

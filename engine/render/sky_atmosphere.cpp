@@ -1,5 +1,6 @@
 #include "engine/render/sky_atmosphere.hpp"
 
+#include "engine/render/shaders/water_optics.h"
 #include "engine/scene/surroundings.hpp"
 
 #include <algorithm>
@@ -96,9 +97,14 @@ int scatteringOrders(float depth, int clearOrders) {
   const float haze = aerosolScale(surroundings.sky.visibilityKm, kRayleighScattering.y, p.mieExtinction.y);
   applyAerosolScale(haze, p.mieScattering, p.mieExtinction);
   p.absorptionExtinction = kOzoneExtinction;
-  p.groundAlbedo         = glm::vec3(kGroundAlbedo);
-  p.bottomRadius         = kBottomRadius;
-  p.topRadius            = kBottomRadius + kThickness;
+  // the ground the multiple scattering bounces off: the floor's grey, or a body of water over it as it reflects
+  // diffuse light (the old renderer's sky_ground)
+  const scene::Ground& ground = surroundings.ground;
+  p.groundAlbedo              = ground.mode == scene::Ground::Mode::Water && ground.depthM > 0.0f ?
+                                    shaderio::groundWaterAlbedo(ground.color, ground.depthM) :
+                                    glm::vec3(kGroundAlbedo);
+  p.bottomRadius              = kBottomRadius;
+  p.topRadius                 = kBottomRadius + kThickness;
   return p;
 }
 

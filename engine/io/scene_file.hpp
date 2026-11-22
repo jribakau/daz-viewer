@@ -124,6 +124,11 @@ struct SceneProp {
   /// A DAZ figure's dForce is on (the file's `dforce`): its dForce hair settles under gravity, in
   /// whatever mode the file names (settle, gpu)
   bool dforce = false;
+  /// A DAZ figure's rain on its skin (the file's `figure.rain`); none where the file says nothing of it
+  std::optional<scene::SkinRain> rain;
+  /// For a save: its `rain` is written over the record's (io/scene_weather.hpp); otherwise the record's
+  /// stays as it is
+  bool writesRain = false;
 
   /// A light's (the file's `light`): shining down its -Z, a directional light's size from its radius
   /// as the old renderer read it (scene::Light::directionalSize); none for a prop that isn't a light

@@ -51,7 +51,10 @@ qt_add_executable(figure_viewer WIN32
   viewport_overlays.cpp viewport_overlays.hpp
   viewport_widget.cpp viewport_widget.hpp
   wardrobe_list.cpp wardrobe_list.hpp
-  wardrobe_panel.cpp wardrobe_panel.hpp)
+  wardrobe_panel.cpp wardrobe_panel.hpp
+  weather_controls.cpp weather_controls.hpp
+  weather_smoke.cpp weather_smoke.hpp
+  physics_panel.cpp physics_panel.hpp)
 fv_target_defaults(figure_viewer)
 # a map of the exe's functions, which names the frames a crash's log lists (app/crash_log.*)
 if(MSVC)
@@ -79,7 +82,7 @@ fv_test(app
     tests/light_fields_test.cpp tests/light_presets_test.cpp tests/material_values_test.cpp tests/model_exporter_test.cpp
     tests/morph_list_test.cpp tests/notices_test.cpp tests/picture_sizes_test.cpp tests/pose_bones_test.cpp tests/pose_list_test.cpp
     tests/preferences_test.cpp tests/readout_text_test.cpp tests/sky_hint_test.cpp tests/sun_dial_test.cpp tests/timeline_test.cpp
-    tests/wardrobe_list_test.cpp
+    tests/wardrobe_list_test.cpp tests/weather_controls_test.cpp
     click.hpp command_search.cpp command_search.hpp controls.cpp controls.hpp display_legend.cpp display_legend.hpp
     folders.cpp folders.hpp library_images.cpp library_images.hpp light_fields.cpp light_fields.hpp light_presets.cpp light_presets.hpp
     material_values.cpp material_values.hpp
@@ -87,7 +90,7 @@ fv_test(app
     picture_sizes.cpp picture_sizes.hpp viewport_overlays.cpp viewport_overlays.hpp viewport_widget.cpp viewport_widget.hpp
     pose_bones.cpp pose_bones.hpp pose_list.cpp pose_list.hpp preferences.cpp preferences.hpp
     readout_text.cpp readout_text.hpp sky_controls.cpp sky_controls.hpp sun_dial.cpp sun_dial.hpp timeline.cpp timeline.hpp
-    wardrobe_list.cpp wardrobe_list.hpp
+    wardrobe_list.cpp wardrobe_list.hpp section.cpp section.hpp weather_controls.cpp weather_controls.hpp physics_panel.cpp physics_panel.hpp
   DEPS Qt6::Widgets fv_core fv_daz fv_doc fv_io fv_render fv_scene fv_session nvpro2::nvutils)
 if(TARGET fv_app_tests)
   target_include_directories(fv_app_tests PRIVATE "${CMAKE_SOURCE_DIR}")

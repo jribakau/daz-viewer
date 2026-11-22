@@ -425,6 +425,22 @@ step tells the light listener alone (`Session::setLightListener`: the history, t
 document's, and a version of it drawn while an opened scene built frames it as the scene would have (`sceneDrawn`'s
 `drawnAlike`). `--sky-compare` times a still under the Studio and under the scene's own light.
 
+The weather is the old renderer's, put on this path tracer's lights. Its settings are `scene::Haze` and `scene::Rain`
+(`scene/weather.*`) in `Surroundings`, and the ground's wet floor and body of water in `Ground`. The path tracer reads
+them through `PathFrame::weather` (`shaders/weather_io.h`, packed by `render/weather.*`, written by `renderer_weather.cpp`).
+The haze is `shaders/haze.h`, the ground's water `ground_water.h` and `water_optics.h`, and the rain where it lands `rain.h`.
+`shaders/weather_trace.h.slang` hooks them into path_trace.slang: the water's surface the rays meet and refract through,
+the shadow catcher, the wet materials, and a point of the air lit by one light sample of each kind, one kept, one shadow
+ray. `airLightAt` has two call sites, the haze's after the loop and the water's or catcher's in it, since the driver
+inlines every call and each is a copy of all the light sampling: keep it at two. The rain in the air is its own pass
+(`render/rain_pass.*`, `rain.slang`, `rain_io.h`). It runs after the trace: shelter map, depth, light table, culled sheared
+cells, splashes, then the streaks drawn into an overlay and composed over the light before develop. A figure's rain is
+the old app's rain_sim (`scene/skin_rain.*`). It is simulated on `Session::m_rainer` off the posed body
+(`session/session_rain.*`) and reaches the GPU as `RenderScene::water`, per-material uv grids that `water.h.slang` samples.
+It is set by the Physics tab (`app/physics_panel.*`), and its `figure.rain` record keeps the same seed so the drops come
+out the same. The scene file's keys are `io/scene_weather.*`, the Light tab's rows `app/weather_controls.*`. `--weather`
+puts it all on, logs what a sample costs, then undoes it.
+
 Where the lanes meet: a frame played is a version flattened on the last (the draw worker's cache), so a pose-only frame
 makes only the sets its joints move and refits their BLASes after its first; a wear, a take-off, a hidden item, a camera
 or a light moved keep the rest on the GPU as an edit does. A picture of a size of its own (Render Image) is traced a band

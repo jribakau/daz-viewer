@@ -10,6 +10,7 @@
 #include "engine/render/hdr_pass.hpp"
 #include "engine/render/path_trace_pass.hpp"
 #include "engine/render/pixel_times.hpp"
+#include "engine/render/rain_pass.hpp"
 #include "engine/render/ray_reconstruction.hpp"
 #include "engine/render/readback.hpp"
 #include "engine/render/render_settings.hpp"
@@ -19,6 +20,7 @@
 #include "engine/render/still_denoiser.hpp"
 #include "engine/render/still_pace.hpp"
 #include "engine/render/strand_settle_pass.hpp"
+#include "engine/render/weather.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/math.hpp"
 #include "engine/scene/stage.hpp"
@@ -282,6 +284,12 @@ private:
   /// Brings the physical sky up to the stage for this frame (Sky::record), and the light's scale to its
   /// exposure: either changed, the still starts over
   void recordSky(VkCommandBuffer cmd, std::chrono::steady_clock::time_point now);
+  /// The weather this frame (renderer_weather.cpp): the rain prepared (its clock, its shelter map) and what the
+  /// path tracer reads of the haze, the ground's water, the rain and the skin's water, written with its frame
+  void recordWeather(VkCommandBuffer cmd, VkExtent2D extent, std::chrono::steady_clock::time_point now);
+  /// The light the develop pass takes with the rain's drops over it, `light` and `denoised` blended by
+  /// `lightShare` (renderer_weather.cpp); null where it doesn't rain
+  VkImageView composeRain(VkCommandBuffer cmd, VkImageView light, VkImageView denoised, float lightShare);
 
   Device*                              m_device = nullptr;
   nvvk::ResourceAllocator*             m_alloc  = nullptr;  // the device's
@@ -375,6 +383,11 @@ private:
   scene::CloudReading m_cloudReading;        ///< what its clouds left of its light, as last read back
   bool                m_redevelop  = false;  ///< the exposure moved with a reading: the picture is developed again
   float               m_lightScale = 1.0f;   ///< PathFrame::lightScale
+
+  // the weather (renderer_weather.cpp): the rain's drops, and what the path tracer reads of it
+  RainPass              m_rain;
+  WeatherBuffer         m_weatherBuffer;
+  shaderio::PathWeather m_weather{};  ///< this frame's, written beside its PathFrame
 
   // View › Display (renderer_display.cpp)
   DisplayMode   m_display = DisplayMode::Shaded;  ///< as setDisplay was given it

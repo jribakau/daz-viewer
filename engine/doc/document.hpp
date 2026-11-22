@@ -112,6 +112,9 @@ struct Prop {
   /// figure, the user's keys; shared by every version that has it. None: its model's first clip plays,
   /// if it has any
   std::shared_ptr<const Animation> animation;
+  /// A DAZ figure's rain on its skin (the old app's Physics › Rain); none: its skin is dry, and a save
+  /// writes nothing of it
+  std::optional<scene::SkinRain> rain;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an

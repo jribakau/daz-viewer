@@ -3,6 +3,7 @@
 #include "engine/scene/color.hpp"
 #include "engine/scene/light_mix.hpp"
 #include "engine/scene/sky.hpp"
+#include "engine/scene/weather.hpp"
 
 #include <glm/glm.hpp>
 
@@ -80,7 +81,9 @@ struct Sun {
 };
 
 /// The ground under the scene (the app's Ground): an endless plane at the scene's lowest point,
-/// fading out over a disk about its centre.
+/// fading out over a disk about its centre. A floor, with water on it as `wet` says; the floor under a
+/// body of clear water `depth` deep, out to the horizon (Water); the shadows alone over the background,
+/// as a photo composite has them (Catcher); or nothing (Off).
 struct Ground {
   enum class Mode { Floor, Water, Catcher, Off };
 
@@ -88,25 +91,44 @@ struct Ground {
   static constexpr uint32_t kDefaultColor     = 0x7c7c7c;  ///< 20% grey linear: average ground (CIE's 0.2)
   static constexpr float    kDefaultRoughness = 0.9f;      ///< a matte studio floor
   static constexpr float    kDefaultFade      = 3.0f;      ///< wide enough that the figure stands well inside it
+  // the water's, the old app's defaults (options.ts, defaultRaster)
+  static constexpr float kDefaultRipples = 0.25f;
+  static constexpr float kDefaultDepthM  = 0.5f;
+  static constexpr float kDefaultWaves   = 0.4f;
+  // the depths a scene file's water is read within, metres (the old renderer's): a film to a pool's
+  static constexpr float kShallowestM = 0.01f;
+  static constexpr float kDeepestM    = 10.0f;
+  /// Wet's amount from which the floor has puddles (the old renderer's groundWaterAt): under it, damp alone
+  static constexpr float kPuddlesFrom = 0.3f;
 
   Mode      mode      = Mode::Floor;
   glm::vec3 color     = linearFromSrgb(kDefaultColor);
   float     roughness = kDefaultRoughness;
   float     fade      = kDefaultFade;  ///< the disk's radius in scene radii (half the bounds' diagonal); 0: no fade
+  /// The floor's water: 0 dry, damp patches first, all of it damp by half, puddles from kPuddlesFrom that
+  /// join until at 1 it is under a sheet of water
+  float wet = 0.0f;
+  /// A breeze on the water, the floor's puddles or the body of water: 0 still, a mirror, to 1
+  float ripples = kDefaultRipples;
+  float depthM  = kDefaultDepthM;  ///< how deep the water stands over the floor (Mode::Water)
+  float waves   = kDefaultWaves;   ///< the water's swell: 0 still to 1 gentle (Mode::Water)
 
   bool operator==(const Ground&) const = default;
 };
 
 /// What a scene stands in: the environment round it, the sun, and the ground under it, and how the
-/// light mix balances them and the scene's own lights. A scene file's `lighting` block gives the
-/// environment, the sun, the physical sky and the mix, its `raster.ground` the ground.
+/// light mix balances them and the scene's own lights; and the weather in its air, the haze and the rain.
+/// A scene file's `lighting` block gives the environment, the sun, the physical sky, the mix, the haze and
+/// the rain, its `raster.ground` the ground.
 struct Surroundings {
   Environment environment;
   Sun         sun;
   Ground      ground;
   LightMix    mix;
   /// The physical sky's (Environment::Source::Sky's): what it is made of beside the sun
-  Sky sky;
+  Sky  sky;
+  Haze haze;
+  Rain rain;
 
   bool operator==(const Surroundings&) const = default;
 };

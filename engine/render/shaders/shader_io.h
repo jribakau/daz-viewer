@@ -16,6 +16,7 @@ using uint2  = glm::uvec2;
 #else
 #define FV_ADDRESS(T) T*
 #include "sky/sky_io.h.slang"  // SkyFrame, which PathFrame::sky points at
+#include "weather_io.h"        // PathWeather, which PathFrame::weather points at
 #endif
 
 /// One entry of the part table: where a part's vertices and triangles are, and its material.
@@ -191,6 +192,9 @@ struct PathFrame {
   /// The physical sky (render/sky.hpp's SkyFrame): its light, its sun's disk and its lighting field's sums;
   /// none under any other environment
   FV_ADDRESS(SkyFrame) sky;
+  /// The weather (render/weather.hpp: the haze, the ground's water and the shadow catcher, the rain where it
+  /// lands, the skin's water); none without any
+  FV_ADDRESS(PathWeather) weather;
 };
 
 /// PathFrame::display's values: what the camera's rays draw (render::DisplayMode's pathView). The light

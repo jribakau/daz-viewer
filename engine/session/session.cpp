@@ -235,6 +235,7 @@ Session::Session(Display& display, ToUi toUi)
   m_shaper.post([] { core::lowerThisThreadsPriority(); });
   m_drawer.post([] { core::lowerThisThreadsPriority(); });
   m_restyler.post([] { core::lowerThisThreadsPriority(); });
+  m_rainer.post([] { core::lowerThisThreadsPriority(); });
   frameScene();
 }
 
@@ -486,8 +487,11 @@ void Session::drawScene() {
   // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn; a
   // light mix of the lamps or the glow other than the one it was flattened with is drawn again
   const bool mixed = m_sentMix.sameInScene(m_doc.stage.surroundings.mix) && m_sentIsolated == isolated();
-  if(!m_drawing && (m_doc.scene != m_sent || !mixed)) {
-    if(mixed && drawnAlike(*m_doc.scene, *m_sent))
+  // and one whose figures' water changed (session_rain.cpp: a figure it no longer rains on dried first)
+  updateSkinRain();
+  const bool watered = m_skinWaterSent == m_skinWaterVersion;
+  if(!m_drawing && (m_doc.scene != m_sent || !mixed || !watered)) {
+    if(mixed && watered && drawnAlike(*m_doc.scene, *m_sent))
       m_sent = m_doc.scene;
     else
       startDraw();
@@ -498,14 +502,17 @@ void Session::drawScene() {
 void Session::startDraw() {
   std::shared_ptr<const doc::Scene> version = m_doc.scene;
   m_drawing                                 = version;
-  m_drawer.post([this, version, since = m_versionSince, jumps = m_jumps, mix = m_doc.stage.surroundings.mix, solo = isolated()] {
+  m_skinWaterSent                           = m_skinWaterVersion;
+  m_drawer.post([this, version, since = m_versionSince, jumps = m_jumps, mix = m_doc.stage.surroundings.mix,
+                 solo = isolated(), water = skinWaterOf(version)] {
     // the version is never changed: it reads here as the UI thread made it; each prop shares with its
     // last flatten what didn't change (its worn items hidden kept apart), its lights at the mix's level,
     // and each set's bounds are kept while it is placed alike: each prop's, which frames and aims at one
     const auto        started = Clock::now();
     detail::DrawStats stats;
     std::shared_ptr<scene::RenderScene> flattened = m_drawCache->flatten(*version, stats, {.isolated = solo, .mix = mix});
-    auto perProp = std::make_shared<const std::map<uint32_t, scene::Bounds>>(m_drawCache->boundsByProp(*flattened));
+    flattened->water = water(*flattened, m_drawCache->materialBases());  // the figures' water, in its materials
+    auto perProp     = std::make_shared<const std::map<uint32_t, scene::Bounds>>(m_drawCache->boundsByProp(*flattened));
     scene::Bounds bounds;
     for(const auto& [id, drawn] : *perProp) {
       bounds.add(drawn.min);
@@ -788,7 +795,9 @@ void Session::openSceneFile(const std::filesystem::path& path) {
                                                                .settleHair = prop.dforce,
                                                                .fileId     = prop.id,
                                                                .animation  = detail::animationOf(prop)});
-      const bool           read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
+      if(prop.kind == io::SceneProp::Kind::Daz)
+        out.rain = prop.rain;  // its skin's rain, as the file has it
+      const bool read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
       if(read && !prop.shown) {
         if(prop.kind == io::SceneProp::Kind::Daz)
           out.kindName = detail::dazKindName(prop.kindName, prop.asset, nullptr);  // by its place alone, not read
@@ -1068,6 +1077,12 @@ std::string Session::save(const std::filesystem::path& path) {
       const doc::Prop* was = m_saved->find(prop.id);
       saved.writesMorphs   = !was || !was->shaping || !(was->shaping->dials == prop.shaping->dials);
       saved.writesPose     = !was || !was->shaping || !(was->shaping->pose == prop.shaping->pose);
+    }
+    // its skin's rain over the record's where it changed since it was opened or saved
+    if(prop.kind == doc::Prop::Kind::Daz && prop.rain) {
+      const doc::Prop* was = m_saved->find(prop.id);
+      saved.rain           = prop.rain;
+      saved.writesRain     = !was || was->rain != prop.rain;
     }
   }
 

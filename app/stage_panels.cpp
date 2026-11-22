@@ -4,6 +4,7 @@
 #include "app/light_presets.hpp"
 #include "app/section.hpp"
 #include "app/sky_controls.hpp"
+#include "app/weather_controls.hpp"
 #include "engine/scene/sun_dial.hpp"
 #include "engine/session/session.hpp"
 
@@ -395,11 +396,9 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
       [now] { return now().environment.background == Background::Color; });
 
   QFormLayout* ground   = addSection(column, tr("Ground"), QStringLiteral("light.ground"));
-  const auto   groundOn = [now] { return now().ground.mode != Ground::Mode::Off; };
-  m_controls.choice(
-      ground, tr("Ground"), tr("A floor under the scene, at its lowest point, that its shadows fall on"),
-      {tr("Floor"), tr("Off")}, [groundOn] { return groundOn() ? 0 : 1; },
-      change([](Surroundings& s, int i) { s.ground.mode = i == 0 ? Ground::Mode::Floor : Ground::Mode::Off; }));
+  const auto   groundOn = [now] { return floorShown(now()); };  // the floor seen: on its own, or under water
+  // what is under the figures, and the water on the floor or over it (app/weather_controls.cpp)
+  addGroundRows(m_controls, ground, now, editLight);
   m_controls.color(
       ground, tr("Colour"), tr("The floor's colour"), [now] { return now().ground.color; },
       change([](Surroundings& s, glm::vec3 c) { s.ground.color = c; }), groundOn);
@@ -459,6 +458,9 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   });
   mix->addRow(QString(), neutral);
   m_controls.onRefresh([neutral, now] { neutral->setEnabled(!now().mix.neutral()); });
+
+  // the haze and the rain in the air (app/weather_controls.cpp)
+  addWeatherSections(m_controls, column, now, editLight);
 
   addReset(column, this, tr("The light as it starts"), [this] {
     m_controls.newGesture();

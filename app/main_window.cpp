@@ -12,6 +12,7 @@
 #include "app/model_exporter.hpp"
 #include "app/morphs_panel.hpp"
 #include "app/notices.hpp"
+#include "app/physics_panel.hpp"
 #include "app/pose_panel.hpp"
 #include "app/preferences.hpp"
 #include "app/render_panel.hpp"
@@ -141,6 +142,7 @@ MainWindow::MainWindow(render::Device& device)
         m_materialPanel->pick(material, std::move(group), std::move(groupName));
       });
   m_animationPanel = new AnimationPanel(*m_session, [this] { m_frameSequence->dialog(); });
+  m_physicsPanel   = new PhysicsPanel(*m_session, [this] { return m_morphsPanel->figure(); });
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("morphs", tr("Morphs"),
                     tr("The selected DAZ figure's dials: its shape, its face, its expressions and the rest"), m_morphsPanel);
@@ -152,6 +154,10 @@ MainWindow::MainWindow(render::Device& device)
                     tr("What the DAZ figure wears: put on from the Library, shown or hidden, its colour, fit, maps, tiling "
                        "and fabric"),
                     m_wardrobePanel);
+  m_sidebar->addTab("physics", tr("Physics"),
+                    tr("What happens to the DAZ figure by itself: rain on its skin, its drops running down as it is posed"),
+                    m_physicsPanel);
+  m_session->setSkinRainListener([this] { m_physicsPanel->refresh(); });
   m_sidebar->addTab("animation", tr("Animation"),
                     tr("What moves in the scene: a model's clips, a DAZ animation on a figure, your keys; play and scrub "
                        "them, and save their frames"),
@@ -429,6 +435,8 @@ void MainWindow::documentChanged() {
     m_posePanel->refresh();
   if(m_wardrobePanel)
     m_wardrobePanel->refresh();
+  if(m_physicsPanel)
+    m_physicsPanel->refresh();
   if(m_library)
     m_library->refreshSelection();  // Put on figure, or Take off once it is worn
   if(m_animationPanel)

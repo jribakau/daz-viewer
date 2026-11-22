@@ -173,6 +173,7 @@ public:
   void stop() {
     m_loads.request_stop();
     m_restyleStop.request_stop();
+    m_rainer.stop();
     m_picker.stop();
     m_drawer.stop();
     m_shaper.stop();
@@ -385,6 +386,24 @@ public:
   /// How many picks have come back: one that met what was selected already is a pick all the same (the
   /// Material tab picks its surface again)
   uint32_t pickCount() const { return m_picks; }
+
+  // ---- rain on the skin (session_rain.cpp)
+  /// What the rain left on a figure's skin at its last pass (the Physics tab's): its beads and tracks, the
+  /// drops that landed, the runs and the drips; and whether a pass is due or under way
+  struct SkinRainStats {
+    int  beads = 0, tracks = 0, landed = 0, runs = 0, dripped = 0;
+    bool busy = false;
+  };
+  /// Prop `id`'s (a DAZ figure's) rain on its skin (doc::Prop::rain): an undo step ("Rain on <name>"; one of
+  /// the same non-empty `kind` as the last joins it as doc::History::record says), and a pass of it once the
+  /// edits pause, on a thread of its own, its water drawn as it lands (scene::simulateRain over the figure as
+  /// drawn: again once its pose, shape, turn or the settings stop changing; not while the timeline plays,
+  /// whose frames the water rides); off dries the skin
+  void setSkinRain(uint32_t id, const scene::SkinRain& rain, std::string kind = {}, doc::History::Merge merge = doc::History::Merge::Window);
+  /// Prop `id`'s rain on its skin as its last pass left it
+  SkinRainStats skinRainStats(uint32_t id) const;
+  /// What to call, on the UI thread, once a pass of the rain on a figure's skin is asked for or lands
+  void setSkinRainListener(std::function<void()> listener) { m_skinRainListener = std::move(listener); }
 
   // ---- materials (session_materials.cpp)
   /// Where a DAZ material preset goes on a figure (applyMaterialPreset)
@@ -1002,6 +1021,19 @@ private:
   std::map<std::pair<uint32_t, std::string>, std::string> m_pickedColours;
   /// Makes the next wear or take-off asked for, unless one is under way
   void startDressing();
+  // the rain on the figures' skin (session_rain.cpp): each figure's, what its last pass was asked for and
+  // what it left; how often the water drawn changed, and as it was last sent to be drawn
+  struct SkinWater;
+  std::map<uint32_t, std::shared_ptr<SkinWater>> m_skinWater;
+  uint64_t                                       m_skinWaterVersion = 0, m_skinWaterSent = 0;
+  std::function<void()>                          m_skinRainListener;
+  /// Asks a pass of each figure's rain whose figure, pose, turn or settings changed since its last (on the
+  /// draw worker, which has its flatten, then the rainer); dries those it no longer rains on
+  void updateSkinRain();
+  /// What the draw of `version` puts with its scene: its figures' water, each in its materials, and what each
+  /// material takes of the rain (RenderScene::water), as m_skinWater has it now
+  std::function<std::shared_ptr<const scene::WaterTables>(const scene::RenderScene&, const std::map<uint32_t, uint32_t>&)> skinWaterOf(
+      const std::shared_ptr<const doc::Scene>& version) const;
   // what the draw worker keeps from one draw to the next (each prop's last flatten): read and written there alone
   std::unique_ptr<detail::DrawCache> m_drawCache;
   // the timeline (session_animation.cpp): where it is, when it last moved on, whether an edit keys what it
@@ -1026,6 +1058,7 @@ private:
   core::Worker m_loader;
   core::Worker m_picker;
   core::Worker m_restyler;  // a DAZ figure's materials made again, beside what the loader reads
+  core::Worker m_rainer;    // the rain on a figure's skin, a pass at a time
 };
 
 }  // namespace fv::session

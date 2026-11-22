@@ -3,6 +3,7 @@
 #include "engine/render/blas_layout.hpp"
 #include "engine/render/memory_budget.hpp"
 #include "engine/render/shaders/strand_settle.h"
+#include "engine/render/weather.hpp"
 #include "engine/scene/scene.hpp"
 
 #include <nvvk/acceleration_structures.hpp>
@@ -201,6 +202,10 @@ public:
   VkDeviceAddress instanceEmitters() const { return m_instanceEmitters.address; }
   /// Its lights' photometric webs (SceneLights::profiles): 0 where none has one
   VkDeviceAddress lightProfiles() const { return m_lightProfiles.address; }
+  /// Where its lamps stand (its lights but the directional ones), which the haze's sphere reaches
+  const std::vector<glm::vec3>& lamps() const { return m_lamps; }
+  /// Its skin's water (RenderScene::water) on the GPU, as the path tracer's weather points at it; none without
+  WaterAddresses water() const;
   /// Its textures' set (scene_textures.hpp)
   VkDescriptorSet textureSet() const;
   /// Its textures, for a scene built after it to take (plan's `reuse`)
@@ -296,8 +301,9 @@ private:
   /// Its own buffers (not those it shares), for a pass over them all; but the settle's scratch, which the
   /// render thread makes and lets go (m_settleScratchBytes)
   auto buffers(this auto& self) {
-    return std::array{&self.m_parts,    &self.m_materials,        &self.m_instances,     &self.m_lights,
-                      &self.m_emitters, &self.m_instanceEmitters, &self.m_lightProfiles, &self.m_tlasScratch};
+    return std::array{&self.m_parts,         &self.m_materials,   &self.m_instances,
+                      &self.m_lights,        &self.m_emitters,    &self.m_instanceEmitters,
+                      &self.m_lightProfiles, &self.m_tlasScratch, &self.m_water};
   }
   /// What the props hidden keep once `made` (none: no version) is made on `drawn` and `before`
   static std::shared_ptr<const Hidden> hiddenOf(const scene::RenderScene& scene,
@@ -322,6 +328,9 @@ private:
   nvvk::Buffer                           m_lights, m_emitters, m_instanceEmitters;
   nvvk::Buffer                           m_lightProfiles;  // the lights' photometric webs (SceneLights::profiles)
   uint32_t                               m_lightCount = 0, m_emitterCount = 0;
+  nvvk::Buffer                           m_water;        // the skin's water (packedWater), where the scene has it
+  PackedWater                            m_waterLayout;  // where its arrays start in it (its bytes let go once copied)
+  std::vector<glm::vec3>                 m_lamps;        // lamps()
   std::shared_ptr<const Textures>        m_textures;
   std::vector<std::shared_ptr<Geometry>> m_geometries;  // its vertex sets, each once
   std::vector<std::shared_ptr<Blas>>     m_blases;      // its BLASes but the settling hair's, each once

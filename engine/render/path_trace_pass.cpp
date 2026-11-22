@@ -57,7 +57,8 @@ static_assert(offsetof(shaderio::PathFrame, pixelAngle) == 304);
 static_assert(offsetof(shaderio::PathFrame, lights) == 336);
 static_assert(offsetof(shaderio::PathFrame, pixelTimes) == 376);
 static_assert(offsetof(shaderio::PathFrame, sky) == 400);
-static_assert(sizeof(shaderio::PathFrame) == 408);
+static_assert(offsetof(shaderio::PathFrame, weather) == 408);
+static_assert(sizeof(shaderio::PathFrame) == 416);
 static_assert(sizeof(shaderio::PathTracePush) == 24);
 
 }  // namespace
