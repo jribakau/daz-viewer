@@ -434,16 +434,17 @@ struct GpuScene::Geometry {
   VkDeviceAddress normals() const { return hasNormals ? buffer.address + normalsAt : 0; }
   VkDeviceAddress texCoords() const { return still->hasTexCoords ? still->buffer.address + still->texCoordsAt : 0; }
   VkDeviceAddress tangents() const { return hasTangents ? buffer.address + tangentsAt : 0; }
+  VkDeviceAddress colors() const { return hasColors ? buffer.address + colorsAt : 0; }
   VkDeviceAddress indices(uint32_t list) const { return still->buffer.address + still->lists[list].offset; }
 
   nvvk::ResourceAllocator*             alloc = nullptr;
   std::weak_ptr<const scene::Vertices> source;
   const scene::Vertices*               key = nullptr;
-  nvvk::Buffer                         buffer;  // what moves: its positions, normals and tangents
+  nvvk::Buffer                         buffer;  // what moves: its positions, normals and tangents, and its colours
   VkDeviceSize                         bytes       = 0;
   uint32_t                             vertexCount = 0;
-  VkDeviceSize                         normalsAt = 0, tangentsAt = 0;
-  bool                                 hasNormals = false, hasTangents = false;
+  VkDeviceSize                         normalsAt = 0, tangentsAt = 0, colorsAt = 0;
+  bool                                 hasNormals = false, hasTangents = false, hasColors = false;
   std::shared_ptr<Still>               still;
   bool                                 newStill = false;  // made for it, not shared: uploaded with it
 };
@@ -891,6 +892,7 @@ std::string GpuScene::plan(const Device&                   device,
                            bool                            polish,
                            std::shared_ptr<const Hidden>   hidden) {
   destroy();
+  m_world = scene.world;  // the planet it stands on, for the frames that draw it
   if(drawn && drawn->empty())
     drawn.reset();
   // the vertex sets the version drawn has, and those the props hidden kept, by their objects: checked when
@@ -1056,6 +1058,7 @@ std::string GpuScene::plan(const Device&                   device,
       };
       section(set.normals.size(), sizeof(glm::vec3), geometry->normalsAt, geometry->hasNormals);
       section(set.tangents.size(), sizeof(glm::vec4), geometry->tangentsAt, geometry->hasTangents);
+      section(set.colors.size(), sizeof(uint32_t), geometry->colorsAt, geometry->hasColors);
       geometry->bytes = end;
       need.buffers += end;
       m_stats.uploadedBytes += end;
@@ -1557,6 +1560,7 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
                      .normals       = geometry.normals(),
                      .texCoords     = geometry.texCoords(),
                      .tangents      = geometry.tangents(),
+                     .colors        = geometry.colors(),
                      .indices       = geometry.indices(pending.listOf[p]),
                      .material      = scene.parts[p].material,
                      .emitterOffset = lights.entryEmitters[e],
@@ -1649,6 +1653,8 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
       uploads.push_back({buffer, geometry.normalsAt, bytesOf(set.normals)});
     if(geometry.hasTangents)
       uploads.push_back({buffer, geometry.tangentsAt, bytesOf(set.tangents)});
+    if(geometry.hasColors)
+      uploads.push_back({buffer, geometry.colorsAt, bytesOf(set.colors)});
     if(!geometry.newStill)
       continue;  // what doesn't move is a geometry before's
     const Geometry::Still& still = *geometry.still;

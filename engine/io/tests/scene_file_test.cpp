@@ -535,11 +535,13 @@ fv::io::SceneSave saveOf(const fv::io::SceneFile& file, fv::scene::Stage from = 
   file.surroundings.applyTo(from.surroundings);
   if(file.view)
     from.view = *file.view;
+  from.backdrop = file.backdrop;
   return {.original        = file.json,
           .stage           = from,
           .wasLook         = from.look,
           .wasSurroundings = from.surroundings,
           .wasView         = file.view ? std::optional(from.view) : std::nullopt,
+          .wasBackdrop     = from.backdrop,
           .props           = file.props};
 }
 

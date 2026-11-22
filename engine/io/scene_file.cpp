@@ -3,6 +3,7 @@
 #include "engine/core/mapped_file.hpp"
 #include "engine/io/pose_names.hpp"
 #include "engine/io/scene_animation_json.hpp"
+#include "engine/io/scene_backdrop.hpp"
 #include "engine/io/scene_materials.hpp"
 #include "engine/io/scene_props.hpp"
 #include "engine/io/scene_worn.hpp"
@@ -520,12 +521,11 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
   }
 }
 
-void noteTheRest(const Json& file, SceneFile& out) {
-  // a backdrop of no kind, or "none", is nothing to draw
-  if(const Json* backdrop = member(file, "backdrop")) {
-    if(const std::string kind = stringOf(member(*backdrop, "kind")); !kind.empty() && kind != "none")
-      out.notes.push_back(std::format("its backdrop ({}) isn't drawn yet", kind));
-  }
+void noteTheRest(SceneFile& out) {
+  // land planted with the downloaded plants: the plants' to draw
+  if(out.backdrop.kind == scene::Backdrop::Kind::Meadow || out.backdrop.kind == scene::Backdrop::Kind::Forest)
+    out.notes.push_back(std::format("its backdrop ({}) is planted land, which isn't drawn yet",
+                                    out.backdrop.kind == scene::Backdrop::Kind::Meadow ? "a meadow" : "a forest"));
 }
 
 // ---- Writing: each part beside where it is read, under the same keys
@@ -869,6 +869,7 @@ Json sceneJson(const SceneSave& save) {
   writeSurroundings(save.stage.surroundings, save.wasSurroundings ? &*save.wasSurroundings : nullptr, file);
   props::writeMix(save.stage.surroundings.mix, save.wasSurroundings ? &save.wasSurroundings->mix : nullptr, file);
   writeLook(save.stage.look, save.wasLook ? &*save.wasLook : nullptr, file);
+  backdrop::write(save.stage.backdrop, save.wasBackdrop ? &*save.wasBackdrop : nullptr, file);
   animation::writePlayback(save.playback.get(), file);
   if(save.subdivision)
     file["subdivision"] = *save.subdivision;
@@ -938,7 +939,8 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
   readProps(json, folder, out);
   animation::readPlayback(json, out);
   readActiveCamera(json, out);
-  noteTheRest(json, out);
+  out.backdrop = backdrop::read(json);
+  noteTheRest(out);
   out.json = std::make_shared<const SceneJson>(SceneJson{std::move(json)});
   return out;
 }

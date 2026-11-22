@@ -4,6 +4,7 @@
 #include "engine/render/memory_budget.hpp"
 #include "engine/render/shaders/strand_settle.h"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/world_draw.hpp"
 
 #include <nvvk/acceleration_structures.hpp>
 #include <nvvk/resource_allocator.hpp>
@@ -203,6 +204,8 @@ public:
   VkDeviceAddress lightProfiles() const { return m_lightProfiles.address; }
   /// Its textures' set (scene_textures.hpp)
   VkDescriptorSet textureSet() const;
+  /// The planet it stands on (scene::RenderScene::world): what the frames draw of it beyond its parts; none
+  const std::shared_ptr<const scene::WorldDraw>& world() const { return m_world; }
   /// Its textures, for a scene built after it to take (plan's `reuse`)
   std::shared_ptr<const Textures> textures() const { return m_textures; }
   /// The GPU memory its textures hold, bytes (shared with the scenes that take them)
@@ -333,16 +336,17 @@ private:
   nvvk::Buffer                         m_tlasScratch;    // its TLAS's builds', kept: small
   nvvk::Buffer                         m_settleScratch;  // its settling BLASes' builds', until settled
   /// m_settleScratch's bytes, which the build thread counts (countMemory) while the render thread moves it
-  std::atomic<uint64_t>     m_settleScratchBytes{0};
-  bool                      m_tlasBuilt        = false;
-  VkDeviceSize              m_scratchAlignment = 0;  // what an AS build's scratch must be aligned to
-  std::shared_ptr<Settle>   m_settle;
-  std::shared_ptr<Measures> m_measures;
-  std::unique_ptr<Pending>  m_pending;
-  std::shared_ptr<Replaced> m_replaced;
-  HitOwners                 m_hitOwners;  // each instance's geometries' owners, for a pick
-  Stats                     m_stats;
-  Change                    m_change;
+  std::atomic<uint64_t>                   m_settleScratchBytes{0};
+  bool                                    m_tlasBuilt        = false;
+  VkDeviceSize                            m_scratchAlignment = 0;  // what an AS build's scratch must be aligned to
+  std::shared_ptr<Settle>                 m_settle;
+  std::shared_ptr<Measures>               m_measures;
+  std::unique_ptr<Pending>                m_pending;
+  std::shared_ptr<Replaced>               m_replaced;
+  HitOwners                               m_hitOwners;  // each instance's geometries' owners, for a pick
+  std::shared_ptr<const scene::WorldDraw> m_world;      // its scene's planet
+  Stats                                   m_stats;
+  Change                                  m_change;
 };
 
 }  // namespace fv::render

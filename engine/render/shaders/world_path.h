@@ -1,0 +1,154 @@
+// A path through a planet's water and under its sky (path_trace.slang's tracePath, the old renderer's
+// gltf_pathtrace.slang and pathtrace_functions.h.slang groundWaterInScatter): where the path is, in the
+// air or in which water, what a crossing of the water's surface does to it, the light the water scatters
+// toward it on its way, what a shadow ray keeps through the water, and the bodies it sees where it leaves
+// the scene. Slang alone: it reads the path tracer's light samples and shadow rays, and is included after
+// them.
+#ifndef FV_WORLD_PATH_H
+#define FV_WORLD_PATH_H
+
+#include "world_sea.h"
+#include "world_sky.h"
+
+bool worldOn(PathFrame frame) {
+  return worldHasSea(frame.world);
+}
+
+bool pathInWater() {
+  return g_pathWater > 0.5 * kNoWorldWater;
+}
+
+/// The sun's disk's angular radius, radians: from 1 - cos of it (PathFrame::toSun's w)
+float sunAngularRadius(PathFrame frame) {
+  return acos(saturate(1.0 - frame.toSun.w));
+}
+
+/// The water a path from the eye at `eye` starts in: a lake's or a river's the eye is in (the CPU's,
+/// GpuWorld::sea's w: no sphere says where a lake is), the sea under its sphere, else none
+float worldEyeWater(PathFrame frame, float3 eye) {
+  if(!worldOn(frame))
+    return kNoWorldWater;
+  if(frame.world.sea.w > 0.5 * kNoWorldWater)
+    return frame.world.sea.w;
+  return seaUnder(worldSeaAt(frame.world, 0.0), eye) ? 0.0 : kNoWorldWater;
+}
+
+/// What a shadow ray from `origin` along `direction`, `tMax` long, keeps of its light through the water it
+/// crosses: the path's water (the sea's sphere, or grown to a lake's level), its Fresnel share and its
+/// extinction, the caustic over a point under it (seaShadowTransmittance). The lakes' and rivers' meshes
+/// let it through (no opacity of their own): their water is this.
+float3 worldShadowWater(PathFrame frame, float3 origin, float3 direction, float tMax) {
+  if(!worldOn(frame))
+    return float3(1.0);
+  const float level = pathInWater() ? max(g_pathWater, 0.0) : 0.0;
+  return seaShadowTransmittance(worldSeaAt(frame.world, level), origin, direction, tMax);
+}
+
+/// The light the water scatters toward a ray along its segment under the surface, from `origin` along
+/// `dir` (unit), `length` long (kRayFar: no floor under it): its single scattering (seaScattered), from one
+/// point drawn along the segment by its least extinction and a light sample there of the sun and of the
+/// environment, each with its shadow ray, which crosses the surface as every one does (worldShadowWater).
+/// Per unit of the path's throughput, which the segment's extinction is charged to apart from this. The
+/// ray's cone is `coneWidth` across where it starts.
+float3 worldWaterInScatter(PathFrame frame, float3 origin, float3 dir, float length, float coneWidth, inout uint seed) {
+  const float3 sigmaT  = kSeaExtinction;
+  const float  sigmaLo = min(sigmaT.x, min(sigmaT.y, sigmaT.z));
+  // the point, drawn as exp(-sigmaLo t) over [0, length): every channel's weight then at most its
+  // scattering over sigmaLo
+  const float span = length < kRayFar ? 1.0 - exp(-sigmaLo * length) : 1.0;
+  if(!(span > 0.0))
+    return float3(0.0);
+  const float t   = -log(max(1.0 - rand(seed) * span, 1e-30)) / sigmaLo;
+  const float pdf = sigmaLo * exp(-sigmaLo * t) / span;
+  if(!(pdf > 0.0))
+    return float3(0.0);
+  const float3 pos   = origin + dir * t;
+  const float  cone  = coneWidth + frame.pixelAngle * t;
+  float3       light = float3(0.0);
+  if(sunOn(frame)) {
+    float3       toLight;
+    float        lightPdf;
+    const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), toLight, lightPdf);
+    const float3 given    = lightPdf == DIRAC ? radiance : radiance / lightPdf;
+    const float  seen     = visibility(frame, pos, toLight, kRayFar, cone, seed);
+    if(seen > 0.0)
+      light += given * seen * worldShadowWater(frame, pos, toLight, kRayFar) * seaScattered(dot(dir, toLight))
+               * worldSunThrough(frame.world, pos, toLight, sunAngularRadius(frame));
+  }
+  if(environmentLights(frame)) {
+    float3       toLight;
+    float        lightPdf;
+    const float3 radiance = sampleEnvironment(frame, rand3(seed), toLight, lightPdf);
+    const float  seen     = lightPdf > 0.0 ? visibility(frame, pos, toLight, kRayFar, cone, seed) : 0.0;
+    if(seen > 0.0)
+      light += radiance / lightPdf * seen * worldShadowWater(frame, pos, toLight, kRayFar) * seaScattered(dot(dir, toLight));
+  }
+  return exp(-sigmaT * t) / pdf * light;
+}
+
+/// A slope drawn from a Gaussian of `variance` per axis (Box-Muller): what a footprint averages out of the
+/// waves, drawn a sample at a time, so a far sea's glitter averages as a rough surface does
+float2 worldSlopeDraw(float variance, inout uint seed) {
+  const float r   = sqrt(-2.0 * log(max(rand(seed), 1e-30)) * variance);
+  const float phi = M_TWO_PI * rand(seed);
+  return float2(r * cos(phi), r * sin(phi));
+}
+
+/// A path's ray `ray` meets the surface of the planet's water at `hit` (Hit::water: the sea's sphere, or a
+/// lake's or a river's mesh at `hit.waterLevel`): it reflects or refracts there, by the share the water's
+/// surface reflects (Fresnel's, through the waves' normal and a slope drawn from what the footprint
+/// averages out), and is then in the water or in the air (g_pathWater). A smooth interface: what it sends
+/// on is an impulse, its weight 1, as a mirror's. A reflection or a refraction the tilted normal would
+/// send to the wrong side of the surface is kept on its side, as the old renderer's faceSided.
+void worldWaterCross(PathFrame frame, Hit hit, inout RayDesc ray, inout uint seed) {
+  const float      level     = hit.water == kHitSea ? 0.0 : hit.waterLevel;
+  const Sea        sea       = worldSeaAt(frame.world, level);
+  const float3     up        = seaUp(sea, hit.pos);
+  const bool       fromAbove = dot(ray.Direction, up) < 0.0;
+  const float      footprint = hit.coneWidth / max(abs(dot(ray.Direction, up)), kMinFootprintCos);
+  const SeaSurface surface   = seaSurfaceAt(sea, hit.pos, footprint);
+  float3           normal    = surface.up;
+  if(surface.variance > 0.0) {
+    float3 along, across;
+    orthonormalBasis(normal, along, across);
+    const float2 slope = worldSlopeDraw(surface.variance, seed);
+    normal             = normalize(normal - along * slope.x - across * slope.y);
+  }
+  float3 facing = fromAbove ? normal : -normal;  // toward the ray's side
+  if(dot(ray.Direction, facing) >= 0.0)
+    facing = fromAbove ? up : -up;  // a slope steeper than the ray: the level surface's
+  const float n1    = fromAbove ? 1.0 : kWaterIor;
+  const float n2    = fromAbove ? kWaterIor : 1.0;
+  const float share = seaFresnel(dot(-ray.Direction, facing), n1, n2);  // 1 past the critical angle
+  const bool  back  = rand(seed) < share;
+  float3      dir   = back ? reflect(ray.Direction, facing) : refract(ray.Direction, facing, n1 / n2);
+  // kept to its side of the level surface: a reflection on the ray's, a refraction through it
+  const float3 side = fromAbove ? up : -up;
+  if((back && dot(dir, side) < 0.0) || (!back && dot(dir, side) > 0.0))
+    dir -= 2.0 * side * dot(dir, side);
+  if(!back)
+    g_pathWater = fromAbove ? level : kNoWorldWater;
+  ray.Origin    = leaveSurface(hit.pos, back ? side : -side);
+  ray.Direction = normalize(dir);
+}
+
+/// What a ray from `origin` along `dir` that leaves the scene sees beyond it: one of the planet's other
+/// bodies, lit by the sun, where it meets one, else `sky` (what it saw of the environment)
+float3 worldSkyBehind(PathFrame frame, float3 origin, float3 dir, float3 sky) {
+  if(!worldOn(frame) || frame.world.bodyCount == 0u)
+    return sky;
+  const BodyAlong met = worldBodyAlong(frame.world, origin, dir, kRayFar);
+  if(met.body < 0)
+    return sky;
+  const float3 sunlight = sunOn(frame) ? frame.sunIrradiance.rgb : float3(0.0);
+  return worldBodyRadiance(frame.world, met.body, origin, dir, met.t, frame.toSun.xyz, sunAngularRadius(frame)) * sunlight;
+}
+
+/// The air between a ray's origin and what it met `t` along it, `air` metres of it a metre of the land
+/// (GpuWorld::waterWay's w): what gets through of the light from there and what the air scatters toward the
+/// ray on the way, the physical sky's aerial perspective. Under an environment that is no sky, the air
+/// isn't modelled (an image has whatever haze the photographer stood in; the old renderer's rule): the light
+/// goes on as it is. The physical sky's to fill.
+void worldAir(PathFrame frame, float3 origin, float3 dir, float t, inout float3 throughput, inout float3 sample) {}
+
+#endif

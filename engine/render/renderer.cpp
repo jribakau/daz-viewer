@@ -366,8 +366,8 @@ void Renderer::setStage(const scene::Stage& stage) {
   // the look only develops the light; a view moved is motion the network follows, and light changed
   // it follows as it would a light moving: a drag of the sun or the environment would otherwise start
   // it over every frame (the old renderer's: lighting restarted the still, not the network)
-  if(stage.surroundings != m_stage.surroundings || stage.view != m_stage.view)
-    lightChanged(false);
+  if(stage.surroundings != m_stage.surroundings || stage.view != m_stage.view || !(stage.backdrop == m_stage.backdrop))
+    lightChanged(false);  // (a planet's sea and bodies are the backdrop's)
   // but a mode whose rays take the exposure (Wire's lines, a check's background) traces it again, as the
   // light moving would
   else if(tracesExposure(displayDrawn())
@@ -577,8 +577,16 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
     m_viewAspect = float(extent.width) / float(extent.height);
   // the gap since the last frame, which the still's samples a frame are paced by
   const auto began = std::chrono::steady_clock::now();
-  if(m_lastFrameBegan != std::chrono::steady_clock::time_point{})
+  const bool paced = m_lastFrameBegan != std::chrono::steady_clock::time_point{};
+  if(paced)
     m_pace.frameBegan(std::chrono::duration<double, std::milli>(began - m_lastFrameBegan).count());
+  // a planet's water in a wind: its waves travel, and the view stays a moving one (the old renderer's: the
+  // still refines once the wind is 0)
+  if(WorldFrame::moves(m_stage.backdrop, hasScene() ? m_scene->world().get() : nullptr) && !m_stillOnly) {
+    if(paced)
+      m_worldFrame.advance(std::chrono::duration<double>(began - m_lastFrameBegan).count());
+    lightChanged(false);
+  }
   m_lastFrameBegan = began;
   if(m_settings.keepDrawing && !m_stillOnly)
     lightChanged(false);  // as though the view moved this frame: the moving view's frames, to time them
@@ -1149,10 +1157,12 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       env.background == Background::Blurred && hasImage ? environmentBlur(env.blur, image.width(), image.height()) : 0.0f;
   // the ground: at the scene's lowest point, fading out over `fade` scene radii about its centre; with
   // no scene, at 0 and endless, as the app's empty stage
-  const bool      hasScene  = this->hasScene();
-  const bool      hasGround = ground.mode != scene::Ground::Mode::Off;
-  const glm::vec3 centre    = hasScene ? m_sceneBounds.center() : glm::vec3(0.0f);
-  const float     height    = hasScene ? m_sceneBounds.min.y : 0.0f;
+  const bool hasScene = this->hasScene();
+  // (a planet's own ground takes the floor's place)
+  const scene::WorldDraw* world     = hasScene && m_stage.backdrop.isPlanet() ? m_scene->world().get() : nullptr;
+  const bool              hasGround = ground.mode != scene::Ground::Mode::Off && !world;
+  const glm::vec3         centre    = hasScene ? m_sceneBounds.center() : glm::vec3(0.0f);
+  const float             height    = hasScene ? m_sceneBounds.min.y : 0.0f;
   const float fadeRadius = hasScene && ground.fade > 0.0f ? std::max(m_sceneBounds.radius(), kMinSceneRadius) * ground.fade : 0.0f;
   // the sun's disk as 1 - cos of its half angle, as 2 sin^2 of half that, which keeps a small disk's
   const float halfSin     = std::sin(0.5f * sun.halfAngle());
@@ -1206,6 +1216,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .pixelTimeSlots = PixelTimeSums::kSlots,
       .wireScale      = 1.0f / std::max(m_stage.look.toneMapExposure(), kLeastWireExposure),
       .flatExposure   = m_stage.look.exposure,
+      .world          = m_worldFrame.frame(m_stage.backdrop, world, sun, ray.eye),
   };
 }
 

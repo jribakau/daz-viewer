@@ -38,6 +38,12 @@ float LightProfile::solidAngle() const {
   return float(2.0 * std::numbers::pi * sum);
 }
 
+uint32_t packColor(const glm::vec4& linear) {
+  constexpr float kSteps = 255.0f;
+  const glm::vec4 held   = glm::clamp(linear, 0.0f, 1.0f) * kSteps + 0.5f;
+  return uint32_t(held.x) | uint32_t(held.y) << 8u | uint32_t(held.z) << 16u | uint32_t(held.w) << 24u;
+}
+
 Bounds RenderScene::bounds() const {
   Bounds bounds;
   // a vertex set the parts of a mesh share is added once for each transform it is placed at, not once
@@ -85,6 +91,8 @@ std::string RenderScene::firstProblem(const std::function<bool(size_t set)>& che
                          set.positions.size());
     if(!set.tangents.empty() && set.tangents.size() != set.positions.size())
       return std::format("vertex set {} has {} tangents for {} positions", i, set.tangents.size(), set.positions.size());
+    if(!set.colors.empty() && set.colors.size() != set.positions.size())
+      return std::format("vertex set {} has {} colours for {} positions", i, set.colors.size(), set.positions.size());
   }
   for(size_t i = 0; i < images.size(); ++i)
     if(!images[i] || images[i]->levels.empty() || images[i]->width == 0 || images[i]->height == 0)

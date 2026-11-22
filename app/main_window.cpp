@@ -23,6 +23,7 @@
 #include "app/viewport_overlays.hpp"
 #include "app/viewport_widget.hpp"
 #include "app/wardrobe_panel.hpp"
+#include "app/world_panel.hpp"
 #include "engine/daz/editable.hpp"
 #include "engine/daz/pose.hpp"
 #include "engine/io/pose_names.hpp"
@@ -127,6 +128,7 @@ MainWindow::MainWindow(render::Device& device)
   m_renderPanel =
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
   m_lightPanel  = new LightPanel(*m_session);
+  m_worldPanel  = new WorldPanel(*m_session, [this](const QString& said) { m_notices->notify(said); });
   m_cameraPanel = new CameraPanel(*m_session);
   m_materialPanel =
       new MaterialPanel(*m_session, [this](const QString& text) { m_library->showMaterials(text); }, contentLibrary());
@@ -166,6 +168,11 @@ MainWindow::MainWindow(render::Device& device)
   });
   m_sidebar->addTab("light", tr("Light"),
                     tr("What lights the scene: the environment, the sun, the background and ground"), m_lightPanel);
+  m_sidebar->addTab("world", tr("World"),
+                    tr("What stands round the scene out to the horizon: a small planet under it, its sea, its bodies, its "
+                       "map"),
+                    m_worldPanel);
+  m_session->setPlanetListener([this] { m_worldPanel->planetChanged(); });
   m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
   m_sidebar->addTab("material", tr("Material"),
                     tr("The selected figure's or prop's surfaces: click one in the viewport to pick it"), m_materialPanel);
@@ -173,6 +180,7 @@ MainWindow::MainWindow(render::Device& device)
   // a scene file sets the light, the look and the view: the tabs show them
   m_session->setStageListener([this] {
     m_lightPanel->refresh();
+    m_worldPanel->refresh();
     m_cameraPanel->refresh();
   });
   m_session->setDocumentListener([this] { documentChanged(); });

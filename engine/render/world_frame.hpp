@@ -1,0 +1,58 @@
+#pragma once
+
+#include "engine/render/shaders/world_io.h"
+#include "engine/scene/backdrop.hpp"
+#include "engine/scene/surroundings.hpp"
+#include "engine/scene/world_draw.hpp"
+
+#include <glm/glm.hpp>
+
+#include <array>
+#include <vector>
+
+namespace fv::render {
+
+/// A planet's part of a frame (shaderio::GpuWorld): its sea's sphere and how it runs, the water the eye is
+/// in, its lakes' material, and the bodies in its sky where the figures see them, with what lights their
+/// dark sides (world/body_light.hpp, summed again only when the sun or the bodies move). The render
+/// thread's.
+class WorldFrame {
+public:
+  /// The water's clock wraps round after this long, seconds, so a float keeps its time fine (once a wrap the
+  /// waves are others from one frame to the next: the old renderer's kWaterClockWrap)
+  static constexpr double kClockWrap = 1024.0;
+  /// The eye's water is looked up again once it has gone this far, metres: a hand's breadth
+  static constexpr float kEyeStep = 0.1f;
+  /// How finely a body's face is summed for the light on the others' dark sides: steps across it
+  static constexpr int kFaceSteps = 6;
+
+  /// Whether the water moves: a planet stands under the scene and the wind blows over it
+  static bool moves(const scene::Backdrop& backdrop, const scene::WorldDraw* world);
+  /// The water's moment goes on by `seconds` (a frame's, while it moves)
+  void advance(double seconds);
+  /// What a frame draws of the planet `world` (none: no planet) the backdrop `backdrop` describes, lit by
+  /// `sun`, seen from `eye`
+  shaderio::GpuWorld frame(const scene::Backdrop& backdrop, const scene::WorldDraw* world, const scene::Sun& sun, const glm::vec3& eye);
+
+private:
+  /// What the bodies' light was last summed for
+  struct Summed {
+    std::vector<scene::BackdropBody> bodies;
+    glm::vec3                        toSun{0.0f};
+    float                            sunRadius = 0.0f;
+    glm::dvec3                       centre{0.0};
+    double                           radius = 0.0;
+    glm::vec3                        albedo{0.0f};
+    bool                             operator==(const Summed&) const = default;
+  };
+
+  double                                                                 m_seconds = 0.0;
+  Summed                                                                 m_summed;
+  bool                                                                   m_hasSummed = false;
+  std::array<glm::vec4, shaderio::kWorldBodies * shaderio::kWorldBodies> m_fill{};
+  glm::vec3                                                              m_eyeFor{1.0e30f};
+  const scene::WorldDraw*                                                m_eyeWorld = nullptr;
+  float                                                                  m_eyeWater = shaderio::kNoWorldWater;
+};
+
+}  // namespace fv::render

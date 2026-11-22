@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/render/world_frame.hpp"
 #include "engine/render/after_frame.hpp"
 #include "engine/render/develop_pass.hpp"
 #include "engine/render/display_mode.hpp"
@@ -277,12 +278,14 @@ private:
   std::vector<std::shared_ptr<void>>   m_retiring;  // replaced in the frame being recorded, until it is submitted
   /// The settled hair's compaction, once the frame its settle ended in is done (and again each frame until
   /// its answers are in)
-  AfterFrame     m_compaction;
-  scene::Bounds  m_sceneBounds;
-  scene::Stage   m_stage;
-  scene::Framing m_framing;
-  RenderSettings m_settings;           ///< as setSettings was given them, within their ranges
-  float          m_viewAspect = 0.0f;  // this frame's width over height
+  AfterFrame    m_compaction;
+  scene::Bounds m_sceneBounds;
+  /// A planet's part of the frames: its water's clock, the bodies' light summed, the eye's water (pathFrame's)
+  mutable WorldFrame m_worldFrame;
+  scene::Stage       m_stage;
+  scene::Framing     m_framing;
+  RenderSettings     m_settings;           ///< as setSettings was given them, within their ranges
+  float              m_viewAspect = 0.0f;  // this frame's width over height
 
   StrandSettlePass m_strandSettle;
   double           m_settledSeconds = 0.0;    ///< how long the scene's strand hair has settled, of kSettleSeconds

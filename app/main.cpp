@@ -8,6 +8,7 @@
 #include "app/image_render.hpp"
 #include "app/image_saver.hpp"
 #include "app/main_window.hpp"
+#include "app/world_panel.hpp"
 #include "app/model_exporter.hpp"
 #include "app/preferences.hpp"
 #include "app/turntable.hpp"
@@ -142,6 +143,10 @@ int main(int argc, char* argv[]) {
                                    "the camera and orbit it (moving it), lift the lamps by the light mix, lock the camera and "
                                    "orbit again (holding it), go back to the free view and undo it all, each said in the log; "
                                    "the markers are drawn meanwhile.");
+  const QCommandLineOption worldRun("world",
+                                    "Once the scene opened stands on a planet (World > Backdrop > Planet; samples/00.fvscene's), "
+                                    "list Go to's places, go to the furthest and back, draw its map, add a body and take it "
+                                    "off and calm its sea, each said in the log with how the planet was made and drawn.");
   const QCommandLineOption play("play",
                                 "Play what moves in the scene opened (a model's clip, a DAZ animation, keys) for the run, "
                                 "and say in the log, as the window closes, how many of its frames were drawn a second.");
@@ -170,7 +175,7 @@ int main(int argc, char* argv[]) {
   parser.addOptions({validation, smoke,   sceneFile,   saveImage,      timeEdit, pickAt,    addDaz,
                      library,    dial,    pose,        materialPreset, wear,     exportGlb, stats,
                      grid,       readout, turntable,   dragSteps,      display,  cameras,   play,
-                     animation,  frames,  renderImage, renderSize});
+                     animation,  frames,  renderImage, renderSize,     worldRun});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -282,6 +287,8 @@ int main(int argc, char* argv[]) {
       window.wearWhenDrawn(parser.value(wear));
     if(parser.isSet(cameras))
       window.camerasWhenDrawn();
+    if(parser.isSet(worldRun))
+      window.worldPanel().exerciseWhenReady();
     if(parser.isSet(animation))
       window.animationPanel().putAnimationWhenDrawn(parser.value(animation));
     if(parser.isSet(frames))

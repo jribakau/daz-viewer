@@ -11,6 +11,7 @@
 #include "engine/scene/transform.hpp"
 #include "engine/session/gizmo_options.hpp"
 #include "engine/session/orbit_camera.hpp"
+#include "engine/world/planet.hpp"
 
 #include <glm/glm.hpp>
 
@@ -50,6 +51,8 @@ class GizmoDrag;
 namespace detail {
 class DrawCache;
 struct DrawStats;
+class Planet;
+struct PlanetMade;
 }  // namespace detail
 
 /// What a session draws its document with: the window's viewport (render::Viewport, through the
@@ -171,6 +174,7 @@ public:
   /// Waits for the file being read; what it would still bring in is dropped
   /// Stops what the loaders are doing (an import stops where it next looks) and joins them
   void stop() {
+    stopPlanet();
     m_loads.request_stop();
     m_restyleStop.request_stop();
     m_picker.stop();
@@ -317,6 +321,47 @@ public:
   void setSurroundings(const scene::Surroundings& surroundings);
   /// The view's lens: the camera stays where it stands, and its field follows
   void setLens(const scene::Lens& lens);
+
+  // ---- the backdrop (session_world.cpp)
+  /// What stands round the scene (the World tab): into the document's stage, and drawn, as the
+  /// surroundings are. A planet is made on a worker of its own (its base map is a second or more), the one
+  /// being made stopped when another is asked for, and only what changed made again: its waves, wind, air
+  /// and bodies are the stage's to draw; its seed, radius, sea, hills or file make another; how far round
+  /// the figures it is level (as far as the scene's props reach) its quads alone. Its ground is then
+  /// streamed for the eye there, each cut drawn with the document's scene; until the first is, the scene
+  /// stands as it did. A planet file's seed, radius, sea and hills come back into the backdrop once read.
+  void setBackdrop(const scene::Backdrop& backdrop);
+  /// Where the planet files an author made are (resources/planets: <id>.json each, a backdrop's `planet`)
+  void                         setPlanetsFolder(std::filesystem::path folder);
+  const std::filesystem::path& planetsFolder() const { return m_planetsFolder; }
+  /// The planet under the scene, as the World tab says it
+  struct PlanetInfo {
+    enum class Stand : uint8_t {
+      Off,     ///< none asked for
+      Making,  ///< being made, or its first cut
+      Ready,   ///< drawn
+    };
+    Stand       stand    = Stand::Off;
+    double      makeMs   = 0.0;  ///< the last planet's, its base map and site
+    double      radiusKm = 0.0;
+    glm::dvec2  site{0.0};      ///< where the figures stand on it, latitude and longitude
+    std::string name;           ///< its planet file's; empty for a seed's own
+    uint32_t    quads     = 0;  ///< of the cut drawn
+    uint64_t    triangles = 0;
+    uint64_t    meshBytes = 0;  ///< the cut's meshes, as uploaded
+    std::string error;          ///< why its planet file couldn't be read
+  };
+  PlanetInfo planet() const;
+  /// What to call, on the UI thread, once the planet's state has changed (made, a cut drawn, gone)
+  void setPlanetListener(std::function<void()> listener) { m_planetListener = std::move(listener); }
+  /// Draws the planet's map of `view` off the UI thread; `done` gets it on the UI thread, unless another
+  /// is asked for first
+  void drawPlanetMap(const world::ChartView& view, std::function<void(world::PlanetMap)> done);
+  /// Lists Go to's places (world::goToSpots) off the UI thread; `done` gets them on the UI thread
+  void listPlanetSpots(std::function<void(std::vector<world::Spot>)> done);
+  /// Moves the view to `spot` (world::goToView): a move of the camera, as a standard view is, its
+  /// horizon the planet's there
+  void goToSpot(const world::Spot& spot);
   /// How DAZ assets are read (the app's Preferences)
   struct Loading {
     /// The widest a texture is kept, pixels (daz::LoadOptions::maxTextureSize): a larger one keeps its
@@ -650,9 +695,27 @@ private:
     std::optional<scene::Look>         look;
     std::optional<scene::Surroundings> surroundings;
     std::optional<scene::CameraView>   view;
+    std::optional<scene::Backdrop>     backdrop;
     RecordIds                          ids;          // its records' ids, and those given since
     std::optional<int>                 subdivision;  // the level the file says its figures are at
   };
+
+  // the planet (session_world.cpp)
+  /// Asks the planet for what the document's backdrop stands on, the eye there
+  void planetWanted();
+  void planetMade(const detail::PlanetMade& made);
+  void planetCutChanged();
+  /// How far round the figures the planet is level: as far as the props drawn reach over the floor
+  double planetClearing() const;
+  /// Adds the planet's cut to a scene to draw, on its floor (the bounds' lowest point)
+  void addPlanet(scene::RenderScene& scene, const scene::Bounds& bounds);
+  /// Whether the planet's cut changed since it was drawn
+  bool planetStale() const;
+  /// The view moved: the planet's ground follows it
+  void planetFollows();
+  /// A scene was drawn: the planet is level as far as its props reach
+  void planetScened();
+  void stopPlanet();
 
   void openModel(const std::filesystem::path& path);
   void openSceneFile(const std::filesystem::path& path);
@@ -992,6 +1055,13 @@ private:
   // the figures' DAZ animations a scene file named, each read or being read: done, or the loads it was
   // asked for in (read again if those were stopped while the document stayed)
   std::map<std::shared_ptr<const doc::FigureAnimation>, std::stop_token> m_animationReads;
+  // the backdrop's planet (session_world.cpp): made and streamed on workers of its own, made the first time
+  // one is asked for; where its files are, what came of the last made, and who is told it changed
+  std::unique_ptr<detail::Planet> m_planet;
+  std::filesystem::path           m_planetsFolder;
+  double                          m_planetMadeMs = 0.0;
+  std::string                     m_planetError;
+  std::function<void()>           m_planetListener;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
   // their own, so a slider's drag doesn't wait behind one either; versions are flattened for drawing on
