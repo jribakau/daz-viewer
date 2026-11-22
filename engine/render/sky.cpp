@@ -169,6 +169,8 @@ void Sky::makeSet() {
 
 bool Sky::ensure(VkCommandBuffer cmd, bool clouds) {
   if(!m_made) {
+    if(m_failed)
+      return false;  // not tried again each frame: once the sky is asked for anew
     const auto  started = std::chrono::steady_clock::now();
     std::string error   = m_tables.create();
     VkResult    r       = VK_SUCCESS;
@@ -199,16 +201,17 @@ bool Sky::ensure(VkCommandBuffer cmd, bool clouds) {
       if(r != VK_SUCCESS)
         error = std::format("the sky doesn't fit in GPU memory ({})", string_VkResult(r));
     }
-    if(!error.empty()) {
-      LOGW("Renderer: %s: the sky isn't drawn\n", error.c_str());
-      return false;
-    }
-    if(r == VK_SUCCESS)
+    if(error.empty() && r == VK_SUCCESS)
       r = sky::makeLevelView(m_device->context().getDevice(), m_lighting, kLightingFormat, false, m_lightingLevel);
-    if(r == VK_SUCCESS)
+    if(error.empty() && r == VK_SUCCESS)
       r = sky::makeSampler(m_device->context().getDevice(), true, false, m_roundSampler);
-    if(r != VK_SUCCESS) {
-      LOGW("Renderer: the sky's field's view could not be made (%s): the sky isn't drawn\n", string_VkResult(r));
+    if(error.empty() && r != VK_SUCCESS)
+      error = std::format("the sky's field's view could not be made ({})", string_VkResult(r));
+    if(!error.empty()) {
+      // what was made of it goes (the tables, made whole, stay for the next try)
+      LOGW("Renderer: %s: the sky isn't drawn\n", error.c_str());
+      releaseField();
+      m_failed = true;
       return false;
     }
     m_lighting.descriptor.sampler = m_roundSampler;  // round the horizon, clamped at the poles
@@ -218,10 +221,11 @@ bool Sky::ensure(VkCommandBuffer cmd, bool clouds) {
     LOGI("Renderer: the sky's tables and field made in %.0f ms\n",
          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
   }
-  if(clouds && !m_clouds.created()) {
+  if(clouds && !m_clouds.created() && !m_cloudsFailed) {
     const auto started = std::chrono::steady_clock::now();
     if(std::string error = m_clouds.create(cmd); !error.empty()) {
       LOGW("Renderer: %s: the sky is drawn clear\n", error.c_str());
+      m_cloudsFailed = true;  // not tried again each frame: once clouds are asked for anew
       return true;
     }
     makeSet();
@@ -240,11 +244,15 @@ Sky::Drawn Sky::record(VkCommandBuffer cmd, const scene::Surroundings& s, std::c
     timer->poll();
   logTimes();
   if(s.environment.source != scene::Environment::Source::Sky) {
-    m_owes = false;
+    m_owes         = false;
+    m_failed       = false;  // asked for anew, what couldn't be made is tried again
+    m_cloudsFailed = false;
     m_last.reset();
     return {};
   }
   const bool cloudy = s.sky.clouds.any();
+  if(!cloudy)
+    m_cloudsFailed = false;
   if(!ensure(cmd, cloudy))
     return {};
   // what the sky is made of changed: the settled bakes wait for the edits to pause from now; but a sky
@@ -302,7 +310,10 @@ Sky::Drawn Sky::record(VkCommandBuffer cmd, const scene::Surroundings& s, std::c
   }
 
   // the field, of everything it is lit by
-  const Made made{.light = light, .clouds = s.sky.clouds, .cloudsSettled = !m_cloudsPreview, .tablesSettled = m_tables.quality() == wanted};
+  const Made made{.light         = bakedOf(light),
+                  .clouds        = s.sky.clouds,
+                  .cloudsSettled = !m_cloudsPreview,
+                  .tablesSettled = m_tables.quality() == wanted};
   if(!m_baked || !(*m_baked == made) || rebuilt) {
     recordBake(cmd, light, s.sky.clouds, made.cloudsSettled && made.tablesSettled);
     m_baked = made;
@@ -311,6 +322,14 @@ Sky::Drawn Sky::record(VkCommandBuffer cmd, const scene::Surroundings& s, std::c
     writeFrame(cmd, light);
   m_owes = !(m_tables.quality() == wanted) || m_cloudsPreview || drifting;
   return {.on = true, .lightChanged = changed};
+}
+
+Sky::BakedLight Sky::bakedOf(const scene::SkyLight& light) {
+  return {.toLight     = light.toLight,
+          .toSecond    = light.toSecond,
+          .toMoon      = light.toMoon,
+          .secondScale = light.secondScale,
+          .nightScale  = light.nightScale};
 }
 
 void Sky::recordBake(VkCommandBuffer cmd, const scene::SkyLight& light, const scene::Clouds& clouds, bool settled) {
@@ -344,7 +363,7 @@ void Sky::recordBake(VkCommandBuffer cmd, const scene::SkyLight& light, const sc
   sky::computeBarrier(cmd);
   m_pdf.dispatch(cmd, std::span(&write, 1), &push, {SKY_BAKE_WIDTH, SKY_BAKE_HEIGHT}, SKY_BAKE_GROUP, sets);
   sky::computeBarrier(cmd);
-  nvvk::cmdGenerateMipmaps(cmd, m_lighting.image, {SKY_BAKE_WIDTH, SKY_BAKE_HEIGHT}, m_lightingLevels, 1, VK_IMAGE_LAYOUT_GENERAL);
+  sky::generateMips(cmd, m_lighting.image, {SKY_BAKE_WIDTH, SKY_BAKE_HEIGHT, 1}, m_lightingLevels);
   sky::computeBarrier(cmd);
   m_bakeTimer.end(cmd);
   m_meterRecorded = m_meterRecorded || settled;
@@ -412,6 +431,19 @@ void Sky::logTimes() {
   });
   said(m_bakeTimer, m_bakeTimed,
        [](double ms) { LOGI("Renderer: the sky's lighting field baked in %.1f ms on the GPU\n", ms); });
+}
+
+void Sky::releaseField() {
+  const VkDevice dev = m_device->context().getDevice();
+  m_alloc->destroyImage(m_lighting);
+  for(nvvk::Buffer* buffer : {&m_pyramidBuffer, &m_sunDisk, &m_meter, &m_frame, &m_stars, &m_starCells})
+    m_alloc->destroyBuffer(*buffer);
+  if(m_lightingLevel)
+    vkDestroyImageView(dev, m_lightingLevel, nullptr);
+  if(m_roundSampler)
+    vkDestroySampler(dev, m_roundSampler, nullptr);
+  m_lightingLevel = VK_NULL_HANDLE;
+  m_roundSampler  = VK_NULL_HANDLE;
 }
 
 void Sky::deinit() {

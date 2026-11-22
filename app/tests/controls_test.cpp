@@ -8,7 +8,9 @@
 #include <QFormLayout>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QCheckBox>
 #include <QPushButton>
+#include <QSlider>
 #include <QWidget>
 
 using fv::app::Controls;
@@ -245,4 +247,67 @@ TEST_F(ControlsTest, ARowOfNoLabelIsAddedAndItsButtonTakesTheTip) {
   EXPECT_EQ(form->labelForField(button), nullptr);
   button->click();
   EXPECT_EQ(pressed, 1);
+}
+
+TEST_F(ControlsTest, ARunOfOneControlsStepsIsOneGestureADragAnother) {
+  // the Light tab's: an arrow held on a box, or the wheel turned over a slider, is one undo step while it
+  // goes on (History's merge window), where every step had been one of its own
+  const Range range{.min = 0.0, .max = 10.0, .step = 0.1, .decimals = 1};
+  double      sun = 1.0, air = 5.0;
+  bool        on = false;
+  controls.slider(
+      form, "Intensity", {}, range, [&] { return sun; },
+      [&](double v) {
+        sun = v;
+        controls.refresh();
+      });
+  controls.decimal(
+      form, "Air", {}, range, [&] { return air; },
+      [&](double v) {
+        air = v;
+        controls.refresh();
+      });
+  controls.toggle(form, "Sunlight", {}, [&] { return on; }, [&](bool v) { on = v; });
+  controls.refresh();
+  const auto boxes = panel.findChildren<QAbstractSpinBox*>();
+  ASSERT_EQ(boxes.size(), 2);
+  auto* slider = only<QSlider>();
+  ASSERT_NE(slider, nullptr);
+
+  // the slider's box's arrows, held: one gesture, joined within the window
+  boxes[0]->stepBy(1);
+  const uint64_t run = controls.gesture();
+  EXPECT_FALSE(controls.held());
+  for(int i = 0; i < 20; ++i)
+    boxes[0]->stepBy(1);
+  EXPECT_EQ(controls.gesture(), run);
+  EXPECT_NEAR(sun, 3.1, 1e-9);
+  // the other box's: another
+  boxes[1]->stepBy(-1);
+  EXPECT_NE(controls.gesture(), run);
+  EXPECT_FALSE(controls.held());
+  const uint64_t other = controls.gesture();
+  // the slider's own steps (its wheel, its keys) are another control's
+  slider->triggerAction(QSlider::SliderSingleStepAdd);
+  EXPECT_NE(controls.gesture(), other);
+  const uint64_t wheel = controls.gesture();
+  slider->triggerAction(QSlider::SliderSingleStepAdd);
+  EXPECT_EQ(controls.gesture(), wheel);
+  // a drag: a gesture of its own, joined however long it pauses
+  slider->setSliderDown(true);
+  EXPECT_NE(controls.gesture(), wheel);
+  EXPECT_TRUE(controls.held());
+  const uint64_t drag = controls.gesture();
+  slider->setValue(slider->value() + 100);
+  EXPECT_EQ(controls.gesture(), drag);
+  slider->setSliderDown(false);
+  // a click: one of its own; and the box stepped after it starts a run anew
+  only<QCheckBox>()->click();
+  EXPECT_TRUE(on);
+  EXPECT_NE(controls.gesture(), drag);
+  const uint64_t click = controls.gesture();
+  boxes[0]->stepBy(1);
+  EXPECT_NE(controls.gesture(), click);
+  EXPECT_NE(controls.gesture(), run);
+  EXPECT_FALSE(controls.held());
 }

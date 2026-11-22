@@ -190,8 +190,8 @@ void Controls::number(QFormLayout*             form,
   box->setSpecialValueText(count.minText);
   addRow(form, label, tip, numberBox(box, count.unit));
   box->setToolTip(tip);
-  QObject::connect(box, &QSpinBox::valueChanged, box, [this, set](int value) {
-    newGesture();
+  QObject::connect(box, &QSpinBox::valueChanged, box, [this, box, set](int value) {
+    stepped(box);
     set(value);
   });
   m_refresh.push_back([box, get, enabled] {
@@ -231,15 +231,16 @@ void Controls::slider(QFormLayout*                form,
   }
   addRow(form, label, tip, row);
   auto* title = qobject_cast<QLabel*>(form->labelForField(row));
-  // a drag of the track is one gesture, however long; a step of it or a value typed another each
+  // a drag of the track is one gesture, however long; a run of its steps (the wheel, the keys) or of the
+  // box's (its arrows held, a value typed) another
   QObject::connect(track, &QSlider::sliderPressed, track, [this] { newGesture(); });
   QObject::connect(track, &QSlider::valueChanged, track, [this, track, range, set](int place) {
     if(!track->isSliderDown())
-      newGesture();
+      stepped(track);
     set(valueAt(range, place));
   });
-  QObject::connect(number, &QDoubleSpinBox::valueChanged, number, [this, set](double value) {
-    newGesture();
+  QObject::connect(number, &QDoubleSpinBox::valueChanged, number, [this, number, set](double value) {
+    stepped(number);
     set(value);
   });
   m_refresh.push_back([track, number, range, get, enabled, off, title, label, edited = unset.edited] {
@@ -273,8 +274,8 @@ void Controls::decimal(QFormLayout*                form,
   box->setDecimals(range.decimals);
   addRow(form, label, tip, numberBox(box, range.unit));
   box->setToolTip(tip);
-  QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [this, set](double value) {
-    newGesture();
+  QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [this, box, set](double value) {
+    stepped(box);
     set(value);
   });
   m_refresh.push_back([box, get, enabled] {
@@ -302,8 +303,8 @@ void Controls::vector(QFormLayout*                   form,
     box->setDecimals(range.decimals);
     box->setToolTip(QStringLiteral("%1 (%2)").arg(tip, QString::fromLatin1(kAxes[axis])));
     layout->addWidget(numberBox(box, {}), 1);
-    QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [this, get, set, axis](double value) {
-      newGesture();
+    QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [this, box, get, set, axis](double value) {
+      stepped(box);
       glm::vec3 v            = get();
       v[glm::length_t(axis)] = float(value);
       set(v);
@@ -403,6 +404,14 @@ void Controls::color(QFormLayout*                   form,
     button->setText(QString(kHexFormat).arg(color.rgb() & ~kOpaque, kHexDigits, kHexBase, QLatin1Char('0')));
     button->setEnabled(!enabled || enabled());
   });
+}
+
+void Controls::stepped(const QObject* control) {
+  if(control != m_stepping) {
+    ++m_gesture;
+    m_stepping = control;
+  }
+  m_held = false;
 }
 
 void Controls::refresh() const {

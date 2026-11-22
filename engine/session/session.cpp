@@ -539,9 +539,9 @@ void Session::startDraw() {
       m_sentMix      = mix;
       m_sentIsolated = solo;
       m_propBounds   = *perProp;
-      m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since](Display::Built built) {
-        m_toUi([this, sent, built = std::move(built), bounds, stats, since] {
-          sceneDrawn(sent, bounds, stats, since, built);
+      m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since, jumps](Display::Built built) {
+        m_toUi([this, sent, built = std::move(built), bounds, stats, since, jumps] {
+          sceneDrawn(sent, bounds, stats, since, built, jumps);
         });
       });
     });
@@ -552,7 +552,8 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
                          const scene::Bounds&                     bounds,
                          const detail::DrawStats&                 stats,
                          Clock::time_point                        since,
-                         const Display::Built&                    built) {
+                         const Display::Built&                    built,
+                         uint64_t                                 jumps) {
   m_drawing.reset();
   std::vector<const doc::Prop*> shown;  // what draws something
   for(const doc::Prop& prop : version->props)
@@ -598,8 +599,10 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
   ++m_info.drawn;
   m_drawn = bounds.empty() ? emptyStage() : bounds;  // a scene of nothing drawn frames as none
   m_onGpu = version;
-  // an opened scene is framed once it is drawn, not a version from before it, nor each edit after
-  if(version == m_doc.scene && std::exchange(m_frameOnDraw, false))
+  // an opened scene is framed once it is drawn, not a version from before it, nor each edit after; a
+  // version made while it built that draws as it does (a lighting step) is it drawn
+  const bool current = version == m_doc.scene || (jumps == m_jumps && drawnAlike(*version, *m_doc.scene));
+  if(current && std::exchange(m_frameOnDraw, false))
     frameScene();
   drawScene();  // the newest version, if one has come since
 }
@@ -852,10 +855,15 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       File opened{.path = path, .opened = path, .json = file.json, .subdivision = file.subdivision};
       for(const io::SceneProp& prop : file.props)
         opened.ids.taken.insert(prop.id);
-      takeSceneFile(file, opened);
       // a file that lists props is the document; one that lists none sets the stage alone (and what
-      // the open stopped of the document goes on)
-      if(file.props.empty()) {
+      // the open stopped of the document goes on), its light a lighting step as the Light tab's
+      const bool stageAlone = file.props.empty();
+      if(stageAlone)
+        lightVersions();
+      takeSceneFile(file, opened);
+      if(stageAlone) {
+        if(*m_doc.scene->surroundings != surroundingsWanted())
+          recordLight({}, doc::History::Merge::Window);
         // looking through a camera, its view is the free view's to go back to: the camera stays looked
         // through, where it stands
         if(file.view && m_viewCamera != 0) {

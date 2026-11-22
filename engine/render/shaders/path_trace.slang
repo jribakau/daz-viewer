@@ -171,6 +171,11 @@ static const float kEmitterShortfall = 1e-4;
 static const float kSkyGuideAlbedo   = 0.5;
 static const float kDarkGuideAlbedos = 0.05;
 static const float kDarkGuideFloor   = 0.2;
+// The share of a pixel's light the air's sun may add at most, unseen, before its shadow ray is traced every
+// time (throughAir; the old renderer's ptAerialSunShare)
+static const float kAirSunShare = 0.05;
+// Where no first hit is, in each coordinate: a point past it is none (the old renderer's)
+static const float kNoFirstHit = 1e33;
 
 // What the camera's ray met first, as Ray Reconstruction's guides describe it
 struct Guide
@@ -767,17 +772,23 @@ float3 sampleEnvironment(PathFrame frame, float3 xi, out float3 toLight, out flo
 }
 
 // What the camera sees where nothing is hit
-float3 background(PathFrame frame, float3 direction)
+float3 background(PathFrame frame, float3 direction, out float starShare)
 {
+  starShare = 0.0;
   if(frame.backgroundColor.w != 0.0)
     return frame.backgroundColor.rgb;
   // the physical sky as the camera sees it, sharp: its clouds, the night, the moon and the sun's disk
   if(frame.sky != nullptr && frame.envBlur <= 0.0)
-    return skySeen(frame.sky, direction, frame.pixelAngle, true) * frame.envColor.rgb * frame.envIntensity;
+    return skySeen(frame.sky, direction, frame.pixelAngle, true, true, starShare) * frame.envColor.rgb * frame.envIntensity;
   if(!environmentHasImage(frame) || frame.envBlur <= 0.0)
     return environmentLight(frame, direction);
   const float2 uv = getSphericalUv(quatRotateInverse(frame.envRotation, direction));
   return smoothHDRBlur(g_environment, uv, frame.envBlur).rgb * frame.envColor.rgb * frame.envIntensity;
+}
+float3 background(PathFrame frame, float3 direction)
+{
+  float starShare;
+  return background(frame, direction, starShare);
 }
 
 // --- the sun: a disk of radiance E / (2 pi (1 - cos h)) for an irradiance E facing it and a half
@@ -1148,14 +1159,16 @@ Guide guideOf(Hit hit, PbrMaterial mat, float3 toEye)
   return guide;
 }
 
-// The guides where the camera's ray met nothing, along `direction`
-Guide skyGuide(float3 direction)
+// The guides where the camera's ray met nothing, along `direction`: the sky's albedo raised toward 1 by
+// the stars' share of what it saw there (the old renderer's skyGuideAlbedo: on the flat albedo a denoiser
+// takes a star for noise and smears a field of them into blobs; marked, it is detail it keeps)
+Guide skyGuide(float3 direction, float starShare = 0.0)
 {
   Guide guide         = {};
   guide.point         = direction;
   guide.normal        = -direction;
   guide.roughness     = 1.0;
-  guide.diffuseAlbedo = float3(kSkyGuideAlbedo);
+  guide.diffuseAlbedo = float3(lerp(kSkyGuideAlbedo, 1.0, starShare));
   return guide;
 }
 
@@ -1246,6 +1259,33 @@ float3 flatColor(PathFrame frame, Hit hit, float3 toEye)
 static uint g_timeSlot = kPixelTimeSky;
 #endif
 
+// The air between the eye and the camera's first hit at `point`, under the physical sky (skyAirBefore): the
+// path's light `sample` behind it dimmed and the air's own added, the sun's share of that only where a
+// shadow ray from a point picked along it reaches the sun, so shafts form through gaps and the air under a
+// roof stays dark (only the sun's single scattering: the rest is the whole sky's, left unshadowed). The ray
+// is traced only as often as it can matter, kAirSunShare of the pixel (contribution_roulette.h): over a
+// scene's few metres the air's sun is a sliver of what the pixel holds.
+float3 throughAir(PathFrame frame, float3 sample, float3 point, inout uint seed)
+{
+  const float2      u       = float2(rand(seed), rand(seed));
+  const float3      eye     = frame.eye.xyz;
+  const AerialMarch march   = skyAirBefore(frame.sky, eye, frame.ground.x, point, u);
+  const float3      toScene = frame.envColor.rgb * frame.envIntensity;
+  const float3      behind  = sample * march.transmittance;
+  float3            air     = march.inScatter * toScene;
+  if(any(march.sunEstimate > 0.0))
+  {
+    air -= march.sunInScatter * toScene;
+    // the clouds' shadow where the picked point stands: the air under a gap lit, the rest not
+    const float3 sunPoint    = lerp(eye, point, march.sunPoint);
+    const float3 sunEstimate = march.sunEstimate * cloudSunShare(frame.sky, sunPoint, frame.toSun.xyz) * toScene;
+    const float  chance      = contributionTraceChance(luminance(sunEstimate), luminance(behind + air), kAirSunShare);
+    if(chance >= 1.0 || rand(seed) < chance)
+      air += visibility(frame, sunPoint, frame.toSun.xyz, kRayFar, 0.0, seed) * sunEstimate / chance;
+  }
+  return behind + air;
+}
+
 // One sample of the light reaching the eye through the pixel at `pixel`, jittered by `seed` (in a DLSS
 // frame, by the frame's jitter); `rest` is the light the pixel holds, which the shadow rays' roulette
 // goes by (0: none). `guide` says what the camera's ray met.
@@ -1285,6 +1325,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   bool   guided        = false;  // whether the guides are final: the first surface's that isn't an open film
   uint   crossings     = 0;      // films crossed (kMaxFilmCrossings)
   float  wire          = 0.0;    // Display › Wire: how much of the pixel the camera's triangle's edges cover
+  float3 firstHit      = float3(kNoFirstHit);  // where the camera's ray met what it sees, else kNoFirstHit
 #if FV_DLSS_FRAME
   float2 maxRoughness = float2(0.0);  // the roughest base lobe scattered at so far, its GGX alpha
 #endif
@@ -1300,21 +1341,32 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     {
       if(depth == 0)
       {
-        if(!guided)
-          guide = skyGuide(ray.Direction);
         if(drawsFlat(frame))
+        {
+          if(!guided)
+            guide = skyGuide(ray.Direction);
           return flatBackground(frame, ray.Direction);
-        return background(frame, ray.Direction);  // the camera's backplate, through any film crossed
+        }
+        float        starShare;
+        const float3 seen = background(frame, ray.Direction, starShare);  // the camera's backplate, through any film crossed
+        if(!guided)
+          guide = skyGuide(ray.Direction, starShare);
+        return seen;
       }
       // what the BSDF's sample saw, weighed against the light samples that could have found it; a mirror
       // and a narrow lobe see the physical sky per ray, as sharp as the camera does (the field agrees with
-      // it but in sharpness, so it is weighed as the field is)
-      float3 light = frame.sky != nullptr && (lastPdf == DIRAC || lastPdf > kSkyNarrowLobePdf) ?
-                         skySeen(frame.sky, ray.Direction, frame.pixelAngle, false) * frame.envColor.rgb * frame.envIntensity :
-                         environmentLight(frame, ray.Direction);
+      // it but in sharpness, so it is weighed as the field is). While the moon is the light a mirror sees
+      // its face, and its even disk isn't added; a narrow lobe its disk weighed against its light sample,
+      // and not its face (the old renderer's evalSunDiskBackground): either sees it once.
+      const bool delta     = lastPdf == DIRAC;
+      const bool moonLight = frame.sky != nullptr && skyLightIsMoon(frame.sky);
+      float3     light     = frame.sky != nullptr && (delta || lastPdf > kSkyNarrowLobePdf) ?
+                               skySeen(frame.sky, ray.Direction, frame.pixelAngle, false, delta || !moonLight) * frame.envColor.rgb
+                                   * frame.envIntensity :
+                               environmentLight(frame, ray.Direction);
       if(lastPdf != DIRAC && environmentLights(frame))
         light *= powerHeuristic(lastPdf, environmentPdf(frame, ray.Direction));
-      if(sunOn(frame) && inSun(frame, ray.Direction))
+      if(sunOn(frame) && inSun(frame, ray.Direction) && !(delta && moonLight))
       {
         const float sunPdf = 1.0 / (M_TWO_PI * frame.toSun.w);
         light += sunIrradiance(frame) * sunShareAt(frame, ray.Origin) * sunPdf * (lastPdf == DIRAC ? 1.0 : powerHeuristic(lastPdf, sunPdf));
@@ -1328,6 +1380,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     {
       if(drawsFlat(frame))
         return flatColor(frame, hit, toEye);
+      firstHit = hit.pos;  // the air in front of it is the camera's (throughAir); a film crossed moves it on
       wire = hit.wire;
 #if FV_PIXEL_TIME
       g_timeSlot = pixelTimeSlot(true, hit.part == kNoPart, hit.part == kNoPart ? 0u : frame.parts[hit.part].prop, frame.pixelTimeSlots);
@@ -1453,6 +1506,10 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     ray.Direction = bsdf.k2;
     depth++;
   }
+  // the air between the eye and what it met, under the physical sky (the old renderer's aerial perspective,
+  // applied once to the finished path: every bounce reaches the eye through that same segment)
+  if(frame.sky != nullptr && all(abs(firstHit) < kNoFirstHit))
+    sample = throughAir(frame, sample, firstHit, seed);
   // Display › Wire's lines over the light, in its units: the develop pass's exposure gives back their colour
   return wire > 0.0 ? lerp(sample, kWireColor * frame.wireScale, wire) : sample;
 }

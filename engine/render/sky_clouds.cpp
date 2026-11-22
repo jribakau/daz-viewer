@@ -152,9 +152,15 @@ std::string SkyClouds::create(VkCommandBuffer cmd) {
       {&m_shafts, {CLOUD_SHAFTS_SIZE, CLOUD_SHAFTS_SIZE, 1}, kShadowFormat, 1, m_clamp},
       {&m_noDepth, {1, 1, 1}, kShadowFormat, 1, m_clamp},
   };
+  // what was made before one failed goes with it: a later try makes them all again (nothing is recorded
+  // into `cmd` until all is made)
+  const auto failed = [this](std::string error) {
+    release();
+    return error;
+  };
   for(const Made& m : made) {
     if(const VkResult r = makeImage(*m_alloc, *m.image, m.extent, m.format, m.levels); r != VK_SUCCESS)
-      return std::format("the clouds don't fit in GPU memory ({})", string_VkResult(r));
+      return failed(std::format("the clouds don't fit in GPU memory ({})", string_VkResult(r)));
     m.image->descriptor.sampler = m.sampler;
   }
   for(auto [image, format, volume, view] : {std::tuple(&m_shapeNoise, kNoiseFormat, true, &m_shapeLevel),
@@ -162,13 +168,13 @@ std::string SkyClouds::create(VkCommandBuffer cmd) {
                                             std::tuple(&m_weatherNoise, kMapFormat, false, &m_weatherLevel),
                                             std::tuple(&m_image, kCloudFormat, false, &m_imageLevel)})
     if(const VkResult r = sky::makeLevelView(m_device, *image, format, volume, *view); r != VK_SUCCESS)
-      return std::format("the clouds' views could not be made ({})", string_VkResult(r));
+      return failed(std::format("the clouds' views could not be made ({})", string_VkResult(r)));
   if(VkResult r = m_alloc->createBuffer(m_parameters, sizeof(::shaderio::SkyCloudsParameters),
                                         VK_BUFFER_USAGE_2_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
      r != VK_SUCCESS
      || (r = m_alloc->createBuffer(m_air, 2 * sizeof(float), VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT))
             != VK_SUCCESS)
-    return std::format("the clouds' parameters couldn't be put on the GPU ({})", string_VkResult(r));
+    return failed(std::format("the clouds' parameters couldn't be put on the GPU ({})", string_VkResult(r)));
 
   // GENERAL for life, then the noise, written once, with its levels: takram reads the weather map, and
   // the march the volumes, at a level by distance
@@ -190,9 +196,9 @@ std::string SkyClouds::create(VkCommandBuffer cmd) {
   m_noise[Weather].dispatch(cmd, writes, nullptr, {CLOUD_WEATHER_SIZE, CLOUD_WEATHER_SIZE}, CLOUD_WORKGROUP_SIZE);
   m_noise[Turbulence].dispatch(cmd, writes, nullptr, {CLOUD_TURBULENCE_SIZE, CLOUD_TURBULENCE_SIZE}, CLOUD_WORKGROUP_SIZE);
   sky::computeBarrier(cmd);
-  nvvk::cmdGenerateMipmaps(cmd, m_weatherNoise.image, {CLOUD_WEATHER_SIZE, CLOUD_WEATHER_SIZE}, mapMips, 1, VK_IMAGE_LAYOUT_GENERAL);
-  sky::generateVolumeMips(cmd, m_shapeNoise.image, CLOUD_SHAPE_NOISE_SIZE, shapeMips);
-  sky::generateVolumeMips(cmd, m_detailNoise.image, CLOUD_DETAIL_NOISE_SIZE, detailMips);
+  sky::generateMips(cmd, m_weatherNoise.image, {CLOUD_WEATHER_SIZE, CLOUD_WEATHER_SIZE, 1}, mapMips);
+  sky::generateMips(cmd, m_shapeNoise.image, {CLOUD_SHAPE_NOISE_SIZE, CLOUD_SHAPE_NOISE_SIZE, CLOUD_SHAPE_NOISE_SIZE}, shapeMips);
+  sky::generateMips(cmd, m_detailNoise.image, {CLOUD_DETAIL_NOISE_SIZE, CLOUD_DETAIL_NOISE_SIZE, CLOUD_DETAIL_NOISE_SIZE}, detailMips);
   // and the images clear: a sky with no clouds is the sky before any bake
   for(const nvvk::Image* image : {&m_image, &m_preview, &m_raw})
     sky::clearImage(cmd, image->image, kNoClouds);
@@ -296,7 +302,7 @@ void SkyClouds::record(VkCommandBuffer      cmd,
     sky::computeBarrier(cmd);
     m_passes[Filter].dispatch(cmd, writes, &push, size, CLOUD_WORKGROUP_SIZE, sets);
     sky::computeBarrier(cmd);
-    nvvk::cmdGenerateMipmaps(cmd, m_image.image, kCloudImageSize, m_imageLevels, 1, VK_IMAGE_LAYOUT_GENERAL);
+    sky::generateMips(cmd, m_image.image, {kCloudImageSize.width, kCloudImageSize.height, 1}, m_imageLevels);
   }
   sky::computeBarrier(cmd);
   m_clear          = false;
@@ -304,27 +310,30 @@ void SkyClouds::record(VkCommandBuffer      cmd,
   m_baked          = true;
 }
 
+void SkyClouds::release() {
+  for(VkImageView view : {m_shapeLevel, m_detailLevel, m_weatherLevel, m_imageLevel})
+    if(view)
+      vkDestroyImageView(m_device, view, nullptr);
+  m_shapeLevel = m_detailLevel = m_weatherLevel = m_imageLevel = VK_NULL_HANDLE;
+  for(nvvk::Image* image : {&m_shapeNoise, &m_detailNoise, &m_weatherNoise, &m_turbulenceNoise, &m_image, &m_preview,
+                            &m_raw, &m_shadow, &m_shafts, &m_noDepth})
+    m_alloc->destroyImage(*image);
+  m_alloc->destroyBuffer(m_parameters);
+  m_alloc->destroyBuffer(m_air);
+  m_created = false;
+}
+
 void SkyClouds::deinit() {
   for(ComputePipeline& pass : m_passes)
     pass.deinit();
   for(ComputePipeline& pass : m_noise)
     pass.deinit();
-  if(m_device) {
-    for(VkImageView view : {m_shapeLevel, m_detailLevel, m_weatherLevel, m_imageLevel})
-      if(view)
-        vkDestroyImageView(m_device, view, nullptr);
+  if(m_device && m_alloc)
+    release();
+  if(m_device)
     for(VkSampler sampler : {m_repeat, m_round, m_clamp})
       if(sampler)
         vkDestroySampler(m_device, sampler, nullptr);
-  }
-  if(m_alloc) {
-    for(nvvk::Image* image : {&m_shapeNoise, &m_detailNoise, &m_weatherNoise, &m_turbulenceNoise, &m_image, &m_preview,
-                              &m_raw, &m_shadow, &m_shafts, &m_noDepth})
-      m_alloc->destroyImage(*image);
-    m_alloc->destroyBuffer(m_parameters);
-    m_alloc->destroyBuffer(m_air);
-  }
-  m_shapeLevel = m_detailLevel = m_weatherLevel = m_imageLevel = VK_NULL_HANDLE;
   m_repeat = m_round = m_clamp = VK_NULL_HANDLE;
   m_created                    = false;
   m_alloc                      = nullptr;

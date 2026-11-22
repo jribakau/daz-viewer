@@ -113,8 +113,10 @@ TEST(SunDial, TheControlsTellTheirGesturesApartAndALogTrackReadsTwoFigures) {
   EXPECT_DOUBLE_EQ(km, 14.0);
   track->setValue(track->maximum());
   EXPECT_DOUBLE_EQ(km, 200.0);
-  // each step outside a drag a gesture of its own; a drag's moves one
-  EXPECT_NE(gestures[0], gestures[1]);
+  // its steps outside a drag one gesture, joined only while they come within the history's window; a
+  // drag's moves another, joined however long it pauses
+  EXPECT_EQ(gestures[0], gestures[1]);
+  EXPECT_FALSE(controls.held());
   track->setSliderDown(true);
   emit track->sliderPressed();
   track->setValue(track->maximum() / 4);
@@ -123,4 +125,5 @@ TEST(SunDial, TheControlsTellTheirGesturesApartAndALogTrackReadsTwoFigures) {
   ASSERT_EQ(gestures.size(), 4u);
   EXPECT_EQ(gestures[2], gestures[3]);
   EXPECT_NE(gestures[2], gestures[1]);
+  EXPECT_TRUE(controls.held());
 }

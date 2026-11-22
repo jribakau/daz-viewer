@@ -154,6 +154,8 @@ private:
   bool settleChanges();
   /// The document changed: its title, the Edit menu and the Scene tab show it again
   void documentChanged();
+  /// The document's history changed: its title's modified mark and the Edit menu's undo and redo
+  void historyChanged();
   /// Moves the selected prop (else the first drawn) up a centimetre: an edit whose drawing the
   /// session logs (Debug › Time an edit)
   /// @return false when there is no prop to move

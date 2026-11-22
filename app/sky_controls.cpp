@@ -44,6 +44,17 @@ constexpr int kViewPollMs = 250;
 constexpr double kAtPhase = 0.005;
 // an hour is a stop's within a minute of it
 constexpr double kAtStopHours = 1.0 / 60.0;
+// the meter's hint: fewer stops than this aren't told; the bright sky behind holds the exposure back once
+// it takes it under this share of the figure's (the old app's ExposurePanel)
+constexpr double kLeastToldStops = 0.05;
+constexpr double kHeldBackUnder  = 0.97;
+// how often the meter's hint looks at the clouds' reading, ms, while it shows
+constexpr int kReadingPollMs = 500;
+
+// `stops` with its sign, to a tenth (the old app's `signed`: a minus sign, not a hyphen)
+QString signedStops(double stops) {
+  return QStringLiteral("%1%2").arg(stops >= 0.0 ? QStringLiteral("+") : QString(QChar(0x2212))).arg(std::abs(stops), 0, 'f', 1);
+}
 
 // The last row added to `form` shown while `shown`
 void showWhile(Controls& controls, QFormLayout* form, std::function<bool()> shown) {
@@ -66,6 +77,47 @@ void addHint(Controls& controls, QFormLayout* form, std::function<QString()> tex
 }
 }  // namespace
 
+QString skyMeterHint(const Surroundings& s, const scene::CloudReading& reading) {
+  if(!underSky(s) || !s.sky.exposureFollowsSun)
+    return {};
+  const scene::SkyMeter meter      = scene::skyMeter(s);
+  const double          meterStops = std::log2(meter.k);
+  const double          cloudStops = -std::log2(scene::cloudLight(s, reading));
+  QStringList           parts;
+  if(meterStops > kLeastToldStops) {
+    QString part =
+        QObject::tr("%1 stops for the %2").arg(signedStops(meterStops), s.sun.on ? QObject::tr("sun's height") : QObject::tr("shade"));
+    if(meter.k < meter.figure * kHeldBackUnder)
+      part += QObject::tr(", %1 held back for the bright sky behind").arg(std::log2(meter.figure / meter.k), 0, 'f', 1);
+    parts << part;
+  }
+  if(std::abs(cloudStops) >= kLeastToldStops)
+    parts << (parts.isEmpty() ? QObject::tr("%1 stops for the clouds") : QObject::tr("%1 for the clouds")).arg(signedStops(cloudStops));
+  return parts.isEmpty() ? QString() : parts.join(QStringLiteral("; ")) + QStringLiteral(".");
+}
+
+void addSkyMeterHint(Controls& controls, QFormLayout* form, SurroundingsNow now, std::function<scene::CloudReading()> reading) {
+  auto* hint = new QLabel;
+  hint->setWordWrap(true);
+  hint->setForegroundRole(QPalette::PlaceholderText);
+  form->addRow(hint);
+  const int  row  = form->rowCount() - 1;
+  const auto show = [form, row, hint, now, reading] {
+    const QString text = skyMeterHint(now(), reading ? reading() : scene::CloudReading{});
+    form->setRowVisible(row, !text.isEmpty());
+    hint->setText(text);
+  };
+  controls.onRefresh(show);
+  // the clouds are measured as the sky settles, after the edit: looked at again while the tab shows
+  auto* poll = new QTimer(hint);
+  poll->setInterval(kReadingPollMs);
+  QObject::connect(poll, &QTimer::timeout, hint, [form, show] {
+    if(form->parentWidget() && form->parentWidget()->isVisible())
+      show();
+  });
+  poll->start();
+}
+
 bool underSky(const Surroundings& s) {
   return s.environment.source == scene::Environment::Source::Sky;
 }
@@ -79,7 +131,8 @@ void addSkyRows(Controls& controls, QFormLayout* form, SurroundingsNow now, Edit
   controls.slider(
       form, QObject::tr("Air"),
       QObject::tr("How far you see through the sky's air: about 50 km on a clear day, 10 to 20 in a summer haze, under 5 a mist, 1 a fog. "
-                  "Hazier air turns the sky milky and the horizon white, spreads the glow round the sun and dims it, all together"),
+                  "Hazier air turns the sky milky and the horizon white, spreads the glow round the sun and dims it, and fades the far "
+                  "land and clouds into the sky, all together"),
       kAir, [now] { return double(now().sky.visibilityKm > 0.0f ? now().sky.visibilityKm : Sky::kOwnVisibilityKm); },
       [edit](double km) {
         // back at the atmosphere's own: its own air, not a number near it
@@ -243,7 +296,7 @@ void addSunClockRows(Controls&                              controls,
   QObject::connect(track, &QSlider::sliderPressed, track, [&controls] { controls.newGesture(); });
   QObject::connect(track, &QSlider::valueChanged, track, [&controls, track, putAt](int place) {
     if(!track->isSliderDown())
-      controls.newGesture();
+      controls.stepped(track);
     putAt(place / kStepsPerHour);
   });
   QObject::connect(typed, &QLineEdit::editingFinished, typed, [&controls, typed, putAt] {

@@ -2,7 +2,9 @@
 // bounces its tables take), the stars' tables, and the clouds' parameter block
 #include "engine/render/night_stars.hpp"
 #include "engine/render/sky_atmosphere.hpp"
+#include "engine/render/sky.hpp"
 #include "engine/render/sky_clouds.hpp"
+#include "engine/scene/sky_light.hpp"
 #include "engine/scene/surroundings.hpp"
 
 #include <gtest/gtest.h>
@@ -120,4 +122,29 @@ TEST(SkyClouds, TheTiersAreTheOldRenderersAndEachSeedAnotherArrangement) {
   EXPECT_GT(cloudBakeParameters(cirrus, false).minHeight, p.minHeight);
   EXPECT_NE(cloudSeedOffsetKm(0), cloudSeedOffsetKm(1));
   EXPECT_EQ(cloudType(fv::scene::Clouds::Kind::Stratus), 2);
+}
+
+TEST(Sky, TheFieldIsBakedAgainOnlyForWhatItsBakeReads) {
+  // the Sun Intensity slider, the Sunlight switch, the moon's face: the frame's SkyFrame alone, not a bake
+  fv::scene::Surroundings s        = skyOf(0.0f);
+  s.sun.elevationDeg               = 30.0f;
+  const Sky::BakedLight   was      = Sky::bakedOf(fv::scene::skyLightOf(s));
+  fv::scene::Surroundings brighter = s;
+  brighter.sun.intensity *= 2.0f;
+  EXPECT_NE(fv::scene::skyLightOf(brighter), fv::scene::skyLightOf(s));
+  EXPECT_EQ(Sky::bakedOf(fv::scene::skyLightOf(brighter)), was);
+  fv::scene::Surroundings off = s;
+  off.sun.on                  = false;
+  EXPECT_EQ(Sky::bakedOf(fv::scene::skyLightOf(off)), was);
+  // the sun moved: the sky's light is elsewhere
+  fv::scene::Surroundings turned = s;
+  turned.sun.azimuthDeg += 40.0f;
+  EXPECT_NE(Sky::bakedOf(fv::scene::skyLightOf(turned)), was);
+  // the night sky on after dusk: its glow is in the field
+  fv::scene::Surroundings night = s;
+  night.sun.elevationDeg        = -15.0f;
+  night.sky.night               = false;
+  const Sky::BakedLight dark    = Sky::bakedOf(fv::scene::skyLightOf(night));
+  night.sky.night               = true;
+  EXPECT_NE(Sky::bakedOf(fv::scene::skyLightOf(night)), dark);
 }

@@ -148,6 +148,8 @@ public:
   /// What keeps the mode set from being drawn as it says, as the last frame recorded found it: Time's
   /// pipeline being made or failed, Samples' map not drawn and why
   DisplayNote displayNote() const { return m_displayNote; }
+  /// What the physical sky's clouds left of its light at its last settled bake, as read back
+  const scene::CloudReading& cloudReading() const { return m_cloudReading; }
   /// Display › Time's newest reading, once: the breakdown of the picture's time by what its pixels met (a
   /// large one's over the frames that traced each band of it); none new
   std::optional<PixelTimeReading> takePixelTimes() { return std::exchange(m_pixelTimeReading, std::nullopt); }

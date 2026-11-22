@@ -97,12 +97,29 @@ public:
     }
   }
 
+  /// What of the sky's light the field's bake reads (SkyBakePush): the light's, the other body's and the
+  /// moon's directions, the other body's scale and the night's. The rest (the sun's strength, the moon's
+  /// face, the celestial axes but by the clock that moves the light) the frame's SkyFrame carries: an edit
+  /// of only those bakes nothing (writeFrame).
+  struct BakedLight {
+    glm::vec3 toLight{0.0f};
+    glm::vec3 toSecond{0.0f};
+    glm::vec3 toMoon{0.0f};
+    float     secondScale                         = 0.0f;
+    float     nightScale                          = 0.0f;
+    bool      operator==(const BakedLight&) const = default;
+  };
+  /// What `light` gives the bake
+  static BakedLight bakedOf(const scene::SkyLight& light);
+
 private:
   /// Makes the tables, the field and their set, the first time a sky is drawn; and the clouds and theirs
   /// the first time it has clouds
   bool ensure(VkCommandBuffer cmd, bool clouds);
   /// A new set of what is made now (stand-ins for the rest); the last stays for the frames that read it
   void makeSet();
+  /// Frees the field and what its bake publishes (ensure's, after it failed partway: no frame read them)
+  void releaseField();
   /// Records the lighting field's bake for `light` and the clouds as they are
   void recordBake(VkCommandBuffer cmd, const scene::SkyLight& light, const scene::Clouds& clouds, bool settled);
   /// Writes this frame's SkyFrame
@@ -137,14 +154,18 @@ private:
   nvvk::Buffer m_frame;               ///< this frame's SkyFrame
   nvvk::Buffer m_stars, m_starCells;  // the night's, host-visible, written once
   bool         m_made = false;
+  /// Making the sky (or its clouds) failed: not tried again each frame, but once it is asked for anew (another
+  /// environment, or a clear sky, first)
+  bool m_failed       = false;
+  bool m_cloudsFailed = false;
 
   // what the field, the clouds and the tables were last made of, and how
   struct Made {
-    scene::SkyLight light;
-    scene::Clouds   clouds;
-    bool            cloudsSettled                 = false;
-    bool            tablesSettled                 = false;
-    bool            operator==(const Made&) const = default;
+    BakedLight    light;
+    scene::Clouds clouds;
+    bool          cloudsSettled                 = false;
+    bool          tablesSettled                 = false;
+    bool          operator==(const Made&) const = default;
   };
   std::optional<Made>          m_baked;        ///< the field's
   std::optional<scene::Clouds> m_cloudsBaked;  ///< the clouds' (and the light's direction they were lit by)

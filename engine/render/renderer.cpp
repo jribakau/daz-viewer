@@ -738,7 +738,8 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                  .extent     = extent,
                  .samples    = m_samples,
                  .maxSamples = maxSamples(),
-                 .flat       = !showsLight(mode)};
+                 .flat       = !showsLight(mode),
+                 .lightScale = m_lightScale};
   return m_output.image;
 }
 

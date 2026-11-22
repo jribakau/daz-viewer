@@ -142,11 +142,13 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   QVBoxLayout* column = columnOf(this);
   const auto   now    = [this]() -> const Surroundings& { return m_session.document().stage.surroundings; };
   // the surroundings with `edit` made, drawn and shown again: one undo step a gesture of the controls'
-  // (a slider's drag, however long it pauses; each other edit its own)
+  // (a slider's drag, however long it pauses; a run of one control's steps, until they pause; each other
+  // edit its own)
   const EditSurroundings editLight = [this](const std::function<void(Surroundings&)>& edit) {
     Surroundings surroundings = m_session.document().stage.surroundings;
     edit(surroundings);
-    m_session.setSurroundings(surroundings, std::format("light #{}", m_controls.gesture()), doc::History::Merge::Gesture);
+    m_session.setSurroundings(surroundings, std::format("light #{}", m_controls.gesture()),
+                              m_controls.held() ? doc::History::Merge::Gesture : doc::History::Merge::Window);
     m_controls.refresh();
   };
   // a setter of one part
@@ -451,7 +453,10 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   }
   auto* neutral = new QPushButton(tr("Reset the mix"));
   neutral->setToolTip(tr("Every group as it is lit"));
-  connect(neutral, &QPushButton::clicked, this, change([](Surroundings& s, bool) { s.mix = {}; }));
+  connect(neutral, &QPushButton::clicked, this, [this, reset = change([](Surroundings& s, bool) { s.mix = {}; })](bool on) {
+    m_controls.newGesture();  // a step of its own, not the last drag's
+    reset(on);
+  });
   mix->addRow(QString(), neutral);
   m_controls.onRefresh([neutral, now] { neutral->setEnabled(!now().mix.neutral()); });
 
@@ -586,7 +591,7 @@ void LightPanel::chooseImage() {
   m_controls.refresh();  // a choice of Image with none chosen goes back
 }
 
-CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
+CameraPanel::CameraPanel(session::Session& session, std::function<scene::CloudReading()> cloudReading, QWidget* parent)
     : QWidget(parent)
     , m_session(session) {
   QVBoxLayout* column  = columnOf(this);
@@ -719,6 +724,10 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
         m_controls.refresh();
       },
       [lit] { return underSky(lit()); });
+  // what the metering adds on top of the Exposure slider: for the sun's height, the sky behind, the clouds
+  addSkyMeterHint(
+      m_controls, exposure, [this]() -> const Surroundings& { return m_session.document().stage.surroundings; },
+      std::move(cloudReading));
 
   QFormLayout* image = addSection(column, tr("Image"), QStringLiteral("camera.image"));
   m_controls.slider(

@@ -1,7 +1,10 @@
 #pragma once
 
 #include "app/controls.hpp"
+#include "engine/scene/sky_light.hpp"
 #include "engine/scene/surroundings.hpp"
+
+#include <QString>
 
 #include <functional>
 #include <optional>
@@ -34,5 +37,15 @@ void addSunClockRows(Controls&                              controls,
 
 /// Whether the surroundings are the physical sky's
 bool underSky(const scene::Surroundings& surroundings);
+
+/// What the camera's metering under the physical sky adds to the Exposure slider, a line under Follow the
+/// sky (the old app's Exposure panel's skyHint): the stops it opens up for the sun's height (for shade with
+/// the sun off), those it holds back for a bright sky behind the figure, and the stops for what the clouds
+/// take of the light as the renderer measured it (`reading`); empty while it adds nothing
+QString skyMeterHint(const scene::Surroundings& surroundings, const scene::CloudReading& reading);
+
+/// The Camera tab's hint under Follow the sky (skyMeterHint), shown while it says something; the clouds'
+/// reading, which comes in as the sky settles, is looked at again while it shows
+void addSkyMeterHint(Controls& controls, QFormLayout* form, SurroundingsNow now, std::function<scene::CloudReading()> reading);
 
 }  // namespace fv::app

@@ -43,6 +43,10 @@ static const float kStarLeastSpread = 2.9e-4;
 static const float kStarReach = 4.0;
 // Rec. 709's luminance
 static const float3 kSkyLuminance = float3(0.2126, 0.7152, 0.0722);
+// The least light a share is taken against: under it, the sky is black
+static const float kSkyLeastLight = 1e-30;
+// A segment shorter than this, km (a micrometre), has no air to march
+static const float kSkyLeastAirKm = 1e-9;
 // A scene unit is a metre; the sky's are km
 static const float kSkyKmPerUnit = 0.001;
 
@@ -77,6 +81,13 @@ float cloudSunShare(SkyFrame* sky, float3 worldPos, float3 toLight)
   const float2 far       = cloudShaftsUv(p, toLight, sky->cloudShadowShift);
   const float  coarse    = lerp(disk.sunlitGround, g_skyCloudShafts.SampleLevel(far, 0.0), cloudShadowWeight(far));
   return lerp(coarse, g_skyCloudShadow.SampleLevel(uv, 0.0), cloudShadowWeight(uv));
+}
+
+// Whether the moon is the sky's light (SkyFrame::toLight's w): the light sample's disk is the moon's then,
+// its face the camera's and a mirror's
+bool skyLightIsMoon(SkyFrame* sky)
+{
+  return sky->toLight.w != 0.0;
 }
 
 // The sky's light's disk along `dir`, as a light sample finds it: the sun's (none while the moon is the
@@ -233,19 +244,65 @@ float3 skyAlong(SkyFrame* sky, float3 dir, out float cloudsLeave)
 }
 
 // What the camera or a mirror sees of the sky along `dir`: the sky and its clouds, and past them the
-// stars and the moon, dimmed by the clouds in front; the sun's disk too where `withSun` (the camera's: an
-// escaped ray's disk is the sun's light weighed against its sample)
-float3 skySeen(SkyFrame* sky, float3 dir, float pixelAngle, bool withSun)
+// stars and the moon's face, dimmed by the clouds in front; the sun's disk too where `withSun` (the
+// camera's: an escaped ray's disk is the light's weighed against its sample). `withMoon` false leaves the
+// face out: a narrow lobe's while the moon is the light, whose even disk stands for it weighed against its
+// light sample (the old renderer's). `starShare` is the stars' share of what is seen, luminance against
+// the sky's in front of them (the old renderer's g_skyStars), which the sky's albedo guide is raised by.
+float3 skySeen(SkyFrame* sky, float3 dir, float pixelAngle, bool withSun, bool withMoon, out float starShare)
 {
   float        leave;
   const float3 radiance = skyAlong(sky, dir, leave);
+  starShare             = 0.0;
   if(!(leave > 0.0))
     return radiance;
-  const float r      = (*sky->sunDisk).observerRadius;
-  float3      behind = starsAlong(sky, dir, pixelAngle, r) + moonDisk(sky, dir);
+  const float  r      = (*sky->sunDisk).observerRadius;
+  const float3 stars  = starsAlong(sky, dir, pixelAngle, r) * leave;
+  float3       behind = float3(0.0);
+  if(withMoon)
+    behind += moonDisk(sky, dir);
   if(withSun)
     behind += skyLightDisk(sky, dir);
-  return radiance + behind * leave;
+  const float starLight = dot(stars, kSkyLuminance);
+  if(starLight > 0.0)
+    starShare = saturate(starLight / max(starLight + dot(radiance, kSkyLuminance), kSkyLeastLight));
+  return radiance + stars + behind * leave;
+}
+float3 skySeen(SkyFrame* sky, float3 dir, float pixelAngle, bool withSun, bool withMoon = true)
+{
+  float starShare;
+  return skySeen(sky, dir, pixelAngle, withSun, withMoon, starShare);
+}
+
+// --- the air between the camera and what it sees (the old renderer's evalAerialPerspective, a level land's)
+
+// The air along the segment from `eye` to `point` (the world's frame, scene units), marched through the
+// atmosphere (aerial_perspective.h.slang) from the eye's height: the bake's observer stands on the scene's
+// floor `floorY`, and the eye as high over it as it stands (the old renderer's
+// aerialPerspectiveEyeAltitudeKm). What it adds is in the sky's units; under the clouds the sums take their
+// shade at the scene's origin, a haze's glow the share of the distant air the sun still reaches, and the
+// sun's one-sample estimate is left clear, for the caller to shadow where its point stands.
+AerialMarch skyAirBefore(SkyFrame* sky, float3 eye, float floorY, float3 point, float2 u)
+{
+  const float3 displacement = (point - eye) * kSkyKmPerUnit;
+  // a surface the eye stands on has no air in front of it (and no direction to march along)
+  if(dot(displacement, displacement) < kSkyLeastAirKm * kSkyLeastAirKm)
+    return noAerialMarch();
+  const SkySunDisk disk      = *sky->sunDisk;
+  const float      eyeKm     = sky->observerAltitude + max(eye.y - floorY, 0.0) * kSkyKmPerUnit;
+  const float3     observer  = float3(0.0, g_skyAtmosphere.bottomRadius + eyeKm, 0.0);
+  const float      skyRadius = skyEyeRadius(g_skyAtmosphere, disk.observerRadius, eyeKm, 1.0);
+  AerialMarch      march     = marchAerialPerspective(g_skyAtmosphere, g_skyTransmittance, g_skyScattering, g_skySingleMie,
+                                                      g_skyIrradiance, observer, skyRadius, displacement, sky->toLight.xyz, u);
+  march.inScatter -= march.sunInScatter * (1.0 - disk.cloudShadow) + march.glow * (1.0 - disk.sunlitGround);
+  march.sunInScatter *= disk.cloudShadow;
+  march.glow *= disk.sunlitGround;
+  // spectral radiance at three wavelengths, as the bake converts the sky's
+  march.inScatter *= SKY_RADIANCE_TO_LUMINANCE;
+  march.sunInScatter *= SKY_RADIANCE_TO_LUMINANCE;
+  march.sunEstimate *= SKY_RADIANCE_TO_LUMINANCE;
+  march.glow *= SKY_RADIANCE_TO_LUMINANCE;
+  return march;
 }
 
 // --- a light sample of the lighting field

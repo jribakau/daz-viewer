@@ -86,6 +86,14 @@ std::filesystem::path writeDusk() {
   return folder() / "dusk.fvscene";
 }
 
+// A scene file that only sets the stage: the physical sky with its sun at `azimuthDeg`
+std::filesystem::path writeLightOnly(float azimuthDeg) {
+  const std::filesystem::path path = folder() / "light.fvscene";
+  std::ofstream(path, std::ios::binary) << R"({"version": 3, "props": [], "lighting": {"envSource": "sky", "sunAzimuth": )"
+                                        << azimuthDeg << R"(, "sunElevation": 40, "sunTime": null, "sunSeason": "summer"}})";
+  return path;
+}
+
 // Opens `path` and runs the UI's jobs until its scene is drawn
 void open(Session& session, FakeDisplay& display, UiQueue& ui, const std::filesystem::path& path) {
   session.open(path);
@@ -193,4 +201,87 @@ TEST(SessionSky, UnderThePhysicalSkyTheClockFollowsTheSun) {
   s.sun.elevationDeg = 85.0f;
   session.setSurroundings(s);
   EXPECT_FALSE(session.document().stage.surroundings.sky.hour);
+}
+
+TEST(SessionSky, AFileThatOnlySetsTheStageIsALightingStepTheVersionsCarry) {
+  // once the versions carry their light, a file's light lands in the version too: an undo of a later edit
+  // keeps it, and only its own undo takes it back
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  open(session, display, ui, writeDusk());
+  const Surroundings opened = session.document().stage.surroundings;
+  const uint32_t     prop   = session.document().scene->props.front().id;
+  Surroundings       lit    = opened;
+  lit.sun.azimuthDeg        = 90.0f;
+  session.setSurroundings(lit);
+
+  session.open(writeLightOnly(200.0f));
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_EQ(session.document().stage.surroundings.sun.azimuthDeg, 200.0f);
+  EXPECT_EQ(session.history().undoLabel(), "Lighting");
+  ASSERT_TRUE(session.document().scene->surroundings);
+  EXPECT_EQ(session.document().scene->surroundings->sun.azimuthDeg, 200.0f);
+
+  session.setShown(prop, false);
+  session.undo();  // the prop shown again, the file's light kept
+  EXPECT_TRUE(session.document().scene->props.front().shown);
+  EXPECT_EQ(session.document().stage.surroundings.sun.azimuthDeg, 200.0f);
+  EXPECT_EQ(display.stages.back().surroundings.sun.azimuthDeg, 200.0f);
+  session.undo();  // the light before the file's
+  EXPECT_EQ(session.document().stage.surroundings.sun.azimuthDeg, 90.0f);
+  session.undo();
+  EXPECT_EQ(session.document().stage.surroundings, opened);
+}
+
+TEST(SessionSky, AnOpenedSceneIsFramedThoughItsLightChangedWhileItBuilt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(800.0f, 600.0f);
+  const fv::scene::CameraView before = session.document().stage.view;
+  session.open(writeDusk());
+  while(display.built.empty())
+    ASSERT_TRUE(ui.runNext());
+  // the scene on its way to the GPU, a slider of the Light tab dragged: a version that draws the same
+  Surroundings lit = session.document().stage.surroundings;
+  lit.sun.azimuthDeg += 20.0f;
+  session.setSurroundings(lit, "light #1", Merge::Gesture);
+  display.built.back()({});
+  ASSERT_TRUE(ui.runNext());
+  const fv::scene::CameraView framed = session.document().stage.view;
+  EXPECT_NE(framed.target, before.target);  // framed on the triangle
+  // and not again on a later draw
+  session.orbit(0.2f, 0.0f);
+  const fv::scene::CameraView moved = session.document().stage.view;
+  session.setShown(session.document().scene->props.front().id, false);
+  while(display.built.size() < 2)
+    ASSERT_TRUE(ui.runNext());
+  display.built.back()({});
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_EQ(session.document().stage.view.eye, moved.eye);
+  EXPECT_EQ(session.document().stage.view.target, moved.target);
+}
+
+TEST(SessionSky, ALightingStepTellsTheLightListenerNotTheDocuments) {
+  // each step of a drag refreshes what shows the light and the history, not every panel
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  open(session, display, ui, writeDusk());
+  int lights = 0, documents = 0;
+  session.setLightListener([&] { ++lights; });
+  session.setDocumentListener([&] { ++documents; });
+  Surroundings s = session.document().stage.surroundings;
+  for(int step = 1; step <= 3; ++step) {
+    s.sky.visibilityKm = 10.0f * float(step);
+    session.setSurroundings(s, "light #1", Merge::Gesture);
+  }
+  EXPECT_EQ(lights, 3);
+  EXPECT_EQ(documents, 0);
+  EXPECT_TRUE(session.modified());
+  EXPECT_EQ(session.history().undoLabel(), "Lighting");
+  session.undo();  // an undo is the document's
+  EXPECT_GE(documents, 1);
+  EXPECT_EQ(session.document().stage.surroundings.sky.visibilityKm, 0.0f);
 }

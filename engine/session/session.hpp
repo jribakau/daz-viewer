@@ -190,7 +190,8 @@ public:
   /// by side, and its lights; its view through the camera it looks through, if it does. Every prop the
   /// file lists is the document's, as the file has it, even one that isn't drawn: a camera, a group, one
   /// that couldn't be read (takeErrors says why), and one hidden, which is read once it is shown. One
-  /// that lists no props only sets the stage, and the document stays the one it was. Whatever is opened
+  /// that lists no props only sets the stage, and the document stays the one it was: the light it gives
+  /// is a lighting step, as setSurroundings' (its view and look aren't steps). Whatever is opened
   /// after a .fvscene keeps its view, unless the scene is framed before it comes. An open that lists
   /// props is a new document: its history starts again, and it is saved as it is.
   void open(const std::filesystem::path& path);
@@ -359,6 +360,10 @@ public:
   /// file or whether it is modified may have changed (an open, an edit, an undo, a prop read, a save),
   /// so what shows them reads them again
   void setDocumentListener(std::function<void()> listener) { m_documentListener = std::move(listener); }
+  /// What to call, on the UI thread, once a lighting step (setSurroundings) made a version that differs in
+  /// its light alone: the history and whether the document is modified changed, and what shows the light
+  /// reads it again. The document listener isn't called for it (session/session_sky.cpp).
+  void setLightListener(std::function<void()> listener) { m_lightListener = std::move(listener); }
 
   /// The prop selected (doc::Prop::id), outlined in the view and edited by the Scene tab; 0 for none.
   /// Not an edit, nor saved.
@@ -687,12 +692,13 @@ private:
   /// gone elsewhere by then: a version made since that draws the same takes it as its own, and one edits
   /// went on to from it (a drag of a slider or of a prop) has it drawn on the way, the newest after it
   void startDraw();
-  /// A version has been drawn, or has failed on its way to the GPU
+  /// A version has been drawn, or has failed on its way to the GPU; its draw began at m_jumps `jumps`
   void sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
                   const scene::Bounds&                     bounds,
                   const detail::DrawStats&                 stats,
                   std::chrono::steady_clock::time_point    since,
-                  const Display::Built&                    built);
+                  const Display::Built&                    built,
+                  uint64_t                                 jumps);
   /// Reads, on the loader, each prop the document draws that wasn't read when it was opened
   void readUnread();
   /// Prop `id` is read: its model (and pose; its materials as its file has them; a DAZ figure's editable
@@ -736,6 +742,10 @@ private:
   void lightVersions();
   /// After an undo or a redo: the stage lit as the version is, where it has a light of its own
   void lightAsVersion();
+  /// A version with the surroundings asked for now (surroundingsWanted) as a "Lighting" undo step (`kind`
+  /// and `merge` as doc::History::record takes them), drawn, and the light listener told; what is far
+  /// back is made lighter only when it is a step of its own
+  void recordLight(std::string kind, doc::History::Merge merge);
   /// Reads the environment image at `path` on the image loader and has the display light with it;
   /// once it does, it is the document's, and its source Image if that is still what was last asked
   void loadImage(const std::filesystem::path& path);
@@ -919,6 +929,7 @@ private:
   std::function<void()>                 m_viewListener;         // setViewListener's
   std::function<void()>                 m_documentListener;     // setDocumentListener's
   std::function<void()>                 m_selectionListener;    // setSelectionListener's
+  std::function<void()>                 m_lightListener;        // setLightListener's
   uint32_t                              m_importsUnderWay = 0;  // files asked for and not yet in the document
   std::shared_ptr<const doc::Scene>     m_saved;                // the version as it was opened or saved
   std::shared_ptr<const doc::Scene>     m_savedShown;           // that one as the timeline shows it: no change to save

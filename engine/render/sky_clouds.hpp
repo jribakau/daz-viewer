@@ -87,6 +87,8 @@ private:
   enum Pass : uint32_t { March, Filter, Air, AirShade, Shadow, Shafts, PassCount };
   /// The noise's passes, of sky_clouds_noise.slang
   enum Noise : uint32_t { Shape, Detail, Weather, Turbulence, NoiseCount };
+  /// Frees the images, their views and the buffers (what create made, or made of them before it failed)
+  void release();
 
   VkDevice                                m_device = VK_NULL_HANDLE;
   nvvk::ResourceAllocator*                m_alloc  = nullptr;

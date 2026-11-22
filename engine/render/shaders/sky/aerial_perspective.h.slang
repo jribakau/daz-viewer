@@ -331,8 +331,8 @@ AerialMarch marchAerialPerspective(SkyAtmosphereParameters atmosphere,
   return march;
 }
 
-// (The old renderer's aerial perspective of a surface the camera sees, evalAerialPerspective, is the
-// land's: the world lane's, not ported here. What stays is the march the clouds' bake lights the air with.)
+// (The old renderer's aerial perspective of a surface the camera sees, evalAerialPerspective, is
+// sky_trace.h.slang's skyAirBefore, for a level land; the march here lights the clouds' bake's air too.)
 AerialMarch noAerialMarch()
 {
   AerialMarch none   = {};

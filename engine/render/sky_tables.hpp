@@ -65,6 +65,8 @@ private:
   };
   /// Dispatches `pass` over a 2D table `width` x `height`, or each layer of the scattering tables
   void dispatch(VkCommandBuffer cmd, Pass pass, uint32_t width, uint32_t height, int order, int densitySamples, bool layers) const;
+  /// Frees the tables and their parameters (what create made, or made of them before it failed)
+  void release();
 
   VkDevice                               m_device = VK_NULL_HANDLE;
   nvvk::ResourceAllocator*               m_alloc  = nullptr;

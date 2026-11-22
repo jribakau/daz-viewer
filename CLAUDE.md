@@ -390,7 +390,7 @@ notice that counts them (`foldErrors`), and a failure's notice of where it was a
 The physical sky (`Environment::Source::Sky`, its own settings `scene::Sky` in `Surroundings`: the Air's visibility, the
 clock's hour and season, the moon, the night sky, whether the exposure follows the sun, and the clouds' three tiers, seed
 and wind) is the old renderer's, its Slang shaders under `render/shaders/sky/` (Bruneton's precomputed scattering,
-takram's clouds, the night sky: copied, the old renderer's surface aerial perspective left out). The clock is the old app's
+takram's clouds, the night sky: copied). The clock is the old app's
 sunPath.ts (`scene/sun_path.*`: the sun and the moon at an hour, the stops, the meter `skyMeter`) with the dial's geometry
 (`scene/sun_dial.*`), and what the renderer lights with is `scene::skyLightOf` (`scene/sky_light.*`: the sun, or the moon once
 its light beats the twilight's, the other body's sky, the celestial axes). On the render thread `render::Sky`
@@ -399,18 +399,31 @@ only when the air changes: a drag's quality at once, the settled one once the ed
 clouds (`render/sky_clouds.*`, made the first time it has some: a drag's quarter-size preview, the full bake once they
 rest, every frame a preview while they drift) and its lighting field (`sky_bake.slang`: the sky without its sun into a
 1024 x 512 image, each texel's alpha its light sample's pdf, drawn by a sum pyramid on the GPU, `sampleSkyField`, so a new
-sky needs nothing of the CPU), all recorded into the frame's command buffer behind a wait for the frames reading them;
-`Sky::owes` keeps the viewport drawing until the settled ones are made. The path tracer reads it through set 2 and
-`PathFrame::sky` (`shaders/sky/sky_trace.h.slang`): the camera, a mirror and a narrow lobe see it per ray (the clouds,
-the stars, the moon's face, the sun's disk through the clouds), the sun's light is the disk's through the air times
-the clouds' shadow where it lands, and a night's light is kept scaled by whole powers of four (`PathFrame::lightScale`)
-for the moving view's half floats, the develop pass's exposure over it (`Renderer::developedLook`, which also follows
-the sun and what the clouds leave, read back from the bake's meter). A scene file's sky keys are `io/scene_sky.*`, read
+sky needs nothing of the CPU; baked again only for what its bake reads, `Sky::BakedLight`), all recorded into the frame's
+command buffer behind a wait for the frames reading them (their mips blitted in GENERAL, `sky::generateMips`: a level
+taken through UNDEFINED by an inferred barrier isn't ordered after those reads); `Sky::owes` keeps the viewport drawing
+until the settled ones are made, and what couldn't be made is freed and tried again only once the sky is asked for anew.
+The path tracer reads it through set 2 and `PathFrame::sky` (`shaders/sky/sky_trace.h.slang`): the camera, a mirror and
+a narrow lobe see it per ray (the clouds, the stars, the moon's face, the sun's disk through the clouds; while the moon
+is the light a mirror sees its face alone and a narrow lobe its even disk, weighed against its light sample), the sky's
+albedo guide raised toward 1 by the stars' share there (so a denoiser keeps them), the sun's light is the disk's
+through the air times the clouds' shadow where it lands, the air between the eye and the camera's first hit is the
+old renderer's aerial perspective (`skyAirBefore`, path_trace.slang's `throughAir`: the Air's atmosphere marched from the
+eye's height over the scene's floor, its sun's share shadowed by one ray from a point picked along it, traced as often
+as it can matter), and a night's light is kept scaled by whole powers of four (`PathFrame::lightScale`) for the moving
+view's half floats, the develop pass's exposure over it (`Renderer::developedLook`, which also follows the sun and what
+the clouds leave, read back from the bake's meter; a linear capture says the scale, `Capture::lightScale`, which the
+pixel readout takes out, `render::sceneLightOf`). The Camera tab says what the metering adds under Follow the sky
+(`skyMeterHint`, the clouds' reading from `Viewport::Stats::cloudReading`). A scene file's sky keys are `io/scene_sky.*`, read
 as the old app opened them (a file from before the clouds clear, its clock following the sun); the Light tab's sky
 rows and the sun dial are `app/sky_controls.*` and `app/sun_dial.*`, the sky's presets `app/light_presets.*`. The
 light round the scene is an undo step now (`doc::Scene::surroundings`, `session/session_sky.cpp`: each version carries
-the surroundings asked for, an undo or a redo lights the stage as its version does; one step a gesture of the Light
-tab's controls, `Controls::gesture`). `--sky-compare` times a still under the Studio and under the scene's own light.
+the surroundings asked for, an undo or a redo lights the stage as its version does, and a file that only sets the
+stage is a step too; one step a gesture of the Light tab's controls, `Controls::gesture`: a drag however long it
+pauses, a run of one control's steps while they come within the history's merge window, `Controls::held`). A lighting
+step tells the light listener alone (`Session::setLightListener`: the history, the Light and Camera tabs), not the
+document's, and a version of it drawn while an opened scene built frames it as the scene would have (`sceneDrawn`'s
+`drawnAlike`). `--sky-compare` times a still under the Studio and under the scene's own light.
 
 Where the lanes meet: a frame played is a version flattened on the last (the draw worker's cache), so a pose-only frame
 makes only the sets its joints move and refits their BLASes after its first; a wear, a take-off, a hidden item, a camera

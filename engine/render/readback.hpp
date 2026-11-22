@@ -71,14 +71,22 @@ struct Capture {
   float  lightShare = 1.0f;
   /// Linear: the matrix the light goes through, a row at a time (linearRows)
   std::array<glm::vec3, 3> rows{glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)};
-  uint32_t                 samples    = 0;  ///< of each pixel's light in the still; 0 for a moving view's frame
-  uint32_t                 maxSamples = 0;  ///< the samples the still stops at
+  /// Linear: the scale the frame's light is kept at (PathFrame::lightScale, a night's whole power of four):
+  /// `light` and `denoised` hold the scene's light times it, and `rows` take it back out
+  float    lightScale = 1.0f;
+  uint32_t samples    = 0;  ///< of each pixel's light in the still; 0 for a moving view's frame
+  uint32_t maxSamples = 0;  ///< the samples the still stops at
 };
 
 /// The matrix a linear capture's light goes through, a row at a time: the look's exposure, white balance
 /// and tint, as the develop pass's (developInputRows), but the exposure as the user set it, without the
 /// scale ACES's curve takes it at, so that a saved EXR is as bright under either tone map
 std::array<glm::vec3, 3> linearRows(const scene::Look& look);
+
+/// The scene's light (radiance, the path tracer's units) of a Linear capture's pixel that linearRgb gave as
+/// `developed`: back through its rows, and the frame's light scale taken out; black where the rows can't
+/// be undone (an exposure of 0)
+glm::vec3 sceneLightOf(const Capture& capture, const glm::vec3& developed);
 
 /// A Developed capture as 8-bit sRGB RGB, three bytes a pixel, rows top first: the levels the screen
 /// shows (the picture's dithered colour, rounded as the swapchain's copy rounds it). Empty for a Linear
@@ -112,6 +120,8 @@ struct DevelopedFrame {
   /// The light is display values (a View › Display mode that checks the scene): a linear capture takes
   /// them as they are, as the old renderer's EXR of a debug view did
   bool flat = false;
+  /// The scale the light is kept at (PathFrame::lightScale): the scene's light times it
+  float lightScale = 1.0f;
 };
 
 /// Reads pictures back from the frames on the render thread, never waiting on the GPU: a request waits

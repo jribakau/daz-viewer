@@ -59,17 +59,22 @@ std::string SkyTables::create() {
     image.descriptor.sampler = m_sampler;
     return r;
   };
+  // what was made before one failed goes with it: a later try makes them all again
+  const auto failed = [this](std::string error) {
+    release();
+    return error;
+  };
   for(auto [image, extent] : {std::pair(&m_transmittance, kTransmittanceExtent), std::pair(&m_irradiance, kIrradianceExtent),
                               std::pair(&m_scattering, kScatteringExtent), std::pair(&m_singleMie, kScatteringExtent),
                               std::pair(&m_deltaIrradiance, kIrradianceExtent), std::pair(&m_deltaRayleigh, kScatteringExtent),
                               std::pair(&m_deltaMie, kScatteringExtent), std::pair(&m_deltaScatteringDensity, kScatteringExtent),
                               std::pair(&m_deltaMultiple, kScatteringExtent)})
     if(const VkResult r = make(*image, extent); r != VK_SUCCESS)
-      return std::format("the sky's tables don't fit in GPU memory ({})", string_VkResult(r));
+      return failed(std::format("the sky's tables don't fit in GPU memory ({})", string_VkResult(r)));
   if(const VkResult r = m_alloc->createBuffer(m_parameters, sizeof(::shaderio::SkyAtmosphereParameters),
                                               VK_BUFFER_USAGE_2_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
      r != VK_SUCCESS)
-    return std::format("the sky's atmosphere couldn't be put on the GPU ({})", string_VkResult(r));
+    return failed(std::format("the sky's atmosphere couldn't be put on the GPU ({})", string_VkResult(r)));
   m_created = true;
   m_quality = {};
   return {};
@@ -120,10 +125,15 @@ void SkyTables::record(VkCommandBuffer cmd, const ::shaderio::SkyAtmosphereParam
   vkCmdUpdateBuffer(cmd, m_parameters.buffer, 0, sizeof(parameters), &parameters);
   nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-  // every build writes each table whole: what they held may go (UNDEFINED discards it)
+  // every build writes each table whole: what they held may go (UNDEFINED discards it), but only once
+  // every read of them before is done (the transition's own first scope: an inferred one has none)
   for(const nvvk::Image* image : {&m_transmittance, &m_irradiance, &m_scattering, &m_singleMie, &m_deltaIrradiance,
                                   &m_deltaRayleigh, &m_deltaMie, &m_deltaScatteringDensity, &m_deltaMultiple})
-    nvvk::cmdImageMemoryBarrier(cmd, {image->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL});
+    nvvk::cmdImageMemoryBarrier(cmd, {.image         = image->image,
+                                      .oldLayout     = VK_IMAGE_LAYOUT_UNDEFINED,
+                                      .newLayout     = VK_IMAGE_LAYOUT_GENERAL,
+                                      .srcStageMask  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                      .srcAccessMask = VK_ACCESS_2_NONE});
   const int samples = quality.densitySamples;
   dispatch(cmd, Transmittance, TRANSMITTANCE_TEXTURE_WIDTH, TRANSMITTANCE_TEXTURE_HEIGHT, 0, samples, false);
   dispatch(cmd, DirectIrradiance, IRRADIANCE_TEXTURE_WIDTH, IRRADIANCE_TEXTURE_HEIGHT, 0, samples, false);
@@ -137,15 +147,19 @@ void SkyTables::record(VkCommandBuffer cmd, const ::shaderio::SkyAtmosphereParam
   m_quality = quality;
 }
 
+void SkyTables::release() {
+  for(nvvk::Image* image : {&m_transmittance, &m_irradiance, &m_scattering, &m_singleMie, &m_deltaIrradiance,
+                            &m_deltaRayleigh, &m_deltaMie, &m_deltaScatteringDensity, &m_deltaMultiple})
+    m_alloc->destroyImage(*image);
+  m_alloc->destroyBuffer(m_parameters);
+  m_created = false;
+}
+
 void SkyTables::deinit() {
   for(ComputePipeline& pass : m_passes)
     pass.deinit();
-  if(m_alloc) {
-    for(nvvk::Image* image : {&m_transmittance, &m_irradiance, &m_scattering, &m_singleMie, &m_deltaIrradiance,
-                              &m_deltaRayleigh, &m_deltaMie, &m_deltaScatteringDensity, &m_deltaMultiple})
-      m_alloc->destroyImage(*image);
-    m_alloc->destroyBuffer(m_parameters);
-  }
+  if(m_alloc)
+    release();
   if(m_sampler)
     vkDestroySampler(m_device, m_sampler, nullptr);
   m_sampler = VK_NULL_HANDLE;

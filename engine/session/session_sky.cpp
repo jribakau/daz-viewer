@@ -4,6 +4,7 @@
 #include "engine/scene/sun_path.hpp"
 #include "engine/session/session.hpp"
 
+#include <chrono>
 #include <map>
 
 namespace fv::session {
@@ -29,9 +30,23 @@ void Session::setSurroundings(const scene::Surroundings& surroundings, std::stri
   lightVersions();
   takeSurroundings(wanted);
   m_display.setStage(m_doc.stage);
+  recordLight(std::move(kind), merge);
+}
+
+void Session::recordLight(std::string kind, doc::History::Merge merge) {
   auto next          = std::make_shared<doc::Scene>(*m_doc.scene);
-  next->surroundings = std::make_shared<const scene::Surroundings>(std::move(wanted));
-  edit(std::move(next), kLightingLabel, std::move(kind), merge);  // and drawn: the mix of the lamps and the glow is the scene's
+  next->surroundings = std::make_shared<const scene::Surroundings>(surroundingsWanted());
+  // a step like any edit's, but no prop changed: nothing is keyed, and only the light's readers are told
+  // (the document listener refreshes every panel, which a drag's steps would make the UI thread's work)
+  const uint64_t begun = m_history.mark();
+  m_history.record(m_doc.scene, kLightingLabel, std::move(kind), doc::History::Clock::now(), merge);
+  m_doc.scene    = std::move(next);
+  m_versionSince = std::chrono::steady_clock::now();
+  if(m_history.mark() != begun)
+    thinHistory();  // a step more: what is far back is made lighter
+  drawScene();      // the mix of the lamps and the glow is the scene's; the rest draws as it did (drawnAlike)
+  if(m_lightListener)
+    m_lightListener();
 }
 
 void Session::lightVersions() {

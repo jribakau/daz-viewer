@@ -11,6 +11,7 @@
 #include <vector>
 
 class QFormLayout;
+class QObject;
 
 namespace fv::app {
 
@@ -134,16 +135,30 @@ public:
 
   void refresh() const;
 
-  /// Which gesture the user's last edit is of: each slider's drag one however long it pauses, each other
-  /// edit (a click, a value typed, a step of a slider, a colour picked) one of its own, so a panel can make
-  /// each one undo step (doc::History::Merge::Gesture by a kind naming it)
+  /// Which gesture the user's last edit is of: each slider's drag one however long it pauses, a run of one
+  /// control's steps (its arrows held, its wheel turned, its keys, a value typed into it) one, each other
+  /// edit (a click, a colour picked) one of its own, so a panel can make each one undo step: by a kind
+  /// naming it, joined as held() says
   uint64_t gesture() const { return m_gesture; }
+  /// Whether the last edit's gesture joins its undo step whenever it comes (a drag, however long it pauses:
+  /// doc::History::Merge::Gesture), not only within the history's merge window (a run of steps, which a
+  /// pause ends: Merge::Window)
+  bool held() const { return m_held; }
   /// Starts another gesture: an edit of a control of the panel's own
-  void newGesture() { ++m_gesture; }
+  void newGesture() {
+    ++m_gesture;
+    m_held     = true;
+    m_stepping = nullptr;
+  }
+  /// A step of `control` (an arrow, a wheel's turn, a key, a value typed): the gesture of the steps of it
+  /// just before, else another
+  void stepped(const QObject* control);
 
 private:
   std::vector<std::function<void()>> m_refresh;  // each control's
-  uint64_t                           m_gesture = 0;
+  uint64_t                           m_gesture  = 0;
+  bool                               m_held     = true;
+  const QObject*                     m_stepping = nullptr;  // the control the last edit stepped, if it was a step
 };
 
 }  // namespace fv::app

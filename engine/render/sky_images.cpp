@@ -60,17 +60,20 @@ VkResult makeSampler(VkDevice device, bool repeatU, bool repeatV, VkSampler& sam
   return vkCreateSampler(device, &info, nullptr, &sampler);
 }
 
-void generateVolumeMips(VkCommandBuffer cmd, VkImage image, uint32_t size, uint32_t levels) {
+void generateMips(VkCommandBuffer cmd, VkImage image, VkExtent3D extent, uint32_t levels) {
+  const auto at = [&](uint32_t level) {
+    return VkOffset3D{int32_t(std::max(extent.width >> level, 1u)), int32_t(std::max(extent.height >> level, 1u)),
+                      int32_t(std::max(extent.depth >> level, 1u))};
+  };
   for(uint32_t level = 1; level < levels; ++level) {
+    // the level above written (by the passes, or the last blit) before it is read
     nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                            VK_PIPELINE_STAGE_2_TRANSFER_BIT);
-    const int32_t     src = int32_t(std::max(size >> (level - 1), 1u));
-    const int32_t     dst = int32_t(std::max(size >> level, 1u));
     const VkImageBlit blit{
         .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1},
-        .srcOffsets     = {{0, 0, 0}, {src, src, src}},
+        .srcOffsets     = {{0, 0, 0}, at(level - 1)},
         .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
-        .dstOffsets     = {{0, 0, 0}, {dst, dst, dst}},
+        .dstOffsets     = {{0, 0, 0}, at(level)},
     };
     vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
   }

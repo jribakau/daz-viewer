@@ -94,12 +94,12 @@ constexpr int  kLibraryWidth     = 560;  // px, the Library's before it is ever 
 // reading, and a moment more (the old app's notices of them)
 constexpr auto kSessionNote = std::chrono::seconds(6);
 // --cameras: how far it drags the view, pixels (a fifth of a turn); the light mix it sets, the lamps a
-// stop up and the sky a warm tint; and the steps it undoes after: the free view, the lock, the move, the
-// look through, the light and the camera
+// stop up and the sky a warm tint; and the steps it undoes after: the light put back as it starts, the free
+// view, the lock, the mix, the move, the look through, the light and the camera
 constexpr float     kCameraSmokeOrbit = 240.0f;
 constexpr float     kCameraSmokeStops = 1.0f;
 constexpr glm::vec3 kCameraSmokeTint  = glm::vec3(1.0f, 0.8f, 0.6f);
-constexpr int       kCameraSmokeSteps = 6;
+constexpr int       kCameraSmokeSteps = 8;
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -127,7 +127,7 @@ MainWindow::MainWindow(render::Device& device)
   m_renderPanel =
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
   m_lightPanel  = new LightPanel(*m_session);
-  m_cameraPanel = new CameraPanel(*m_session);
+  m_cameraPanel = new CameraPanel(*m_session, [this] { return m_viewport->viewport().stats().cloudReading; });
   m_materialPanel =
       new MaterialPanel(*m_session, [this](const QString& text) { m_library->showMaterials(text); }, contentLibrary());
   m_morphsPanel = new MorphsPanel(*m_session);
@@ -176,6 +176,12 @@ MainWindow::MainWindow(render::Device& device)
     m_cameraPanel->refresh();
   });
   m_session->setDocumentListener([this] { documentChanged(); });
+  // a lighting step: its history, and the tabs that show the light (each other panel stays as it is)
+  m_session->setLightListener([this] {
+    historyChanged();
+    m_lightPanel->refresh();
+    m_cameraPanel->refresh();
+  });
   // a click in the view selects: the status bar names it, and the log; the status once the session is
   // done, as it may say so in the middle of an edit, and the status may show a dialog
   m_session->setSelectionListener([this] {
@@ -412,14 +418,7 @@ void MainWindow::documentChanged() {
   const std::string name = m_session->documentName();
   setWindowTitle(name.empty() ? QApplication::applicationName() :
                                 tr("%1[*] - %2").arg(QString::fromStdString(name), QApplication::applicationName()));
-  setWindowModified(m_session->modified());
-  if(m_undo) {
-    const doc::History& history = m_session->history();
-    m_undo->setEnabled(history.canUndo());
-    m_undo->setText(history.canUndo() ? tr("&Undo %1").arg(QString::fromStdString(history.undoLabel())) : tr("&Undo"));
-    m_redo->setEnabled(history.canRedo());
-    m_redo->setText(history.canRedo() ? tr("&Redo %1").arg(QString::fromStdString(history.redoLabel())) : tr("&Redo"));
-  }
+  historyChanged();
   m_scenePanel->refresh();
   m_lightPanel->refresh();   // its lights
   m_cameraPanel->refresh();  // its cameras, and the lens of the one looked through
@@ -434,6 +433,17 @@ void MainWindow::documentChanged() {
     m_library->refreshSelection();  // Put on figure, or Take off once it is worn
   if(m_animationPanel)
     m_animationPanel->refresh();
+}
+
+void MainWindow::historyChanged() {
+  setWindowModified(m_session->modified());
+  if(!m_undo)
+    return;
+  const doc::History& history = m_session->history();
+  m_undo->setEnabled(history.canUndo());
+  m_undo->setText(history.canUndo() ? tr("&Undo %1").arg(QString::fromStdString(history.undoLabel())) : tr("&Undo"));
+  m_redo->setEnabled(history.canRedo());
+  m_redo->setText(history.canRedo() ? tr("&Redo %1").arg(QString::fromStdString(history.redoLabel())) : tr("&Redo"));
 }
 
 bool MainWindow::save() {
@@ -705,7 +715,8 @@ void MainWindow::camerasWhenDrawn() {
       }
       case 2: {
         m_session->setSurroundings({});
-        // the free view, the lock, the move, the look through, the light and the camera taken back
+        // the light as it starts, the free view, the lock, the mix, the move, the look through, the light
+        // and the camera taken back (the light round the scene is an undo step too)
         for(int i = 0; i < kCameraSmokeSteps && history.canUndo(); ++i) {
           LOGI("Cameras: undo %s\n", history.undoLabel().c_str());
           m_session->undo();
