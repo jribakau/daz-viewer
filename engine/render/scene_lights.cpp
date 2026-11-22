@@ -14,6 +14,7 @@ namespace {
 
 static_assert(uint32_t(scene::Light::Type::Point) == shaderio::kLightPoint && uint32_t(scene::Light::Type::Spot) == shaderio::kLightSpot
               && uint32_t(scene::Light::Type::Directional) == shaderio::kLightDirectional);
+static_assert(scene::LightProfile::kSamples == shaderio::kProfileSamples);
 
 // How bright a colour looks: Rec. 709's weights, which an emitter's power is measured by
 constexpr glm::vec3 kLuminance(0.2126f, 0.7152f, 0.0722f);
@@ -39,7 +40,7 @@ shaderio::GpuLight gpuLight(const scene::PlacedLight& placed) {
           .cosOuter  = std::cos(outer),
           .cosInner  = std::cos(inner),
           .type      = uint32_t(l.type),
-          .pad       = 0};
+          .profile   = shaderio::kNoProfile};
 }
 
 // Vose's alias method over `weights`, which sum to more than 0: each entry's chance of being kept
@@ -105,9 +106,22 @@ glm::vec3 imageMean(const scene::Image& image) {
 }
 
 SceneLights gatherLights(const scene::RenderScene& scene, const BlasLayout& layout, std::span<const glm::vec3> imageMeans) {
-  SceneLights out;
-  for(const scene::PlacedLight& light : scene.lights)
-    out.lights.push_back(gpuLight(light));
+  SceneLights                             out;
+  std::vector<const scene::LightProfile*> profiles;  // those in out.profiles, in order
+  for(const scene::PlacedLight& light : scene.lights) {
+    shaderio::GpuLight gpu = gpuLight(light);
+    const auto*        web = light.light.profile.get();
+    if(web && light.light.type != scene::Light::Type::Directional && web->samples.size() == shaderio::kProfileSamples) {
+      auto found = std::ranges::find(profiles, web);
+      if(found == profiles.end()) {
+        profiles.push_back(web);
+        out.profiles.insert(out.profiles.end(), web->samples.begin(), web->samples.end());
+        found = profiles.end() - 1;
+      }
+      gpu.profile = uint32_t(found - profiles.begin()) * shaderio::kProfileSamples;
+    }
+    out.lights.push_back(gpu);
+  }
 
   // each entry's emitting triangles before it in its BLAS, the same for every instance of it
   out.entryEmitters.assign(layout.entries.size(), 0);

@@ -188,6 +188,9 @@ public:
   void orbit(float dx, float dy);
   void pan(float dx, float dy);
   void dolly(float steps);
+  /// Stands the camera where `view` says (a standard view, session/view_presets.hpp), upright: a move
+  /// of the camera, as a drag is
+  void setView(const scene::CameraView& view);
   /// Frames the scene drawn (the empty stage before one), as soon as the view's size is known
   void frameScene();
   /// The view's size, in the pixels the moves are given in: a fit and a pan need its shape

@@ -49,6 +49,9 @@ struct EncodedImage {
 
 /// Encodes `image` as a PNG or a JPEG (stb_image_write); an Exr `format` is refused
 [[nodiscard]] EncodedImage encodeImage(const Rgb8Image& image, ImageFileFormat format);
+/// Encodes `width` x `height` pixels of `channels` 8-bit channels each (1 grey, 2 grey and alpha, 3 RGB,
+/// 4 RGBA), rows top first, as a PNG (stb_image_write)
+[[nodiscard]] EncodedImage encodePng(uint32_t width, uint32_t height, uint32_t channels, std::span<const uint8_t> pixels);
 /// Encodes `image` as an OpenEXR of half floats, R, G and B (tinyexr, basis_universal's copy)
 [[nodiscard]] EncodedImage encodeExr(const RgbFloatImage& image);
 

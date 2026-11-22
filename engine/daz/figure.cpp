@@ -15,6 +15,7 @@
 #include "engine/daz/restyle.hpp"
 #include "engine/daz/subdivide.hpp"
 #include "engine/daz/surfaces.hpp"
+#include "engine/io/ies_profile.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/scene/color.hpp"
 #include "engine/scene/strands.hpp"
@@ -1191,7 +1192,7 @@ private:
       // a light shines down its node's -Z; one that isn't drawn is counted by why
       if(type == kLightType) {
         const Element sources[] = {definition->entry, node};
-        if(auto light = readLight(sources))
+        if(auto light = readLight(sources, [this](std::string_view file) { return lightProfile(file); }))
           out.model.lights.push_back({.light = *light, .node = *bone + 1});
         else
           ++m_unlit[light.error()];
@@ -1577,6 +1578,28 @@ private:
   std::vector<Surface>                          m_base;  // the surfaces as the asset came, before the request's presets
   std::vector<double>                           m_areas;  // each material's area at rest, its flux's (0 for the rest)
   std::map<std::string, size_t>                 m_unlit;  // the lights left out, by why
+
+  // The photometric web at library path `file` (a light's Light Profile), read once for the store; none
+  // where it can't be, which the notes say (its light then shines evenly)
+  std::shared_ptr<const scene::LightProfile> lightProfile(std::string_view file) {
+    std::string error;
+    auto        profile = m_store.remember<scene::LightProfile>(std::format("light profile:{}", file), [&] {
+      const auto path = m_store.library().find(file);
+      if(!path) {
+        error = "isn't in the content library";
+        return std::shared_ptr<const scene::LightProfile>();
+      }
+      auto read = io::readIesProfile(*path);
+      if(!read) {
+        error = read.error();
+        return std::shared_ptr<const scene::LightProfile>();
+      }
+      return std::make_shared<const scene::LightProfile>(std::move(*read));
+    });
+    if(!error.empty())
+      note(std::format("the light profile {} {}: its light shines evenly", file, error));
+    return profile;
+  }
 
 public:
   /// Notes the lights left out, so many for each reason

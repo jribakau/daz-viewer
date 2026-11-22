@@ -828,11 +828,32 @@ float spotFalloff(GpuLight light, float3 fromLight)
   return share * share;
 }
 
+// A light's photometric web along `fromLight` (scene::LightProfile, an IES file's: EXT_lights_ies, a DAZ
+// light's Light Profile), the angle from its axis read between its samples linearly (the old renderer's
+// sampleIesProfile); 1 for a light without one
+float profileFalloff(float* profiles, GpuLight light, float3 fromLight)
+{
+  if(light.profile == kNoProfile || profiles == nullptr)
+    return 1.0;
+  const float degrees = acos(clamp(dot(light.direction.xyz, fromLight), -1.0, 1.0)) * (180.0 / M_PI);
+  const float place   = degrees * float(kProfileSamples - 1) / 180.0;
+  const uint  below   = min(uint(place), kProfileSamples - 1);
+  const uint  above   = min(below + 1, kProfileSamples - 1);
+  return lerp(profiles[light.profile + below], profiles[light.profile + above], place - float(below));
+}
+
+// How much of a point's or a spot's intensity goes along `fromLight`: its spot's falloff and its
+// photometric web's
+float lightShape(float* profiles, GpuLight light, float3 fromLight)
+{
+  return spotFalloff(light, fromLight) * profileFalloff(profiles, light, fromLight);
+}
+
 // What `light` could give a surface at `pos` whose smooth normal is `normal`: its strength there (no
 // nearer than its sphere's radius), its spot's falloff, and its slant to the surface, nothing where it
 // is wholly under the surface's horizon. What the pick between lights goes by (the old renderer's
 // punctualLightPickEstimate, plainer): more than 0 wherever the light's sample could be.
-float lightEstimate(GpuLight light, float3 pos, float3 normal)
+float lightEstimate(float* profiles, GpuLight light, float3 pos, float3 normal)
 {
   const float strength = maxChannel(light.intensity.rgb);
   if(light.type == kLightDirectional)
@@ -848,7 +869,7 @@ float lightEstimate(GpuLight light, float3 pos, float3 normal)
     return strength / max(r * r, kMinLightDistance2);  // in its sphere: lit from every side
   const float  d   = sqrt(d2);
   const float3 dir = offset / d;
-  return strength * spotFalloff(light, -dir) * saturate(dot(normal, dir) + r / d) / max(d2, kMinLightDistance2);
+  return strength * lightShape(profiles, light, -dir) * saturate(dot(normal, dir) + r / d) / max(d2, kMinLightDistance2);
 }
 
 // One of the scene's lights for a light sample at `pos` (smooth normal `normal`), drawn by `u`: up to
@@ -873,7 +894,7 @@ int pickLight(PathFrame frame, float3 pos, float3 normal, float u, out float cha
   int   picked   = -1;
   for(uint i = 0; i < n; ++i)
   {
-    const float e = lightEstimate(frame.lights[i], pos, normal);
+    const float e = lightEstimate(frame.lightProfiles, frame.lights[i], pos, normal);
     if(!(e > 0.0))
       continue;
     total += e;
@@ -896,7 +917,7 @@ int pickLight(PathFrame frame, float3 pos, float3 normal, float u, out float cha
 // A light sample of `light` from `pos`: its radiance (a point's or a sharp directional light's
 // irradiance), a direction toward it, that direction's pdf (DIRAC for those two), and how far its
 // shadow ray goes to reach it
-float3 sampleLight(GpuLight light, float3 pos, float2 xi, out float3 toLight, out float pdf, out float tMax)
+float3 sampleLight(float* profiles, GpuLight light, float3 pos, float2 xi, out float3 toLight, out float pdf, out float tMax)
 {
   toLight = float3(0.0, 1.0, 0.0);
   pdf     = 0.0;
@@ -920,7 +941,7 @@ float3 sampleLight(GpuLight light, float3 pos, float2 xi, out float3 toLight, ou
   if(!(d > 0.0))
     return float3(0.0);
   const float3 centre  = offset / d;
-  const float  falloff = spotFalloff(light, -centre);
+  const float  falloff = lightShape(profiles, light, -centre);
   if(falloff <= 0.0)
     return float3(0.0);
   const float r = light.position.w;
@@ -1275,7 +1296,8 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
       {
         float3       toLight;
         float        pdf, tMax;
-        const float3 radiance = sampleLight(frame.lights[picked], hit.pos, float2(rand(seed), rand(seed)), toLight, pdf, tMax);
+        const float3 radiance =
+            sampleLight(frame.lightProfiles, frame.lights[picked], hit.pos, float2(rand(seed), rand(seed)), toLight, pdf, tMax);
         addLight(frame, sample,
                  lightThrough(frame, hit, mat, toEye, throughput / chance, toLight, radiance, pdf, tMax, true, rest, seed), indirect);
       }

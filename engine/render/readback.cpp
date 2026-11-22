@@ -1,6 +1,7 @@
 #include "engine/render/readback.hpp"
 
 #include "engine/render/develop_pass.hpp"
+#include "engine/render/selection_pass.hpp"  // pickPixel
 
 #include <glm/gtc/packing.hpp>
 #include <nvvk/barriers.hpp>
@@ -159,12 +160,16 @@ void CaptureReadback::deinit() {
 void CaptureReadback::record(VkCommandBuffer cmd, const DevelopedFrame& frame) {
   if(m_waiting.empty())
     return;
-  const PixelRect crop = frameCrop(frame.frameRect, frame.extent.width, frame.extent.height);
   // what the path tracer, the networks and the develop pass wrote, before it is copied (the picture's
   // writes are visible to transfers already)
   nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                          VK_ACCESS_2_MEMORY_WRITE_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
   for(Waiting& waiting : std::exchange(m_waiting, {})) {
+    PixelRect crop = frameCrop(frame.frameRect, frame.extent.width, frame.extent.height);
+    if(waiting.at && frame.extent.width > 0 && frame.extent.height > 0) {
+      const glm::uvec2 pixel = pickPixel(*waiting.at, frame.extent.width, frame.extent.height);
+      crop                   = {.x = pixel.x, .y = pixel.y, .width = 1, .height = 1};
+    }
     InFlight flight{.capture = {.kind       = waiting.kind,
                                 .width      = crop.width,
                                 .height     = crop.height,

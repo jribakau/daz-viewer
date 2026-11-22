@@ -1,11 +1,13 @@
 // The selection's pass (SelectionPass): what the camera sees at a pixel, by a ray through its centre
 // as the path tracer makes it (camera_ray.h; no jitter, and a pinhole for a lens), against the scene's
 // TLAS, where a surface stops it that is opaque enough there (selection.h's selectionStops; its
-// opacity as the path tracer's still reads it, path_trace.slang's opacityAt). Three entry points:
-// pick, one ray for the CPU to read back what it met; ids, each pixel's prop; and outline, the selected
-// prop's outline drawn over the picture from the ids (selection.h's outlineCover).
+// opacity as the path tracer's still reads it, path_trace.slang's opacityAt). Four entry points:
+// pick, one ray for the CPU to read back what it met; ids, each pixel's prop; outline, the selected
+// prop's outline drawn over the picture from the ids (selection.h's outlineCover); and grid, the ground
+// grid drawn over the picture where nothing stands in front of it (grid.h).
 
 #include "camera_ray.h"
+#include "grid.h"
 #include "selection.h"
 #include "shader_io.h"
 #include "woven_opacity.h"
@@ -24,6 +26,11 @@ static const float kRayFar = 1e30;
 static const int kGroupSide = 16;
 // outline's tile of the ids: its group's pixels and the window's reach about them
 static const int kTileSide = kGroupSide + 2 * kOutlineReach;
+// grid: a ray running more nearly along the floor than this (its direction's y) never meets it on screen
+static const float kGridGrazing = 1e-5;
+// grid: a pixel whose neighbour's ray misses the floor is taken as this many metres across: none of
+// the grid's lines but the axes show there
+static const float kGridFarFootprint = 1e3;
 
 // The pixels of outline's tile that show the selected prop, 1 each
 groupshared uint s_selected[kTileSide * kTileSide];
@@ -31,12 +38,13 @@ groupshared uint s_selected[kTileSide * kTileSide];
 // What a ray met: the nearest surface that stops it
 struct Seen
 {
-  bool  hit;
-  uint  instance;
-  uint  geometry;
-  uint  primitive;
-  float t;
-  uint  prop;  // its part's GpuPart::prop
+  bool   hit;
+  uint   instance;
+  uint   geometry;
+  uint   primitive;
+  float  t;
+  uint   prop;          // its part's GpuPart::prop
+  float2 barycentrics;  // its second and third corners' shares of the point met
 };
 
 float2 texCoordOf(GpuPart part, uint index)
@@ -123,8 +131,9 @@ Seen nearestSeen(SelectionPush push, RayDesc ray)
   seen.instance  = query.CommittedInstanceIndex();
   seen.geometry  = query.CommittedGeometryIndex();
   seen.primitive = query.CommittedPrimitiveIndex();
-  seen.t         = query.CommittedRayT();
-  seen.prop      = push.parts[query.CommittedInstanceID() + query.CommittedGeometryIndex()].prop;
+  seen.t            = query.CommittedRayT();
+  seen.prop         = push.parts[query.CommittedInstanceID() + query.CommittedGeometryIndex()].prop;
+  seen.barycentrics = query.CommittedTriangleBarycentrics();
   return seen;
 }
 
@@ -143,8 +152,9 @@ void pick(uint3 id: SV_DispatchThreadID)
     found.position  = float4(ray.Origin + ray.Direction * seen.t, seen.t);
     found.instance  = seen.instance;
     found.geometry  = seen.geometry;
-    found.primitive = seen.primitive;
-    found.prop      = seen.prop;
+    found.primitive    = seen.primitive;
+    found.prop         = seen.prop;
+    found.barycentrics = seen.barycentrics;
   }
   push.pick[0] = found;
 }
@@ -159,6 +169,41 @@ void ids(uint3 id: SV_DispatchThreadID)
     return;
   const Seen seen = nearestSeen(push, cameraRay(push, float2(id.xy) + 0.5));
   g_ids[id.xy]    = seen.hit ? seen.prop : 0;
+}
+
+// The ground grid over the picture (grid.h): where the camera's ray through each pixel meets the floor
+// at push.gridHeight ahead of the eye, before any surface that stops it, the grid's colour there laid
+// over the picture; a pixel's footprint on the floor how far apart its neighbours' rays meet it
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void grid(uint3 id: SV_DispatchThreadID)
+{
+  const SelectionPush push = g_push;
+  if(any(id.xy >= push.size))
+    return;
+  const float2 pixel = float2(id.xy) + 0.5;
+  RayDesc      ray   = cameraRay(push, pixel);
+  const float  rise  = push.gridHeight - ray.Origin.y;
+  if(abs(ray.Direction.y) < kGridGrazing || rise / ray.Direction.y <= 0.0)
+    return;
+  const float  t     = rise / ray.Direction.y;
+  const float3 met   = ray.Origin + ray.Direction * t;
+  float        footprint = 0.0;
+  for(int n = 0; n < 2; ++n)
+  {
+    const float3 d = cameraRay(push, pixel + (n == 0 ? float2(1.0, 0.0) : float2(0.0, 1.0))).Direction;
+    const float  s = abs(d.y) < kGridGrazing ? -1.0 : rise / d.y;
+    footprint      = max(footprint, s > 0.0 ? length(ray.Origin + d * s - met) : kGridFarFootprint);
+  }
+  const float4 line = gridColor(met.xz, footprint);
+  if(line.w <= 0.0)
+    return;
+  // a surface in front of it hides it
+  ray.TMax = t;
+  if(nearestSeen(push, ray).hit)
+    return;
+  const float4 shown = g_picture[id.xy];
+  g_picture[id.xy]   = float4(lerp(shown.rgb, line.rgb, line.w), shown.a);
 }
 
 // The outline of `push.selected` over the picture: each group reads its tile of the ids once, then

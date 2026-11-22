@@ -17,6 +17,8 @@ namespace fv::render {
 /// by its power. Vulkan-free, so a test can check it.
 struct SceneLights {
   std::vector<shaderio::GpuLight> lights;
+  /// Their photometric webs (GpuLight::profile), each once however many lights it shapes, kProfileSamples each
+  std::vector<float> profiles;
   /// Every emitting triangle as placed: instance by instance in the layout's order, each its BLAS's
   /// emitting parts in order, each part's triangles in order (a hit finds its own from its instance's
   /// first, its part's offset and its index); each kept by its power over the table's, or else its

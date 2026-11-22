@@ -176,7 +176,13 @@ void Viewport::setScene(std::shared_ptr<const scene::RenderScene> scene, const s
 }
 
 void Viewport::setStage(const scene::Stage& stage) {
-  post([this, stage] { m_renderer.setStage(stage); });
+  post([this, stage, sent = std::chrono::steady_clock::now()] {
+    m_renderer.setStage(stage);
+    // its frame's present says how long it took to show; one sent before the first frame waited for the
+    // renderer to start, not for a frame
+    if(!m_stageSent && m_statFrames.load(std::memory_order_relaxed) > 0)
+      m_stageSent = sent;
+  });
 }
 
 void Viewport::setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done) {
@@ -203,10 +209,10 @@ void Viewport::setFraming(const scene::Framing& framing) {
   post([this, framing] { m_renderer.setFraming(framing); });
 }
 
-void Viewport::capture(CaptureKind kind, std::function<void(Capture)> done) {
+void Viewport::capture(CaptureKind kind, std::function<void(Capture)> done, std::optional<glm::vec2> at) {
   if(!running())
     return;
-  post([this, kind, done = std::move(done)] { m_capture.request(kind, done); });
+  post([this, kind, done = std::move(done), at] { m_capture.request(kind, done, at); });
 }
 
 void Viewport::pick(glm::vec2 at, std::function<void(Pick)> done) {
@@ -217,6 +223,10 @@ void Viewport::pick(glm::vec2 at, std::function<void(Pick)> done) {
 
 void Viewport::setSelection(uint32_t prop) {
   post([this, prop] { m_renderer.select(prop); });
+}
+
+void Viewport::setGrid(bool shown) {
+  post([this, shown] { m_renderer.showGrid(shown); });
 }
 
 std::string Viewport::failure() const {
@@ -248,7 +258,10 @@ Viewport::Stats Viewport::stats() const {
           .denoisedFromWidth  = m_statDenoisedFromWidth.load(std::memory_order_relaxed),
           .denoisedFromHeight = m_statDenoisedFromHeight.load(std::memory_order_relaxed),
           .stillDenoisedFrom  = m_statStillDenoisedFrom.load(std::memory_order_relaxed),
-          .idle               = m_statIdle.load(std::memory_order_relaxed)};
+          .idle               = m_statIdle.load(std::memory_order_relaxed),
+          .inputMs            = m_statInputMs.load(std::memory_order_relaxed),
+          .inputLastMs        = m_statInputLastMs.load(std::memory_order_relaxed),
+          .inputSamples       = m_statInputSamples.load(std::memory_order_relaxed)};
 }
 
 VkExtent2D Viewport::surfaceExtent() const {
@@ -287,6 +300,7 @@ void Viewport::run(std::stop_token stop) {
     if(extent.width == 0 || extent.height == 0) {
       m_statWidth  = 0;
       m_statHeight = 0;
+      m_stageSent.reset();  // shown once the window is back: no measure of how fast
       m_commands.waitFor(kIdleWait);
       continue;
     }
@@ -366,6 +380,16 @@ void Viewport::run(std::stop_token stop) {
       longestMs = std::max(longestMs, ms);
     m_statPresentedNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(presented.time_since_epoch()).count(),
                             std::memory_order_relaxed);
+    m_history.add(ms, m_renderer.profiler().times().lastFrameGpuMs);
+    if(const auto sent = std::exchange(m_stageSent, std::nullopt)) {
+      const double input = std::chrono::duration<double, std::milli>(presented - *sent).count();
+      const double was   = m_statInputMs.load(std::memory_order_relaxed);
+      m_statInputMs.store(m_statInputSamples.fetch_add(1, std::memory_order_relaxed) == 0 ?
+                              input :
+                              was + kFrameTimeSmoothing * (input - was),
+                          std::memory_order_relaxed);
+      m_statInputLastMs.store(input, std::memory_order_relaxed);
+    }
     m_statSamples.store(m_renderer.samples(), std::memory_order_relaxed);
     m_statMaxSamples.store(m_renderer.maxSamples(), std::memory_order_relaxed);
     m_statTraceMs.store(m_renderer.traceMs(), std::memory_order_relaxed);
@@ -481,12 +505,19 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
   if(const VkResult r = vkBeginCommandBuffer(frame.cmd, &beginInfo); r != VK_SUCCESS)
     return stopped("starting a frame's commands", r);
 
+  FrameProfiler& profiler = m_renderer.profiler();
+  profiler.beginFrame(frame.cmd);
   if(const VkImage picture = m_renderer.record(frame.cmd, m_extent)) {
-    m_capture.record(frame.cmd, m_renderer.developed());  // a test pattern's frame is no picture: they wait
-    m_renderer.recordSelection(frame.cmd);                // after the capture's copy: a saved picture has no outline
+    if(!m_capture.idle()) {
+      const auto timed = profiler.scope(frame.cmd, FrameProfiler::Section::Capture);
+      m_capture.record(frame.cmd, m_renderer.developed());  // a test pattern's frame is no picture: they wait
+    }
+    m_renderer.recordSelection(frame.cmd);  // after the capture's copy: a saved picture has no outline
+    const auto timed = profiler.scope(frame.cmd, FrameProfiler::Section::Present);
     recordPresent(frame.cmd, picture);
   } else
     recordTestPattern(frame.cmd, timeSeconds);
+  profiler.endFrame(frame.cmd);
   if(const VkResult r = vkEndCommandBuffer(frame.cmd); r != VK_SUCCESS)
     return stopped("recording a frame", r);
 

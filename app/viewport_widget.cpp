@@ -36,7 +36,11 @@ void ViewportWidget::stop() {
 void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
                               const scene::Bounds&                      bounds,
                               std::function<void(Built)>                done) {
-  m_viewport.setScene(std::move(scene), bounds, [done = std::move(done)](render::Viewport::Built built) {
+  m_viewport.setScene(scene, bounds, [this, scene, done = std::move(done)](render::Viewport::Built built) {
+    if(built.error.empty()) {
+      std::lock_guard lock(m_drawnMutex);
+      m_drawn = scene;
+    }
     done({.error        = std::move(built.error),
           .triangles    = built.stats.triangles,
           .parts        = built.stats.parts,
@@ -49,6 +53,11 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
           .settling     = built.stats.settlingStrands,
           .buildMs      = built.stats.buildMs});
   });
+}
+
+std::shared_ptr<const scene::RenderScene> ViewportWidget::drawnScene() const {
+  std::lock_guard lock(m_drawnMutex);
+  return m_drawn;
 }
 
 void ViewportWidget::pick(glm::vec2 at, std::function<void(Pick)> done) {
@@ -93,7 +102,9 @@ void ViewportWidget::mouseReleaseEvent(QMouseEvent* event) {
   if(event->button() != Qt::LeftButton)
     return;
   const glm::vec2 at(float(event->position().x()), float(event->position().y()));
-  if(m_left.release(at) && m_session && width() > 0 && height() > 0)
+  if(!m_left.release(at) || (m_clickTaker && m_clickTaker(event->position())))
+    return;
+  if(m_session && width() > 0 && height() > 0)
     m_session->pickAt(at / glm::vec2(float(width()), float(height())));
 }
 

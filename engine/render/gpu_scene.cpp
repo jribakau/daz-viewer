@@ -297,7 +297,7 @@ void GpuScene::destroy() {
   m_blases.clear();
   m_alloc->destroyAcceleration(m_tlas);
   for(nvvk::Buffer* buffer : {&m_positions, &m_normals, &m_texCoords, &m_tangents, &m_indices, &m_parts, &m_materials,
-                              &m_instances, &m_lights, &m_emitters, &m_instanceEmitters, &m_scratch})
+                              &m_instances, &m_lights, &m_emitters, &m_instanceEmitters, &m_lightProfiles, &m_scratch})
     m_alloc->destroyBuffer(*buffer);
   for(nvvk::Buffer* buffer : settleBuffers())
     m_alloc->destroyBuffer(*buffer);
@@ -520,6 +520,8 @@ std::string GpuScene::create(const Device&                   device,
     r = alloc.createBuffer(m_emitters, lights.emitters.size() * sizeof(shaderio::GpuEmitter), kTableUsage);
   if(r == VK_SUCCESS && !lights.emitters.empty())
     r = alloc.createBuffer(m_instanceEmitters, lights.instanceEmitters.size() * sizeof(uint32_t), kTableUsage);
+  if(r == VK_SUCCESS && !lights.profiles.empty())
+    r = alloc.createBuffer(m_lightProfiles, lights.profiles.size() * sizeof(float), kTableUsage);
   if(r != VK_SUCCESS)
     return fail("the scene's lights don't fit in GPU memory", r);
   m_lightCount   = uint32_t(lights.lights.size());
@@ -709,6 +711,8 @@ std::string GpuScene::create(const Device&                   device,
   uploads.push_back({m_materials.buffer, 0, bytesOf(materials)});
   if(!lights.lights.empty())
     uploads.push_back({m_lights.buffer, 0, bytesOf(lights.lights)});
+  if(!lights.profiles.empty())
+    uploads.push_back({m_lightProfiles.buffer, 0, bytesOf(lights.profiles)});
   if(!lights.emitters.empty()) {
     uploads.push_back({m_emitters.buffer, 0, bytesOf(lights.emitters)});
     uploads.push_back({m_instanceEmitters.buffer, 0, bytesOf(lights.instanceEmitters)});

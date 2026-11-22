@@ -26,6 +26,7 @@ fv_module(scene
     scene/material_edits.cpp scene/material_edits.hpp
     scene/math.hpp
     scene/model.cpp scene/model.hpp
+    scene/photometry.hpp
     scene/scene.cpp scene/scene.hpp
     scene/stage.hpp
     scene/strands.cpp scene/strands.hpp
@@ -42,7 +43,9 @@ fv_test(scene
 # nvpro_core2's nlohmann_json for scene files)
 fv_module(io
   SOURCES
+    io/gltf_export.cpp io/gltf_export.hpp
     io/gltf_import.cpp io/gltf_import.hpp
+    io/ies_profile.cpp io/ies_profile.hpp
     io/image_decode.cpp io/image_decode.hpp
     io/image_write.cpp io/image_write.hpp
     io/scene_file.cpp io/scene_file.hpp
@@ -50,7 +53,7 @@ fv_module(io
     io/tiff.cpp io/tiff.hpp
   DEPS fv_scene
   PRIVATE_DEPS fv_core fastgltf fastgltf::simdjson nlohmann_json nvpro2::nvimageformats stb zlibstatic)
-fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/tiff_test.cpp
+fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/tiff_test.cpp
   DEPS fv_io nlohmann_json nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
@@ -58,7 +61,7 @@ set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/sh
   render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang
   render/shaders/selection.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
 set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/camera_ray.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h
-  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
+  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/grid.h render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
   render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
@@ -77,6 +80,9 @@ fv_module(render
     render/develop_pass.cpp render/develop_pass.hpp
     render/device.cpp render/device.hpp
     render/environment.cpp render/environment.hpp
+    render/frame_history.hpp
+    render/frame_profiler.cpp render/frame_profiler.hpp
+    render/gpu_memory.cpp render/gpu_memory.hpp
     render/gpu_scene.cpp render/gpu_scene.hpp
     render/gpu_timer.cpp render/gpu_timer.hpp
     render/jitter.hpp
@@ -93,6 +99,7 @@ fv_module(render
     render/still_denoiser.cpp render/still_denoiser.hpp
     render/still_pace.hpp
     render/still_schedule.hpp
+    render/surface_sample.cpp render/surface_sample.hpp
     render/strand_settle.cpp render/strand_settle.hpp
     render/strand_settle_pass.cpp render/strand_settle_pass.hpp
     render/studio.cpp render/studio.hpp
@@ -108,7 +115,7 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp
   render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp render/tests/bloom_test.cpp render/tests/local_exposure_test.cpp
-  render/tests/selection_test.cpp
+  render/tests/selection_test.cpp render/tests/frame_history_test.cpp render/tests/surface_sample_test.cpp render/tests/grid_test.cpp
   DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones
@@ -168,6 +175,7 @@ fv_module(session
     session/orbit_camera.cpp session/orbit_camera.hpp
     session/session.cpp session/session.hpp
     session/session_materials.cpp session/session_materials.hpp
+    session/view_presets.cpp session/view_presets.hpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp DEPS fv_session fv_io)
+fv_test(session SOURCES session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/view_presets_test.cpp DEPS fv_session fv_io)

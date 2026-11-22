@@ -812,6 +812,11 @@ void Session::dolly(float steps) {
   viewMoved();
 }
 
+void Session::setView(const scene::CameraView& view) {
+  m_camera.setView(view);
+  viewMoved();
+}
+
 void Session::frameScene() {
   m_keepNextView = false;  // framed on purpose: a view set before no longer holds the next scene
   if(!(m_viewSize.x > 0.0f && m_viewSize.y > 0.0f)) {

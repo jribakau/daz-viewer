@@ -642,6 +642,49 @@ TEST(GltfImport, ItsLightsStandAtTheirNodesWithTheirSizesAndItsEmissionComesInWi
   EXPECT_EQ(drawn.lights[0].position, glm::vec3(0, 2, 0));
 }
 
+TEST(GltfImport, AnIesLightIsAPointShapedByItsProfileInPlaceOfTheNodesKhrLight) {
+  const auto        folder = testFolder("lights_ies");
+  std::vector<char> bin;
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});
+  std::ofstream(folder / "lit.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
+  // a web lighting straight down and half as much sideways, nothing up
+  write(folder / "down.ies", "IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 3 1 1 2 0 0 0\n1 1 10\n0 90 180\n0\n100 50 0\n");
+  write(folder / "lit.gltf", R"({
+  "asset": {"version": "2.0"},
+  "extensionsUsed": ["KHR_lights_punctual", "EXT_lights_ies"],
+  "extensions": {"KHR_lights_punctual": {"lights": [{"type": "spot", "intensity": 20, "spot": {"outerConeAngle": 0.5}}]},
+                 "EXT_lights_ies": {"lights": [{"uri": "down.ies"}, {"uri": "missing.ies"}]}},
+  "buffers": [{"uri": "lit.bin", "byteLength": 36}],
+  "bufferViews": [{"buffer": 0, "byteLength": 36}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+  "nodes": [{"mesh": 0},
+            {"extensions": {"KHR_lights_punctual": {"light": 0}, "EXT_lights_ies": {"light": 0, "multiplier": 300, "color": [1, 0.8, 0.6]}}},
+            {"extensions": {"KHR_lights_punctual": {"light": 0}, "EXT_lights_ies": {"light": 1}}}],
+  "scenes": [{"nodes": [0, 1, 2]}]
+})");
+  const auto result = importGltf(folder / "lit.gltf");
+  ASSERT_TRUE(result.ok()) << result.error;
+  const auto& lights = result.model.lights;
+  ASSERT_EQ(lights.size(), 2u);
+  using Type        = fv::scene::Light::Type;
+  const auto& shown = lights[0].light;
+  EXPECT_EQ(shown.type, Type::Point);
+  EXPECT_FLOAT_EQ(shown.intensity, 300.0f);  // its peak's candela
+  EXPECT_EQ(shown.color, glm::vec3(1, 0.8f, 0.6f));
+  ASSERT_TRUE(shown.profile);
+  EXPECT_EQ(shown.profile->name, "down.ies");
+  EXPECT_FLOAT_EQ(shown.profile->samples[0], 1.0f);
+  EXPECT_NEAR(shown.profile->samples[90], 0.5f, 1e-6f);
+  EXPECT_FLOAT_EQ(shown.profile->samples[180], 0.0f);
+  // a profile that can't be read leaves the node its KHR light, and says so
+  EXPECT_EQ(lights[1].light.type, Type::Spot);
+  EXPECT_FALSE(lights[1].light.profile);
+  EXPECT_TRUE(std::ranges::any_of(result.notes, [](const std::string& note) {
+    return note.find("EXT_lights_ies") != std::string::npos;
+  }));
+}
+
 TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) {
   // one mesh of three primitives over four vertices: two read POSITION and NORMAL, as a glTF
   // exporter writes a mesh of several materials; the third reads POSITION alone. A skinned node and a

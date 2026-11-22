@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,12 @@ struct Pick {
   uint32_t  part     = 0;  ///< the part's place among that model's parts (scene::Placement::modelPart)
   glm::vec3 position = glm::vec3(0.0f);  ///< where the ray met it, in the world
   float     distance = 0.0f;             ///< how far along the ray from the eye, in scene units
+  /// The scene's placement it met (scene::RenderScene::placements, of the scene drawn), its part's
+  /// triangle there and the point on it (its second and third corners' shares): what the pixel
+  /// readout reads the material at
+  std::optional<uint32_t> placement;
+  uint32_t                primitive    = 0;
+  glm::vec2               barycentrics = glm::vec2(0.0f);
 };
 
 /// The pixel of a `width` x `height` view under `at`, a point across it from (0, 0) at its top left
@@ -37,9 +44,10 @@ glm::uvec2 pickPixel(glm::vec2 at, uint32_t width, uint32_t height);
 
 /// The selection in the view (shaders/selection.slang), on the render thread: picks, each a camera ray
 /// through a pixel's centre traced against the scene, read back without waiting on the GPU once the
-/// frame timeline passes the frame that traced it; and the selected prop's outline over the picture,
-/// from each pixel's prop (an image the size of the picture, traced again only once the view, the
-/// scene or the size changed). Neither draws into the light, so neither starts the still over.
+/// frame timeline passes the frame that traced it; the selected prop's outline over the picture, from
+/// each pixel's prop (an image the size of the picture, traced again only once the view, the scene or
+/// the size changed); and the ground grid over the picture, where nothing stands in front of it. None
+/// draws into the light, so none starts the still over.
 class SelectionPass {
 public:
   using Done = std::function<void(Pick)>;
@@ -51,6 +59,7 @@ public:
     VkExtent2D                      extent      = {};
     VkImage                         picture     = VK_NULL_HANDLE;  ///< RGBA16F, in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
     VkImageView                     pictureView = VK_NULL_HANDLE;
+    float                           floor       = 0.0f;  ///< the height the ground grid lies at
   };
 
   SelectionPass()                                = default;
@@ -71,6 +80,9 @@ public:
   void select(uint32_t prop);
   /// The view, the scene or what it draws changed: each pixel's prop is traced again before it is outlined
   void viewChanged() { m_idsStale = true; }
+  /// Draws the ground grid over the picture from the next frame on (grid.h), or not: where the scene
+  /// doesn't stand in front of it
+  void showGrid(bool shown) { m_grid = shown; }
 
   /// Records the picks asked for, and the selection's outline over the picture, which it leaves as it
   /// found it: in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, its writes visible to transfers. The caller
@@ -101,12 +113,15 @@ private:
   void recordPicks(VkCommandBuffer cmd, const Inputs& in);
   /// Records the outline of the selected prop over the picture, each pixel's prop traced first when stale
   void recordOutline(VkCommandBuffer cmd, const Inputs& in);
+  /// Records the ground grid over the picture
+  void recordGrid(VkCommandBuffer cmd, const Inputs& in);
   /// Makes the image of each pixel's prop `extent`'s size, when it isn't
   bool ensureIds(VkExtent2D extent);
 
   Device*               m_device        = nullptr;
   VkDescriptorSetLayout m_textureLayout = VK_NULL_HANDLE;  ///< set 1's (scene_textures.hpp)
-  ComputePipeline       m_pick, m_ids, m_outline;
+  ComputePipeline       m_pick, m_ids, m_outline, m_gridPipeline;
+  bool                  m_grid = false;  ///< the ground grid is drawn (showGrid)
   GpuTimer              m_idsTimer, m_outlineTimer;
   nvvk::Image           m_idImage;           ///< each pixel's prop, R32_UINT, in VK_IMAGE_LAYOUT_GENERAL once written
   VkExtent2D            m_idExtent{};        ///< its size

@@ -54,11 +54,12 @@ struct BlasLayout {
 BlasLayout layOutBlases(const scene::RenderScene& scene);
 
 /// What placed the part a ray hit (scene::Placement's): the prop, the node of its model, and the part's
-/// place among its model's parts (whose material is the surface hit)
+/// place among its model's parts (whose material is the surface hit); and the placement itself
 struct HitOwner {
-  uint32_t prop = 0;
-  uint32_t node = 0;
-  uint32_t part = 0;
+  uint32_t prop      = 0;
+  uint32_t node      = 0;
+  uint32_t part      = 0;
+  uint32_t placement = 0;  ///< of the scene's (scene::RenderScene::placements)
 
   bool operator==(const HitOwner&) const = default;
 };

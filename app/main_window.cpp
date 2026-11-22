@@ -4,10 +4,12 @@
 #include "app/image_saver.hpp"
 #include "app/library_dock.hpp"
 #include "app/material_panel.hpp"
+#include "app/model_exporter.hpp"
 #include "app/render_panel.hpp"
 #include "app/scene_panel.hpp"
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
+#include "app/viewport_overlays.hpp"
 #include "app/viewport_widget.hpp"
 #include "engine/render/device.hpp"
 #include "engine/session/session.hpp"
@@ -127,7 +129,11 @@ MainWindow::MainWindow(render::Device& device)
   m_library->setPutOn([this](const library::File& file) { return m_materialPanel->putOn(file.path, file.type); });
   addDockWidget(Qt::LeftDockWidgetArea, m_library);
   resizeDocks({m_library}, {kLibraryWidth}, Qt::Horizontal);
-  m_imageSaver = new ImageSaver(*this, m_viewport->viewport());
+  m_imageSaver    = new ImageSaver(*this, m_viewport->viewport());
+  m_modelExporter = new ModelExporter(*this, *m_session, [this] {
+    return m_viewport->height() > 0 ? float(m_viewport->width()) / float(m_viewport->height()) : 1.0f;
+  });
+  m_overlays      = new ViewportOverlays(*this, *m_viewport, *m_session, device);
   buildMenus();
   documentChanged();
 
@@ -182,6 +188,7 @@ void MainWindow::buildMenus() {
   file->addAction(tr("Save &As..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), this, &MainWindow::saveAs);
   file->addSeparator();
   file->addAction(tr("Save &Image..."), QKeySequence(Qt::CTRL | Qt::Key_E), m_imageSaver, &ImageSaver::saveDialog);
+  file->addAction(tr("E&xport glTF..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E), m_modelExporter, &ModelExporter::exportDialog);
   file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
@@ -190,6 +197,7 @@ void MainWindow::buildMenus() {
   QMenu* view = menuBar()->addMenu(tr("&View"));
   view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_session->frameScene(); });
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
+  m_overlays->addToMenu(view);
   view->addSeparator();
   QAction* sidebar = m_sidebar->toggleViewAction();
   sidebar->setText(tr("&Sidebar"));
@@ -356,6 +364,19 @@ void MainWindow::putMaterialPresetWhenDrawn(const QString& file) {
   timer->start(kTimingPollMs);
 }
 
+void MainWindow::exportWhenDrawn(const QString& path) {
+  auto* timer = new QTimer(this);
+  connect(timer, &QTimer::timeout, this, [this, timer, path] {
+    const session::Session::SceneInfo& scene = m_session->sceneInfo();
+    if(scene.loading || scene.triangles == 0)
+      return;  // the scene is still on its way
+    timer->stop();
+    timer->deleteLater();
+    m_modelExporter->exportTo(path, ExportScope::Scene);
+  });
+  timer->start(kTimingPollMs);
+}
+
 void MainWindow::buildFrameMenu(QMenu* menu) {
   const float saved = savedFrameAspect();
   auto*       group = new QActionGroup(menu);
@@ -385,6 +406,8 @@ void MainWindow::open(const QString& path) {
 void MainWindow::showUnattended() {
   m_unattended = true;
   m_imageSaver->setUnattended(true);
+  m_modelExporter->setUnattended(true);
+  m_overlays->setUnattended(true);
   // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
   m_renderPanel->useDefaults();
   m_sidebar->hide();

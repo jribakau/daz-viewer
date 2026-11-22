@@ -116,6 +116,39 @@ TEST(DazLight, ADistantLightsFluxIsItsIlluminanceAndTheScenesNodeLiesOverItsDefi
   EXPECT_NEAR(light->intensity, 20000.0 * kScenePerNit, 1e-6);
 }
 
+TEST(DazLight, APointLightsProfileShapesItAndItsFluxSpreadsOverIt) {
+  // the Japanese Adult Store's: a point with a Light Profile (a file channel), and one whose file is gone
+  const std::string profiled = R"({"channel": {"id": "Light Profile", "type": "file", "value": "",
+      "current_value": "/Runtime/Textures/Lights/Round%20Spot.ies"}})";
+  const auto        file     = parsed(
+      R"({"node_library": [)"
+      + lightNode("downlight", "point", channel("Photometric Mode", "true") + "," + channel("Flux", "1000") + "," + profiled) + ","
+      + lightNode("missing", "point", channel("Photometric Mode", "true") + "," + channel("Flux", "1000") + "," + profiled) + "]}");
+  // a web lighting the lower hemisphere alone, evenly: half the sphere's solid angle
+  auto web = std::make_shared<fv::scene::LightProfile>();
+  for(size_t i = 0; i < web->samples.size(); ++i)
+    web->samples[i] = i <= 90 ? 1.0f : 0.0f;
+  std::vector<std::string> asked;
+  const auto               reader = [&](std::string_view path) -> std::shared_ptr<const fv::scene::LightProfile> {
+    asked.emplace_back(path);
+    return asked.size() == 1 ? web : nullptr;
+  };
+  const Element downlight[] = {*file->entry("downlight", "node_library")};
+  const auto    lit         = readLight(downlight, reader);
+  ASSERT_TRUE(lit) << lit.error();
+  ASSERT_EQ(asked.size(), 1u);
+  EXPECT_EQ(asked[0], "Runtime/Textures/Lights/Round Spot.ies");  // decoded, its leading slash gone
+  EXPECT_EQ(lit->profile, web);
+  EXPECT_NEAR(lit->intensity, 1000.0 / web->solidAngle() * kScenePerNit, 1e-6);
+  EXPECT_NEAR(web->solidAngle(), 2.0 * std::numbers::pi, 0.06);  // the half sphere, and half a degree's band past it
+  // a profile that can't be read leaves the light even all round
+  const Element missing[] = {*file->entry("missing", "node_library")};
+  const auto    even      = readLight(missing, reader);
+  ASSERT_TRUE(even) << even.error();
+  EXPECT_FALSE(even->profile);
+  EXPECT_NEAR(even->intensity, 1000.0 / (4.0 * std::numbers::pi) * kScenePerNit, 1e-6);
+}
+
 TEST(DazLight, ALightThatIsOffOrIsntPhotometricSaysSo) {
   const auto file =
       parsed(R"({"node_library": [)" + lightNode("old", "point", channel("Intensity", "0.65")) + ","

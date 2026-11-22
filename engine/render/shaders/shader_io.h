@@ -89,6 +89,11 @@ static const uint32_t kLightPoint       = 0;
 static const uint32_t kLightSpot        = 1;
 static const uint32_t kLightDirectional = 2;
 
+/// GpuLight::profile's value for a light without a photometric web
+static const uint32_t kNoProfile = 0xFFFFFFFFu;
+/// A photometric web's samples (scene::LightProfile::kSamples): one a degree from the axis to straight back
+static const uint32_t kProfileSamples = 181;
+
 /// A light of the scene (scene::PlacedLight): a point or a spot, a sphere seen from afar as a point; or
 /// a directional light, a disk in the sky
 struct GpuLight {
@@ -98,7 +103,7 @@ struct GpuLight {
   float    cosOuter;   ///< a spot's cone's, where its light is gone
   float    cosInner;   ///< and where it starts to fall off
   uint32_t type;
-  uint32_t pad;
+  uint32_t profile;  ///< its photometric web's first sample in PathFrame::lightProfiles, about `direction`; kNoProfile for none
 };
 
 /// PathFrame::instanceEmitters' value for an instance that gives off no light
@@ -166,8 +171,8 @@ struct PathFrame {
   /// Each TLAS instance's first emitting triangle among `emitters` (kNoEmitter for none): a hit's is
   /// that plus its part's GpuPart::emitterOffset plus its triangle's index
   FV_ADDRESS(uint32_t) instanceEmitters;
-  float pad1;
-  float pad2;
+  /// The lights' photometric webs (GpuLight::profile), kProfileSamples each, peak 1
+  FV_ADDRESS(float) lightProfiles;
 };
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the
@@ -236,11 +241,13 @@ struct LocalExposurePush {
 
 /// What a pick found (selection.slang's pick): written by the GPU, read back by SelectionPass
 struct GpuPick {
-  float4   position;   ///< xyz: where the camera's ray met the scene; w: how far along it, < 0 where it met nothing
-  uint32_t instance;   ///< the TLAS instance it met
-  uint32_t geometry;   ///< and the geometry of its BLAS
-  uint32_t primitive;  ///< and the triangle of that
-  uint32_t prop;       ///< the part's GpuPart::prop
+  float4   position;      ///< xyz: where the camera's ray met the scene; w: how far along it, < 0 where it met nothing
+  uint32_t instance;      ///< the TLAS instance it met
+  uint32_t geometry;      ///< and the geometry of its BLAS
+  uint32_t primitive;     ///< and the triangle of that
+  uint32_t prop;          ///< the part's GpuPart::prop
+  float2   barycentrics;  ///< where on the triangle: its second and third corners' shares
+  float2   pad;
 };
 
 /// The selection pass's push constants (selection.slang): a camera ray a pixel through the eye's frame
@@ -256,7 +263,7 @@ struct SelectionPush {
   uint2    size;             ///< the view's, in pixels
   uint2    pixel;            ///< pick: the pixel whose centre its ray goes through
   uint32_t selected;         ///< outline: the prop it outlines (GpuPart::prop); never 0
-  uint32_t pad;
+  float    gridHeight;       ///< grid: the floor's height it lies on (grid.h)
 };
 
 /// The still's Keep detail pass's push constants (still_keep.slang)

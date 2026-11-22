@@ -112,6 +112,26 @@ struct Material {
   }
 };
 
+/// How a light's intensity falls off away from its axis, as a photometric web gives it (an IES
+/// LM-63 file, io::parseIesProfile: EXT_lights_ies's, a DAZ light's Light Profile): one curve over the
+/// angle from the light's axis (its node's -Z, the web's nadir), every azimuth's averaged into it, its
+/// peak 1. The light's intensity is its peak's.
+struct LightProfile {
+  /// Samples of the curve, one a degree from the axis (0) to straight back (180)
+  static constexpr uint32_t kSamples = 181;
+
+  std::vector<float> samples = std::vector<float>(kSamples, 1.0f);  ///< kSamples, the largest 1
+  std::string        name;                                          ///< its file's name, as an export names it
+  /// The file as it was read, which an export carries on (EXT_lights_ies's); empty for one made
+  std::vector<std::byte> file;
+
+  /// The curve at `cosAngle`, the cosine of the angle from the axis: between its samples, linearly
+  float at(float cosAngle) const;
+  /// The solid angle a light of it lights as a point of its peak would all round, steradians (4 pi for
+  /// an even one): its peak intensity times this is its flux
+  float solidAngle() const;
+};
+
 /// A light that isn't a surface (glTF's KHR_lights_punctual, with a size as the old renderer gave
 /// one): a point or a spot, a sphere that lights as a point of its intensity would from afar, or a
 /// directional light, a disk in the sky. A spot and a directional light shine down their node's -Z.
@@ -138,6 +158,9 @@ struct Light {
   float size      = 0.0f;
   float innerCone = 0.0f;               ///< a spot's: radians from its axis to where its light starts to fall off
   float outerCone = kDefaultOuterCone;  ///< and to where it is gone (glTF's)
+  /// A point's or a spot's photometric web, which shapes its light about its -Z (times a spot's
+  /// cone); none: even all round
+  std::shared_ptr<const LightProfile> profile;
 
   bool operator==(const Light&) const = default;
 };

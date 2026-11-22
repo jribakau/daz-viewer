@@ -77,6 +77,17 @@ EncodedImage encodeImage(const Rgb8Image& image, ImageFileFormat format) {
   return encoded;
 }
 
+EncodedImage encodePng(uint32_t width, uint32_t height, uint32_t channels, std::span<const uint8_t> pixels) {
+  constexpr uint32_t kMostChannels = 4;
+  if(width == 0 || height == 0 || channels == 0 || channels > kMostChannels || pixels.size() != size_t(width) * height * channels)
+    return {.error = std::format("the image is {} bytes for {} x {} pixels of {} channels", pixels.size(), width, height, channels)};
+  EncodedImage encoded;
+  const int    w = int(width), h = int(height), c = int(channels);
+  if(!stbi_write_png_to_func(appendBytes, &encoded.bytes, w, h, c, pixels.data(), w * c) || encoded.bytes.empty())
+    return {.error = "the PNG encoder failed"};
+  return encoded;
+}
+
 EncodedImage encodeExr(const RgbFloatImage& image) {
   if(image.width == 0 || image.height == 0 || image.pixels.size() != size_t(image.width) * image.height * kRgbChannels)
     return {.error = std::format("the picture is {} floats for {} x {} pixels", image.pixels.size(), image.width, image.height)};

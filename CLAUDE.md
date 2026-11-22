@@ -113,6 +113,21 @@ choosing it takes the presets laid over the part before under it (the old `choic
 presets (.dsa) are read as the .duf they stand for (`daz/script_preset.*`). `--material-preset <library path>` puts one on a
 smoke run's first DAZ figure, then sets a value and undoes it.
 
+File › Export glTF (`app/model_exporter.*`) writes the scene, or the selected prop and what stands in it, as a .glb
+(`io/gltf_export.*`, round-tripped through `io::importGltf` in its tests) from the document's version on a thread of
+its own: each prop flattened as drawn and placed under a node of its own, a skinned vertex set keeping its skin with
+the pose drawn as its bind pose (a subdivision's or a ribbon's weights carried from its cage's), materials as the
+importer reads them back, images as PNGs, lights with `EXT_lights_ies`, the view as a camera; `--export-glb f` exports
+a smoke run's scene. A light's photometric web (`scene::Light::profile`, `io/ies_profile.*`: glTF's
+`EXT_lights_ies`, a DAZ point light's Light Profile with its flux spread over the web) shapes it in the path tracer's
+light sampling (`GpuLight::profile`, `PathFrame::lightProfiles`). The View menu's overlays (`app/viewport_overlays.*`)
+are translucent tool windows of their own over the viewport, so never in a saved image: the performance stats (the
+viewport's `FrameHistory` and the renderer's `FrameProfiler`, each pass's CPU and GPU time; `gpuMemory`), the axis
+gizmo and the standard views (`session/view_presets.*`, `Session::setView`), and the pixel readout's card (a pick's
+placement and barycentrics read on the CPU by `render/surface_sample.*`, and a one-pixel Linear capture); the ground
+grid is the engine's, drawn over the picture beside the outline (`selection.slang`'s grid, `shaders/grid.h`).
+`--stats`, `--grid` and `--readout u,v` show them in a smoke run and log what they say.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is

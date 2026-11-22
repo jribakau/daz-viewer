@@ -129,6 +129,33 @@ TEST(SceneLights, ALightCarriesItsConesAndItsSizeAsTheShaderTakesThem) {
   EXPECT_FLOAT_EQ(lights.lights[2].cosInner, std::cos(0.4f));
 }
 
+TEST(SceneLights, APhotometricWebGoesInOnceHoweverManyLightsItShapes) {
+  RenderScene scene;
+  using Type        = fv::scene::Light::Type;
+  auto web          = std::make_shared<fv::scene::LightProfile>();
+  web->samples      = std::vector<float>(fv::scene::LightProfile::kSamples, 0.5f);
+  web->samples[0]   = 1.0f;
+  auto other        = std::make_shared<fv::scene::LightProfile>();
+  scene.lights      = {{.light = {.type = Type::Point, .profile = web}},
+                       {.light = {.type = Type::Point}},
+                       {.light = {.type = Type::Spot, .profile = other}},
+                       {.light = {.type = Type::Point, .profile = web}},
+                       // a directional light has no web to read: it lights a whole side alike
+                       {.light = {.type = Type::Directional, .profile = web}}};
+  const auto lights = gatherLights(scene, layOutBlases(scene), {});
+  using fv::render::shaderio::kNoProfile;
+  using fv::render::shaderio::kProfileSamples;
+  ASSERT_EQ(lights.profiles.size(), 2u * kProfileSamples);
+  EXPECT_EQ(lights.lights[0].profile, 0u);
+  EXPECT_EQ(lights.lights[1].profile, kNoProfile);
+  EXPECT_EQ(lights.lights[2].profile, kProfileSamples);
+  EXPECT_EQ(lights.lights[3].profile, 0u);
+  EXPECT_EQ(lights.lights[4].profile, kNoProfile);
+  EXPECT_FLOAT_EQ(lights.profiles[0], 1.0f);
+  EXPECT_FLOAT_EQ(lights.profiles[1], 0.5f);
+  EXPECT_FLOAT_EQ(lights.profiles[kProfileSamples], 1.0f);  // the other's, even
+}
+
 TEST(SceneLights, AnImagesMeanIsItsSmallestLevelsInLinearLight) {
   fv::scene::Image image;
   image.format = VK_FORMAT_R8G8B8A8_SRGB;

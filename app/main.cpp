@@ -2,6 +2,8 @@
 
 #include "app/image_saver.hpp"
 #include "app/main_window.hpp"
+#include "app/model_exporter.hpp"
+#include "app/viewport_overlays.hpp"
 #include "engine/render/device.hpp"
 
 #include <nvutils/logger.hpp>
@@ -12,6 +14,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <memory>
 
 namespace {
 // What the log saw at error level, from any thread: --smoke fails on it (validation errors among it)
@@ -63,7 +66,21 @@ int main(int argc, char* argv[]) {
   const QCommandLineOption library("library",
                                    "Show the Library, in an unattended run too (which hides it): it indexes the content "
                                    "library and draws its cards.");
-  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, materialPreset});
+  const QCommandLineOption exportGlb("export-glb",
+                                     "Once the scene opened is drawn, export it whole to <file> as File > Export glTF does, "
+                                     "say in the log what came of it; with --smoke, close once its time is up and the "
+                                     "file is written.",
+                                     "file");
+  const QCommandLineOption stats("stats",
+                                 "Show the performance stats for the run (View > Performance stats, with the function "
+                                 "times), and say in the log what they came to as the window closes.");
+  const QCommandLineOption grid("grid", "Draw the ground grid for the run (View > Grid), not kept in the settings.");
+  const QCommandLineOption readout("readout",
+                                   "Once the scene opened is drawn, read the pixel under <u,v> (fractions of the view from its "
+                                   "top left corner) as View > Pixel readout does, and say in the log what its card says.",
+                                   "u,v");
+  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, materialPreset,
+                     exportGlb, stats, grid, readout});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -115,6 +132,20 @@ int main(int argc, char* argv[]) {
     }
     if(parser.isSet(library))
       window.showLibrary();
+    if(parser.isSet(stats))
+      window.overlays().showStatsForRun();
+    if(parser.isSet(grid))
+      window.overlays().showGridForRun();
+    if(parser.isSet(readout)) {
+      const QStringList at = parser.value(readout).split(',');
+      bool              u = false, v = false;
+      if(at.size() == 2)
+        window.overlays().readOnceDrawn({at[0].toFloat(&u), at[1].toFloat(&v)});
+      if(!u || !v)
+        return stopWith(QString("--readout takes u,v: two fractions of the view, as 0.5,0.5 for its centre"), &window);
+    }
+    if(parser.isSet(exportGlb))
+      window.exportWhenDrawn(parser.value(exportGlb));
     if(parser.isSet(materialPreset))
       window.putMaterialPresetWhenDrawn(parser.value(materialPreset));
     for(const QString& file : parser.values(addDaz))
@@ -132,6 +163,20 @@ int main(int argc, char* argv[]) {
       });
       QTimer::singleShot(parser.value(smoke).toInt() + kSaveImageWaitMs, &window, [&window] {
         LOGE("Save Image: the picture wasn't saved in time\n");
+        window.close();
+      });
+    } else if(parser.isSet(smoke) && parser.isSet(exportGlb)) {
+      // it closes once its time is up and the file is written, whichever comes last; a scene that never
+      // draws, past its wait
+      const auto waiting = std::make_shared<int>(2);
+      const auto done    = [&window, waiting] {
+        if(--*waiting == 0)
+          window.close();
+      };
+      QObject::connect(&window.modelExporter(), &fv::app::ModelExporter::finished, &window, done);
+      QTimer::singleShot(parser.value(smoke).toInt(), &window, done);
+      QTimer::singleShot(parser.value(smoke).toInt() + kSaveImageWaitMs, &window, [&window] {
+        LOGE("Export glTF: the scene wasn't exported in time\n");
         window.close();
       });
     } else if(parser.isSet(smoke))

@@ -6,6 +6,10 @@
 
 #include <QWidget>
 
+#include <functional>
+#include <memory>
+#include <mutex>
+
 namespace fv::render {
 class Device;
 }
@@ -29,6 +33,12 @@ public:
   void stop();
   /// Where the camera's moves and the view's size go from now on
   void setSession(session::Session* session) { m_session = session; }
+  /// What a left click (not a drag) at a point of it does before it selects: true takes it (the pixel
+  /// readout's), and nothing is selected
+  void setClickTaker(std::function<bool(QPointF)> taker) { m_clickTaker = std::move(taker); }
+  /// The scene drawn last, as it was sent: what a pick's placement is of (render::Pick::placement);
+  /// none before one
+  std::shared_ptr<const scene::RenderScene> drawnScene() const;
 
   render::Viewport&       viewport() { return m_viewport; }
   const render::Viewport& viewport() const { return m_viewport; }
@@ -55,11 +65,14 @@ protected:
   void keyPressEvent(QKeyEvent* event) override;
 
 private:
-  render::Device&   m_device;
-  render::Viewport  m_viewport;
-  session::Session* m_session = nullptr;
-  QPointF           m_lastPointer;
-  ClickOrDrag       m_left;  // the left button's: a click selects, a drag orbits
+  render::Device&                           m_device;
+  render::Viewport                          m_viewport;
+  session::Session*                         m_session = nullptr;
+  QPointF                                   m_lastPointer;
+  ClickOrDrag                               m_left;  // the left button's: a click selects, a drag orbits
+  std::function<bool(QPointF)>              m_clickTaker;
+  mutable std::mutex                        m_drawnMutex;  // the scene drawn comes from the render or the build thread
+  std::shared_ptr<const scene::RenderScene> m_drawn;
 };
 
 }  // namespace fv::app

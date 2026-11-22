@@ -157,8 +157,9 @@ TEST(BlasLayout, AHitSaysWhichPropNodeAndPartPlacedWhatItMet) {
   for(uint32_t i = 0; i < layout.instances.size(); ++i) {
     const auto& blas = layout.blases[layout.instances[i].blas];
     for(uint32_t g = 0; g < blas.parts.size(); ++g) {
-      const auto&                placement = scene.placements[layout.placementOf(i, g)];
-      const fv::render::HitOwner expected{.prop = placement.prop, .node = placement.node, .part = placement.modelPart};
+      const uint32_t at        = layout.placementOf(i, g);
+      const auto&    placement = scene.placements[at];
+      const fv::render::HitOwner expected{.prop = placement.prop, .node = placement.node, .part = placement.modelPart, .placement = at};
       const std::optional<fv::render::HitOwner> owner = owners.at(i, g);
       ASSERT_TRUE(owner);
       EXPECT_EQ(*owner, expected);

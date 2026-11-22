@@ -206,6 +206,8 @@ std::string Renderer::init(Device& device) {
     return error;
   if(std::string error = m_selection.init(device); !error.empty())
     return error;
+  if(std::string error = m_profiler.init(device); !error.empty())
+    return error;
 
   // NGX takes 1.5 s to start: the first frames don't wait for it (startedRayReconstruction). It records
   // nothing and submits nothing, so it shares the device with them; so do the pipelines only its
@@ -260,6 +262,7 @@ void Renderer::deinit() {
   m_strandSettle.deinit();
   m_timer.deinit();
   m_dlssTimer.deinit();
+  m_profiler.deinit();
   m_alloc  = nullptr;
   m_device = nullptr;
   m_ready  = false;
@@ -369,11 +372,13 @@ void Renderer::releaseRetired(uint64_t completedFrame) {
 void Renderer::recordSelection(VkCommandBuffer cmd) {
   if(!m_ready || !m_output.image)
     return;
+  const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Selection);
   m_selection.record(cmd, {.scene = hasScene() ? m_scene : nullptr,
                            .ray   = scene::rayFrame(m_stage.view, m_framing, m_imageExtent.width, m_imageExtent.height),
                            .extent      = m_imageExtent,
                            .picture     = m_output.image,
-                           .pictureView = m_output.descriptor.imageView});
+                           .pictureView = m_output.descriptor.imageView,
+                           .floor       = hasScene() ? m_sceneBounds.min.y : 0.0f});  // the ground's (pathFrame)
 }
 
 bool Renderer::settled() const {
@@ -424,7 +429,11 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   m_dlssTimer.poll();
   if(m_stillStarted)
     m_still.poll();
-  recordSettle(cmd);
+  m_profiler.poll();
+  if(hasScene() && m_scene->settles() && (!m_settleDone || m_settings.settleHair != m_settleOn)) {
+    const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Settle);
+    recordSettle(cmd);
+  }
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
   const bool moving     = std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
@@ -435,9 +444,15 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   } else {
     m_lastFrameDlss = false;
     prepareStill(cmd, extent, m_settings.stillDenoiser && rrStarted && startedStillDenoiser(), moving);
-    recordSample(cmd, extent);
-    if(m_stillGuided && !m_still.update(cmd, m_rr, stillOf(extent)))
-      m_stillGuided = false;  // said in the log; the still is shown as it is
+    if(m_samples < m_settings.stillSamples) {
+      const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::StillSamples);
+      recordSample(cmd, extent);
+    }
+    if(m_stillGuided) {
+      const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::StillDenoise);
+      if(!m_still.update(cmd, m_rr, stillOf(extent)))
+        m_stillGuided = false;  // said in the log; the still is shown as it is
+    }
     if(m_handoff) {
       // into the denoised still from its first denoise, the moving view's last frame until then; or
       // into the still as it is, more slowly
@@ -449,6 +464,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   }
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
   const VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
+  const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Develop);
   m_develop.record(cmd, {.light         = still,
                          .picture       = m_output.descriptor.imageView,
                          .denoised      = denoised,
@@ -737,6 +753,7 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   frame.prevUp      = glm::vec4(previous.up, 0.0f);
   writeFrameData(cmd, frame);
 
+  m_profiler.begin(cmd, FrameProfiler::Section::MovingTrace);
   m_dlssTimer.begin(cmd);
   m_pathTraceDlss.record(cmd, {.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
                                .light            = m_rrImages.color.descriptor.imageView,
@@ -752,6 +769,7 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
                                .motion           = m_rrImages.motion.descriptor.imageView,
                                .depth            = m_rrImages.depth.descriptor.imageView});
   m_dlssTimer.end(cmd);
+  m_profiler.end(cmd, FrameProfiler::Section::MovingTrace);
   nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
@@ -768,10 +786,12 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
       .depth           = rrImage(m_rrImages.depth),
       .output          = rrImage(m_rrImages.output),
   };
-  if(std::string error =
-         m_rr.evaluate(RayReconstruction::Network::Moving, cmd, images,
-                       {.jitter = jitter, .worldToView = worldToViewOf(ray), .viewToClip = viewToClipOf(ray), .reset = !follows});
-     !error.empty()) {
+  m_profiler.begin(cmd, FrameProfiler::Section::MovingDenoise);
+  std::string error =
+      m_rr.evaluate(RayReconstruction::Network::Moving, cmd, images,
+                    {.jitter = jitter, .worldToView = worldToViewOf(ray), .viewToClip = viewToClipOf(ray), .reset = !follows});
+  m_profiler.end(cmd, FrameProfiler::Section::MovingDenoise);
+  if(!error.empty()) {
     // the output holds nothing this frame: neither it nor the handoff from it is shown
     m_rrFailedAt = m_rr.createdOutput(RayReconstruction::Network::Moving);
     LOGE("Renderer: DLSS Ray Reconstruction: %s; the view is path traced without it at %u x %u\n", error.c_str(),
@@ -893,6 +913,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .lights           = hasScene ? m_scene->lights() : 0,
       .emitters         = hasScene ? m_scene->emitters() : 0,
       .instanceEmitters = hasScene ? m_scene->instanceEmitters() : 0,
+      .lightProfiles    = hasScene ? m_scene->lightProfiles() : 0,
   };
 }
 

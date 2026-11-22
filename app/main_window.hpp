@@ -26,9 +26,11 @@ class ImageSaver;
 class LibraryDock;
 class LightPanel;
 class MaterialPanel;
+class ModelExporter;
 class RenderPanel;
 class ScenePanel;
 class Sidebar;
+class ViewportOverlays;
 class ViewportWidget;
 
 /// Figure Viewer's window: the viewport, the menus, the sidebar (Sidebar: the Scene, Light, Camera and
@@ -54,6 +56,13 @@ public:
   void showUnattended();
   /// File › Save Image's: what saves the picture the viewport shows
   ImageSaver& imageSaver() { return *m_imageSaver; }
+  /// File › Export glTF's: what writes the scene, or the selection, as a .glb
+  ModelExporter& modelExporter() { return *m_modelExporter; }
+  /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
+  ViewportOverlays& overlays() { return *m_overlays; }
+  /// Once the scene opened is drawn, exports it whole to `path` (File › Export glTF): an unattended
+  /// run's (--export-glb); the log says what came of it
+  void exportWhenDrawn(const QString& path);
   /// Once the scene opened is drawn, times an edit (timeEdit) and its undo, each drawn, then closes:
   /// what an edit costs, in the log (--time-edit)
   void timeEditOnceDrawn();
@@ -114,6 +123,8 @@ private:
   QLabel*                           m_status = nullptr;
   QTimer                            m_statusTimer;
   ImageSaver*                       m_imageSaver      = nullptr;  // a child: File › Save Image
+  ModelExporter*                    m_modelExporter   = nullptr;  // a child: File › Export glTF
+  ViewportOverlays*                 m_overlays        = nullptr;  // a child: the stats, the gizmo, the readout
   bool                              m_unattended      = false;
   bool                              m_reportedFailure = false;  // the viewport's failure() has been shown
   QTimer                            m_timingTimer;              // timeEditOnceDrawn's

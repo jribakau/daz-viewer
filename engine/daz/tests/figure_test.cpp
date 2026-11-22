@@ -1,8 +1,12 @@
 #include "engine/core/cancel.hpp"
 #include "engine/daz/figure.hpp"
 #include "engine/daz/follow.hpp"
+#include "engine/io/gltf_export.hpp"
+#include "engine/io/gltf_import.hpp"
 
 #include <gtest/gtest.h>
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
 #include <chrono>
@@ -868,6 +872,114 @@ TEST(DazFigure, ASetsPropsStandInsideItsBuilding) {
     EXPECT_TRUE(glm::all(glm::greaterThanEqual(light.position, building.min))
                 && glm::all(glm::lessThanEqual(light.position, building.max)));
   EXPECT_GT(emitting, 10u);
+}
+
+// With FV_DAZ_LIBRARY naming a content folder: a character subdivided, exported as a GLB and read back,
+// is drawn where she was (each material's corners alike), and her skin still poses her
+TEST(DazFigure, AnExportedCharacterOpensAsDrawnAndKeepsHerRig) {
+  const auto root = realLibrary();
+  if(!root)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  AssetStore store(Library({*root}));
+  const AssetRequest esme{.asset = "People/Genesis 9/Characters/IST Esme for G9.duf",
+                          .worn = {{.asset = "data/Daz 3D/Genesis 9/Genesis 9 Eyes/Tools/Script Loads/Genesis 9 Eyes.duf"}}};
+  const auto loaded = loadAsset(store, esme, {.maxTextureSize = 64, .subdivision = 1});
+  ASSERT_TRUE(loaded) << loaded.error();
+  const auto               model = std::make_shared<const fv::scene::Model>(loaded->model);
+  const fv::io::ExportProp prop{.name = "Esme", .model = model, .pose = loaded->pose};
+  const auto               folder = std::filesystem::path(testing::TempDir()) / "fv_daz_export";
+  std::filesystem::create_directories(folder);
+  const auto   started  = std::chrono::steady_clock::now();
+  const auto   written  = fv::io::exportGlb(std::span(&prop, 1), folder / "esme.glb");
+  const double exportMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  ASSERT_TRUE(written.ok()) << written.error;
+  const auto read = fv::io::importGltf(folder / "esme.glb");
+  ASSERT_TRUE(read.ok()) << read.error;
+  std::printf("Esme exported: %llu triangles, %zu images, %zu joints, %.1f MB in %.0f ms\n",
+              static_cast<unsigned long long>(written.stats.triangles), written.stats.images, written.stats.joints,
+              double(written.bytes) / 1e6, exportMs);
+  for(const std::string& note : written.notes)
+    std::printf("  note: %s\n", note.c_str());
+
+  // each material's corners, counted and boxed, before and after: one prop, so its materials keep their order
+  struct Corners {
+    size_t            count = 0;
+    fv::scene::Bounds box;
+  };
+  const auto cornersOf = [](const fv::scene::RenderScene& scene) {
+    std::vector<Corners> out(scene.materials.size());
+    for(const auto& placement : scene.placements) {
+      const auto& part = scene.parts[placement.part];
+      for(const uint32_t i : part.indices) {
+        out[part.material].count++;
+        out[part.material].box.add(glm::vec3(placement.toWorld * glm::vec4(scene.vertices[part.vertices].positions[i], 1.0f)));
+      }
+    }
+    return out;
+  };
+  fv::scene::RenderScene before, after;
+  fv::scene::flatten(*model, loaded->pose, glm::mat4(1.0f), before);
+  fv::scene::flatten(read.model, {}, glm::mat4(1.0f), after);
+  const auto was = cornersOf(before), is = cornersOf(after);
+  ASSERT_EQ(was.size(), is.size());
+  float furthest = 0.0f;
+  for(size_t m = 0; m < was.size(); ++m) {
+    EXPECT_EQ(is[m].count, was[m].count) << m;
+    if(was[m].count > 0)
+      furthest =
+          std::max({furthest, glm::distance(is[m].box.min, was[m].box.min), glm::distance(is[m].box.max, was[m].box.max)});
+  }
+  EXPECT_LT(furthest, 1e-4f);  // a tenth of a millimetre
+
+  // her left forearm bent: her body moves with it
+  ASSERT_FALSE(read.model.skins.empty());
+  const auto forearm = std::ranges::find_if(read.model.nodes, [](const auto& n) { return n.name == "l_forearm"; });
+  ASSERT_NE(forearm, read.model.nodes.end());
+  fv::scene::NodePose bent;
+  for(const auto& node : read.model.nodes)
+    bent.push_back(node.local);
+  auto& joint = bent[size_t(forearm - read.model.nodes.begin())];
+  joint       = joint * glm::rotate(glm::mat4(1.0f), 0.8f, glm::vec3(0, 0, 1));
+  fv::scene::RenderScene moved;
+  fv::scene::flatten(read.model, bent, glm::mat4(1.0f), moved);
+  const auto now   = cornersOf(moved);
+  float      moves = 0.0f;
+  for(size_t m = 0; m < now.size(); ++m)
+    if(now[m].count > 0)
+      moves = std::max(moves, glm::distance(now[m].box.min, is[m].box.min) + glm::distance(now[m].box.max, is[m].box.max));
+  EXPECT_GT(moves, 0.01f);  // a centimetre and more
+}
+
+// With FV_DAZ_LIBRARY naming a content folder: a store whose ceiling lights are Iray points with Light
+// Profiles (IES webs in the library) loads them shaped by their webs, shining down
+TEST(DazFigure, ASetsLightsAreShapedByTheirPhotometricWebs) {
+  const auto root = realLibrary();
+  if(!root)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  const std::string asset = "Environments/Architecture/Pawngame/Japanese Adult Store/Scene Subsets/Adult Store.duf";
+  if(!std::filesystem::exists(*root / asset))
+    GTEST_SKIP() << "the library has no Japanese Adult Store";
+  AssetStore   store(Library({*root}));
+  const auto   started = std::chrono::steady_clock::now();
+  const auto   loaded  = loadAsset(store, {.asset = asset}, {.maxTextureSize = 16});
+  const double ms      = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  ASSERT_TRUE(loaded) << loaded.error();
+  for(const std::string& note : loaded->notes)
+    std::printf("  note: %s\n", note.c_str());
+  fv::scene::RenderScene drawn;
+  fv::scene::flatten(loaded->model, loaded->pose, glm::mat4(1.0f), drawn);
+  size_t shaped = 0, down = 0;
+  for(const auto& light : drawn.lights) {
+    if(!light.light.profile)
+      continue;
+    ++shaped;
+    down += light.direction.y < -0.5f ? 1 : 0;
+    EXPECT_GT(light.light.intensity, 0.0f);
+  }
+  std::printf("the store: %zu lights, %zu shaped by a web, %zu of them shining down, in %.0f ms\n", drawn.lights.size(),
+              shaped, down, ms);
+  EXPECT_GT(shaped, 0u);
+  EXPECT_EQ(down, shaped);
 }
 
 // With FV_DAZ_LIBRARY naming a content folder: a character whose file was saved against today's

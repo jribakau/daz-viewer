@@ -25,7 +25,9 @@ struct ImportResult {
 /// (decodeImage; a texture's KHR_texture_basisu image before its own) and TEXCOORD_0. Primitives
 /// that read the same vertex accessors share one vertex set, read once; without NORMAL its faces are
 /// shaded flat. A texture is read through TEXCOORD_0 whatever set it names; an image that can't be
-/// decoded leaves its textures out, said in the notes. A node KHR_node_visibility hides
+/// decoded leaves its textures out, said in the notes. KHR_lights_punctual's lights are read, and
+/// EXT_lights_ies's in place of a node's KHR one: a point of its multiplier's candela at its profile's
+/// peak, shaped by it (scene::Light::profile). A node KHR_node_visibility hides
 /// is left out with all below it. Other primitive modes are skipped. Files whose geometry needs a
 /// decoder (Draco, meshopt) are refused with a reason. scene::flatten poses it for the renderer.
 /// `stop` stops it where it next looks (before each vertex set, part or image it reads), which then

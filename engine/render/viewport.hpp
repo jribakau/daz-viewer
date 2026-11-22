@@ -3,6 +3,7 @@
 #include "engine/core/command_queue.hpp"
 #include "engine/core/frame_pacer.hpp"
 #include "engine/core/worker.hpp"
+#include "engine/render/frame_history.hpp"
 #include "engine/render/renderer.hpp"
 #include "engine/render/scene_builder.hpp"
 #include "engine/scene/scene.hpp"
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -50,6 +52,11 @@ public:
     uint32_t denoisedFromHeight = 0;
     uint32_t stillDenoisedFrom  = 0;      ///< the samples of the still the picture was denoised from; 0 when it wasn't
     bool     idle               = false;  ///< the picture is finished: no frame is drawn until something changes it
+    /// From a stage sent (the camera moved) to the present of the first frame drawn with it, ms: smoothed,
+    /// and the last; the display's refresh and the compositor add to it
+    double   inputMs      = 0;
+    double   inputLastMs  = 0;
+    uint64_t inputSamples = 0;  ///< how many it is of
   };
 
   /// What came of putting a scene on the GPU (setScene)
@@ -94,10 +101,11 @@ public:
   void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done);
   /// Composes the view for `framing`, drawn as a guide
   void setFraming(const scene::Framing& framing);
-  /// Reads back the next picture drawn as `kind` says, cropped to the frame guide (CaptureReadback):
-  /// copied in that frame's commands, and handed to `done` on the render thread once the GPU is done
-  /// with it, never waited for. A viewport that isn't running, or fails first, never calls it.
-  void capture(CaptureKind kind, std::function<void(Capture)> done);
+  /// Reads back the next picture drawn as `kind` says, cropped to the frame guide, or the pixel under
+  /// `at` alone (CaptureReadback::request): copied in that frame's commands, and handed to `done` on the
+  /// render thread once the GPU is done with it, never waited for. A viewport that isn't running, or
+  /// fails first, never calls it.
+  void capture(CaptureKind kind, std::function<void(Capture)> done, std::optional<glm::vec2> at = std::nullopt);
   /// Picks what is under `at`, from (0, 0) at the view's top left corner to (1, 1) at its bottom right:
   /// the camera's ray through that pixel's centre traced in the next frame's commands (SelectionPass),
   /// and handed to `done` on the render thread once the GPU is done with it, never waited for. A viewport
@@ -106,8 +114,14 @@ public:
   /// Outlines the placements of `prop` (scene::Placement::prop) from the next frame on, over the picture
   /// shown but not a capture of it; 0 outlines nothing
   void setSelection(uint32_t prop);
+  /// Draws the ground grid over the picture shown from the next frame on, or not (Renderer::showGrid)
+  void setGrid(bool shown);
 
   Stats stats() const;
+  /// The frames presented after `since` (FrameHistory::since): the stats overlay's graph; any thread
+  FrameHistory::Recent frameTimes(uint64_t since) const { return m_history.since(since); }
+  /// What each stretch of a frame takes, smoothed (the stats overlay's function times); any thread
+  FrameProfiler::Times profile() const { return m_renderer.profiler().times(); }
   /// Why the render thread stopped drawing for good (the GPU lost, a frame that couldn't be made or
   /// submitted), for the user; empty while it draws. The window and the UI carry on without it.
   std::string failure() const;
@@ -175,6 +189,12 @@ private:
   std::atomic<uint32_t> m_statDenoisedFromHeight{0};
   std::atomic<uint32_t> m_statStillDenoisedFrom{0};
   std::atomic<bool>     m_statIdle{false};
+  std::atomic<double>   m_statInputMs{0};
+  std::atomic<double>   m_statInputLastMs{0};
+  std::atomic<uint64_t> m_statInputSamples{0};
+  FrameHistory          m_history;  // the frames presented, for the stats overlay's graph
+  /// When the earliest stage not yet presented was sent: the render thread's
+  std::optional<std::chrono::steady_clock::time_point> m_stageSent;
 };
 
 }  // namespace fv::render
