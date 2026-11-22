@@ -51,7 +51,9 @@ public:
   /// `ground` (shaderio::kNoGround for none); then what `draw` says of their ribbons, and the
   /// acceleration structures built over them. With `reset`, the strands are first put back as drawn.
   /// `scene` must settle (GpuScene::settles).
-  void record(VkCommandBuffer cmd, GpuScene& scene, uint32_t steps, float step, float ground, bool reset, Draw draw);
+  /// @return what it drew: Draw::None for Draw::Live where the live hair's BLASes or their scratch don't
+  ///         fit in GPU memory (GpuScene::makeLiveHair), its ribbons left as they were
+  Draw record(VkCommandBuffer cmd, GpuScene& scene, uint32_t steps, float step, float ground, bool reset, Draw draw);
 
 private:
   ComputePipeline m_settle;

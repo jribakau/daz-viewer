@@ -139,6 +139,8 @@ void StillSequence::begin(const QString& folder, const QString& base, size_t cou
   // at a size of its own from its first frame: the view goes on at its own once it ends
   if(m_drawnAt)
     m_viewport.setPictureSize(VkExtent2D{uint32_t(m_drawnAt->width()), uint32_t(m_drawnAt->height())});
+  // only its stills are looked at: a hair settles out of sight, quickest, not drawn as it moves
+  m_viewport.setUnwatched(true);
   if(!m_unattended) {
     m_progress = new QProgressDialog(m_words.putting, tr("Cancel"), 0, int(m_count), &m_window);
     m_progress->setWindowTitle(m_words.title);
@@ -279,6 +281,7 @@ void StillSequence::end(const std::string& error) {
     m_session.play();  // from where putBack left it
   if(std::exchange(m_drawnAt, std::nullopt))
     m_viewport.setPictureSize(std::nullopt);  // the view's size and framing again
+  m_viewport.setUnwatched(false);
   if(m_progress) {
     m_progress->disconnect(this);  // closed, it says it was cancelled
     m_progress->close();

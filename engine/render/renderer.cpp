@@ -123,16 +123,10 @@ constexpr float kMinSceneRadius = 1e-3f;
 constexpr float kLeastWireExposure = 1e-6f;
 // Strand hair settling (its small step, shaderio::kSettleStep): how long it settles for, seconds of
 // its own time, by which its damping has brought a 60 cm strand held out level to rest
-// (strand_settle_test); and the steps a frame takes of it, out of sight until the last: about a
-// millisecond of the GPU each for 7TEST's 17,000 guides, so 15 frames of under 10 ms of it. Drawn as it
-// fell, its BLASes refitted each frame, 7TEST's frames took ten times the settle's own GPU time.
-constexpr double   kSettleSeconds     = 4.0;
-constexpr uint32_t kSettleStepsAFrame = 64;
-// Hair drawn as it settles (RenderSettings::liveHair) takes the steps of the time since the last frame, so
-// it falls at the pace it would: this many at most, a fifteenth of a second's; a slower frame's hair falls
-// slower than it would rather than take the frame longer still. And the gap a first frame is taken to have.
-constexpr uint32_t kLiveStepsAFrame = 16;
-constexpr double   kLiveFirstGap    = 1.0 / 60.0;
+// (strand_settle_test). Its steps a frame are SettlePace's.
+constexpr double kSettleSeconds = 4.0;
+// The gap a first frame is taken to have, seconds: the steps a live settle's first frame takes (SettlePace)
+constexpr double kLiveFirstGap = 1.0 / 60.0;
 // How long after a scene that settles its hair anew is drawn its settle starts, unless another comes
 // first: a drag's edits come faster (a dial's, a bone's, a figure moved), and each would settle its hair
 // again, the next edit's build waiting for the GPU behind a second of the settle's frames (7TEST's two
@@ -462,6 +456,10 @@ void Renderer::setStillOnly(bool stillOnly) {
     releaseMovingNetwork();  // its memory for the picture's; made again at the next move of the view
 }
 
+void Renderer::setUnwatched(bool unwatched) {
+  m_unwatched = unwatched;
+}
+
 uint64_t Renderer::pictureBytes(VkExtent2D extent, const RenderSettings& settings) {
   // ensureImages', the develop pass's bloom, the still denoiser's once a still begins, and the HDR display's
   // pictures where frames may be sent in HDR (made at the picture's size, the window showing it scaled)
@@ -778,22 +776,24 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
     return;
   }
   // this frame's steps, its ground the stage's, from as drawn on the first (a scene just built is);
-  // drawn on the last, its BLASes built anew. Drawn as it settles (its live hair), a frame takes the steps
-  // of the time since the last and draws a share of its strands each frame until then.
-  const bool   live = m_settings.liveHair && m_scene->settlesLive();
-  const double left = kSettleSeconds - m_settledSeconds;
-  const double paced = std::clamp(std::round(m_frameGap / double(shaderio::kSettleStep)), 1.0, double(kLiveStepsAFrame));
-  const auto steps =
-      uint32_t(std::clamp(std::ceil(left / double(shaderio::kSettleStep)), 1.0, live ? paced : double(kSettleStepsAFrame)));
+  // drawn on the last, its BLASes built anew. Drawn as it settles (its live hair, as asked when it starts,
+  // where someone watches the frames), a frame takes the steps of the time since the last and draws a
+  // share of its strands each frame until then.
+  m_settlePace.frame(fresh, m_settings.liveHair && m_scene->settlesLive(), !m_stillOnly && !m_unwatched);
+  const uint32_t steps = m_settlePace.steps(m_frameGap, kSettleSeconds - m_settledSeconds);
   m_settledSeconds += double(steps) * double(shaderio::kSettleStep);
   m_settleDone = m_settledSeconds >= kSettleSeconds - kSettleEndSlack;
   if(fresh)
     m_scene->setSettled(false);  // the next scene built on it makes room for its builds
-  using Draw      = StrandSettlePass::Draw;
-  const Draw draw = m_settleDone ? Draw::Full : live ? Draw::Live : Draw::None;
-  m_strandSettle.record(cmd, *m_scene, steps, shaderio::kSettleStep, ground, fresh, draw);
-  if(draw == Draw::Live)
+  using Draw       = StrandSettlePass::Draw;
+  const Draw draw  = m_settleDone ? Draw::Full : m_settlePace.live() ? Draw::Live : Draw::None;
+  const Draw drawn = m_strandSettle.record(cmd, *m_scene, steps, shaderio::kSettleStep, ground, fresh, draw);
+  if(drawn == Draw::Live)
     m_scene->setDrawnStyled(false);  // its vertices hold the live hair's ribbons now, not the styled ones
+  else if(draw == Draw::Live) {
+    LOGW("Renderer: the moving hair's BLASes don't fit in GPU memory: it settles out of sight\n");
+    m_settlePace.hide();  // the rest of this settle, said once
+  }
   // the view as drawn is about to change: the moving view's frames, not samples of a still it drops
   lightChanged(false);
   if(m_settleDone) {

@@ -17,6 +17,7 @@
 #include "engine/render/selection_pass.hpp"
 #include "engine/render/still_denoiser.hpp"
 #include "engine/render/still_pace.hpp"
+#include "engine/render/strand_settle.hpp"
 #include "engine/render/strand_settle_pass.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/math.hpp"
@@ -132,6 +133,10 @@ public:
   /// (Viewport::setPictureSize) is refined and kept, never drawn moving nor kept drawing, and the network's
   /// memory is given back meanwhile; a pick waits for the view to come back
   void setStillOnly(bool stillOnly);
+  /// Nobody watches the frames from now on, only the stills they refine to (a still sequence's, saved one
+  /// after another), or someone does again: unwatched, a dForce hair settles out of sight, quickest, not
+  /// drawn as it moves (RenderSettings::liveHair), as for a picture of a size of its own
+  void setUnwatched(bool unwatched);
   /// The samples the still stops at
   uint32_t maxSamples() const { return stillSamplesIn(displayDrawn(), m_settings.stillSamples); }
 
@@ -285,12 +290,13 @@ private:
   float          m_viewAspect = 0.0f;  // this frame's width over height
 
   StrandSettlePass m_strandSettle;
-  double           m_settledSeconds = 0.0;    ///< how long the scene's strand hair has settled, of kSettleSeconds
-  bool             m_settleDone     = true;   ///< it has, or has nothing to settle: no more steps
-  bool             m_settleOn       = true;   ///< the settings' settleHair as the hair last was
-  uint32_t         m_settleFrames   = 0;      ///< the frames it has settled over, for the log
-  double           m_settleSeconds  = 0.0;    ///< and how long that took
-  bool             m_settleLog      = false;  ///< the log is yet to say so, once the GPU's times are read back
+  double           m_settledSeconds = 0.0;   ///< how long the scene's strand hair has settled, of kSettleSeconds
+  bool             m_settleDone     = true;  ///< it has, or has nothing to settle: no more steps
+  bool             m_settleOn       = true;  ///< the settings' settleHair as the hair last was
+  SettlePace       m_settlePace;             ///< its steps a frame, and whether it is drawn as it moves
+  uint32_t         m_settleFrames  = 0;      ///< the frames it has settled over, for the log
+  double           m_settleSeconds = 0.0;    ///< and how long that took
+  bool             m_settleLog     = false;  ///< the log is yet to say so, once the GPU's times are read back
   std::chrono::steady_clock::time_point m_settleStarted;  ///< for the log
   /// When a scene that settles its hair anew was drawn: its settle waits for the edits to pause
   /// (kSettleAfter), so a drag's steps don't each wait behind one
@@ -313,6 +319,7 @@ private:
   uint32_t m_bands     = 1;  ///< the bands of rows a sample of the picture is traced in (bandCount), m_timer's things
   uint32_t m_band      = 0;  ///< of the next sample's, those traced: it is added to m_samples once all are
   bool     m_stillOnly = false;                                ///< setStillOnly's
+  bool     m_unwatched = false;                                ///< setUnwatched's
   std::chrono::steady_clock::time_point m_lightStarted;        ///< when the first of them was recorded
   std::chrono::steady_clock::time_point m_lastChange;          ///< when the light last stopped holding (lightChanged)
   bool                                  m_lightFresh = false;  ///< m_light was just made: nothing in it is kept

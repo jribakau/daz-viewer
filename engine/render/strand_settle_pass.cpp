@@ -66,7 +66,7 @@ std::string StrandSettlePass::times() const {
   return out;
 }
 
-void StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t steps, float step, float ground, bool reset, Draw draw) {
+StrandSettlePass::Draw StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t steps, float step, float ground, bool reset, Draw draw) {
   if(reset)
     scene.recordSettleReset(cmd);
   // the last frame's reads of the points, the cage and the vertices done before they are written
@@ -94,10 +94,13 @@ void StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t ste
                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
   }
   if(draw == Draw::None)
-    return;
+    return Draw::None;
   if(draw == Draw::Live) {
     // each settling set's live hair: a share of its strands into its own vertex set's buffer, wider, and
-    // the BLASes of that share alone built over them
+    // the BLASes of that share alone built over them; nothing where those can't be made, so the vertices
+    // stay as the TLAS's BLASes were built over
+    if(!scene.makeLiveHair())
+      return Draw::None;
     m_liveRibbonTimer.begin(cmd);
     for(uint32_t set = 0; set < scene.ribbonSets(); ++set) {
       const shaderio::RibbonPush ribbons = scene.liveRibbonPush(set);
@@ -108,7 +111,7 @@ void StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t ste
     m_liveBuildTimer.begin(cmd);
     scene.recordLiveBuild(cmd);
     m_liveBuildTimer.end(cmd);
-    return;
+    return Draw::Live;
   }
   // each settling set's ribbons into its own vertex set's buffer
   m_ribbonTimer.begin(cmd);
@@ -120,6 +123,7 @@ void StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t ste
   m_buildTimer.begin(cmd);
   scene.recordSettleBuild(cmd);
   m_buildTimer.end(cmd);
+  return Draw::Full;
 }
 
 }  // namespace fv::render

@@ -9,6 +9,7 @@ namespace fv::render {
 
 SettleTables settleTables(const scene::RenderScene& scene, std::span<const size_t> positionOffset, std::span<const size_t> normalOffset) {
   SettleTables out;
+  out.partLive.assign(scene.parts.size(), 0);
   for(const scene::SettlingStrands& settling : scene.settling) {
     const scene::Strands& strands   = *settling.strands;
     const auto            cageBase  = uint32_t(out.cage.size());
@@ -52,17 +53,25 @@ SettleTables settleTables(const scene::RenderScene& scene, std::span<const size_
                         .normals   = uint32_t(normalOffset[settling.vertices]),
                         .pieces    = strands.pieces,
                         .first     = pointBase});
-    // and the share of them drawn while it moves
-    const auto  strandBase = uint32_t(out.strands.size());
-    const float share      = liveShare(strands);
-    const auto  liveFirst  = uint32_t(out.live.size());
-    for(size_t i = 0; i < strands.strandCount(); ++i) {
+    const auto strandBase = uint32_t(out.strands.size());
+    for(size_t i = 0; i < strands.strandCount(); ++i)
       out.strands.push_back({.first  = pointBase + strands.start[i],
                              .count  = strands.start[i + 1] - strands.start[i],
                              .set    = setIndex,
                              .middle = uint32_t(strands.points.size() + strands.start[i] - i)});
-      if(scene::lodPlace(i) < share)
-        out.live.push_back(strandBase + uint32_t(i));
+    // and the share of them drawn while it moves: the strands at the head of its parts' triangles, so
+    // what the ribbons draw is what the live BLAS is built over
+    const float share     = liveShare(strands);
+    const auto  liveFirst = uint32_t(out.live.size());
+    if(strands.lodOrdered) {
+      std::vector<uint32_t> walked;
+      for(size_t p = 0; p < scene.parts.size(); ++p)
+        if(scene.parts[p].vertices == settling.vertices)
+          out.partLive[p] = liveTriangles(strands, scene.parts[p].indices.items(), share, &walked);
+      std::ranges::sort(walked);
+      walked.erase(std::ranges::unique(walked).begin(), walked.end());  // a part drawn twice draws them once
+      for(const uint32_t i : walked)
+        out.live.push_back(strandBase + i);
     }
     out.setLive.push_back({.first = liveFirst, .count = uint32_t(out.live.size()) - liveFirst, .share = share});
     for(size_t c = 0; c < strands.points.size(); ++c) {
@@ -83,7 +92,7 @@ float liveShare(const scene::Strands& strands) {
   return std::max(float(double(kLiveTriangles) / double(triangles)), kLeastLiveShare);
 }
 
-uint32_t liveTriangles(const scene::Strands& strands, std::span<const uint32_t> indices, float share) {
+uint32_t liveTriangles(const scene::Strands& strands, std::span<const uint32_t> indices, float share, std::vector<uint32_t>* walked) {
   const size_t count = indices.size() / 3;
   size_t       at    = 0;
   while(at < count) {
@@ -96,11 +105,32 @@ uint32_t liveTriangles(const scene::Strands& strands, std::span<const uint32_t> 
       break;
     const auto   strand = size_t(root - strands.start.begin());
     const size_t its    = size_t(root[1] - root[0] - 1) * 2 * strands.pieces;
-    if(scene::lodPlace(strand) >= share || at + its > count)
+    if((at > 0 && scene::lodPlace(strand) >= share) || at + its > count)
       break;
     at += its;
+    if(walked)
+      walked->push_back(uint32_t(strand));
   }
   return uint32_t(at);
+}
+
+void SettlePace::frame(bool fresh, bool asked, bool watched) {
+  if(fresh) {
+    m_live = asked && watched;
+    m_owed = 0.0;
+  } else if(!watched)
+    m_live = false;
+}
+
+uint32_t SettlePace::steps(double gap, double left) {
+  const auto   step = double(shaderio::kSettleStep);
+  const double most = std::max(std::ceil(left / step), 1.0);
+  if(!m_live)
+    return uint32_t(std::min(most, double(kSettleStepsAFrame)));
+  m_owed           = std::min(m_owed + gap, double(kLiveStepsAFrame) * step);
+  const auto steps = uint32_t(std::clamp(std::floor(m_owed / step), 1.0, std::min(most, double(kLiveStepsAFrame))));
+  m_owed           = std::max(m_owed - double(steps) * step, 0.0);
+  return steps;
 }
 
 }  // namespace fv::render

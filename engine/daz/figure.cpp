@@ -851,6 +851,7 @@ public:
           for(const size_t l : ordered)
             strands->appendTriangles(l, triangles);
         }
+      strands->lodOrdered = true;
       // how each strand settles: its group's dForce settings, where its node is simulated
       std::vector<uint32_t> dynamicsAt(s.hair.size(), scene::Strands::kStill);
       for(size_t g = 0; g < s.hair.size(); ++g)

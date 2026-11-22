@@ -5,6 +5,10 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
+#include <numeric>
+#include <vector>
+
 using fv::scene::Strands;
 
 namespace {
@@ -177,12 +181,13 @@ TEST(Strands, BiasAndGainOfAHalfLeaveABlendAsItIsAndKeepItsEnds) {
 }
 
 TEST(Strands, AStrandsLevelOfDetailPlaceSpreadsAnyShareOverTheHair) {
-  // a place is the strand's own, in [0, 1)
-  for(const size_t strand : {size_t(0), size_t(1), size_t(77), size_t(100000)}) {
-    EXPECT_EQ(fv::scene::lodPlace(strand), fv::scene::lodPlace(strand));
-    EXPECT_GE(fv::scene::lodPlace(strand), 0.0f);
-    EXPECT_LT(fv::scene::lodPlace(strand), 1.0f);
-  }
+  // a place is the strand's own, in [0, 1): its hash's top 24 bits over 2^24 (SplitMix64's finalizer of
+  // its number and one), the same however often it is asked
+  constexpr float kWhole = float(1 << 24);
+  EXPECT_EQ(fv::scene::lodPlace(0), 14819496.0f / kWhole);
+  EXPECT_EQ(fv::scene::lodPlace(1), 7239838.0f / kWhole);
+  EXPECT_EQ(fv::scene::lodPlace(77), 12901680.0f / kWhole);
+  EXPECT_EQ(fv::scene::lodPlace(100000), 3047055.0f / kWhole);
   // a share of the strands is below it, in every stretch of them: an eighth, within a third of that
   constexpr size_t kStretch = 4000;
   for(const size_t first : {size_t(0), size_t(50000)}) {
@@ -191,11 +196,25 @@ TEST(Strands, AStrandsLevelOfDetailPlaceSpreadsAnyShareOverTheHair) {
       below += fv::scene::lodPlace(strand) < 0.125f ? 1 : 0;
     EXPECT_NEAR(double(below), kStretch / 8.0, kStretch / 24.0) << "from strand " << first;
   }
-  // sorted by it, the lowest places lead, and the strands of a share are the head of the order
-  std::vector<size_t> order(100);
-  for(size_t i = 0; i < order.size(); ++i)
-    order[i] = i;
+}
+
+TEST(Strands, SortedByTheirLevelOfDetailTheLowestPlacesLeadTiesByTheirNumber) {
+  // a group's worth of strands, among which some share a place: sorted as a stable sort by the place
+  // sorts them, the strands of any share the head of the order
+  constexpr size_t    kStrands = 100'000;
+  std::vector<size_t> order(kStrands);
+  std::iota(order.begin(), order.end(), size_t(0));
+  std::vector<size_t> byPlace = order;
+  std::ranges::stable_sort(byPlace, {}, [](size_t strand) { return fv::scene::lodPlace(strand); });
   fv::scene::sortByLod(order);
-  for(size_t i = 0; i + 1 < order.size(); ++i)
-    EXPECT_LE(fv::scene::lodPlace(order[i]), fv::scene::lodPlace(order[i + 1]));
+  EXPECT_EQ(order, byPlace);
+  size_t ties = 0;
+  for(size_t i = 0; i + 1 < order.size(); ++i) {
+    ASSERT_LE(fv::scene::lodPlace(order[i]), fv::scene::lodPlace(order[i + 1]));
+    if(fv::scene::lodPlace(order[i]) == fv::scene::lodPlace(order[i + 1])) {
+      ++ties;
+      EXPECT_LT(order[i], order[i + 1]);
+    }
+  }
+  EXPECT_GT(ties, 0u);  // so the ties' order is seen
 }

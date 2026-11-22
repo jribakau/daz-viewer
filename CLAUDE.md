@@ -45,7 +45,11 @@ strands posed as its cage and drawn as flat ribbons (`scene::Strands`, expanded 
 colour its material's; a dForce hair of a figure the scene file has dForce on for settles under gravity on the GPU over
 its first frames, `render/strand_settle*` and `shaders/strand_settle.h`: each guide stepped follow-the-leader with its
 surface's shape stiffness, kept off the scene by rays from each point's parent, out of sight, then its ribbons drawn
-again and its own BLASes built; the Render tab's Settle dForce hair), then the material
+again and its own BLASes built; the Render tab's Settle dForce hair, and its experiment Show hair settling,
+`RenderSettings::liveHair` or `--live-hair`: the hair drawn as it falls, each frame a share of its strands, wider,
+traced from a BLAS made as the settle starts and built anew over the head of each part's triangles, which the import
+appends in level-of-detail order (`scene::lodPlace`, `Strands::lodOrdered`; `render::SettlePace`,
+`GpuScene::makeLiveHair`), but not where nobody watches the frames, `Renderer::setUnwatched`), then the material
 presets a character's script and the scene put on, lowered to the renderer's materials (Iray's emission, and its lights,
 in the scene's light at the old renderer's EV 13: `daz::kScenePerNit`); DAZ figures load side by side, each
 reading its files ahead in parallel and decoding its images on a thread of their own beside its meshes' work, their helpers

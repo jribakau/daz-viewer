@@ -319,6 +319,10 @@ void Viewport::setPictureSize(std::optional<VkExtent2D> size) {
   });
 }
 
+void Viewport::setUnwatched(bool unwatched) {
+  post([this, unwatched] { m_renderer.setUnwatched(unwatched); });
+}
+
 void Viewport::capture(CaptureKind kind, std::function<void(Capture)> done, std::optional<glm::vec2> at) {
   if(!running())
     return;

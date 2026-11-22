@@ -138,6 +138,9 @@ public:
   /// drawn (Renderer::setStillOnly), without the outline, the grid or the gizmo over it; a pick waits.
   /// None: the window's size and framing again.
   void setPictureSize(std::optional<VkExtent2D> size);
+  /// Nobody watches the frames from now on, only the stills they refine to, or someone does again
+  /// (Renderer::setUnwatched): a still sequence's, whose dForce hair settles out of sight, quickest
+  void setUnwatched(bool unwatched);
   /// Reads back the next picture drawn as `kind` says, cropped to the frame guide, or the pixel under
   /// `at` alone (CaptureReadback::request): copied in that frame's commands, and handed to `done` on the
   /// render thread once the GPU is done with it, never waited for. A viewport that isn't running, or

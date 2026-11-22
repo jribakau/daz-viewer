@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <utility>
 
 namespace fv::scene {
 
@@ -27,18 +28,30 @@ constexpr uint64_t kLodIncrement = 0x9E3779B97F4A7C15ull;
 constexpr uint64_t kLodMixA      = 0xBF58476D1CE4E5B9ull;
 constexpr uint64_t kLodMixB      = 0x94D049BB133111EBull;
 constexpr int      kLodBits      = 24;
-}  // namespace
 
-float lodPlace(size_t strand) {
+// lodPlace's place as the whole number of its bits: a place is this over 2^kLodBits, so the two sort alike
+uint32_t lodKey(size_t strand) {
   uint64_t x = (uint64_t(strand) + 1) * kLodIncrement;
   x          = (x ^ (x >> 30)) * kLodMixA;
   x          = (x ^ (x >> 27)) * kLodMixB;
   x ^= x >> 31;
-  return float(x >> (64 - kLodBits)) / float(uint64_t(1) << kLodBits);
+  return uint32_t(x >> (64 - kLodBits));
+}
+}  // namespace
+
+float lodPlace(size_t strand) {
+  return float(lodKey(strand)) / float(uint64_t(1) << kLodBits);
 }
 
 void sortByLod(std::vector<size_t>& strands) {
-  std::ranges::stable_sort(strands, {}, [](size_t strand) { return lodPlace(strand); });
+  // each strand's place hashed once (a group grows up to half a million hairs), not at every comparison
+  std::vector<std::pair<uint32_t, size_t>> keyed;
+  keyed.reserve(strands.size());
+  for(const size_t strand : strands)
+    keyed.emplace_back(lodKey(strand), strand);
+  std::ranges::sort(keyed);
+  for(size_t i = 0; i < keyed.size(); ++i)
+    strands[i] = keyed[i].second;
 }
 
 float biasGain(float t, float bias, float gain) {

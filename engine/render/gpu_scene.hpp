@@ -263,23 +263,32 @@ public:
   /// Whether its settling hair can be drawn while it moves (its live hair): a share of each set's strands,
   /// each as wide as those it stands for, drawn again every frame into the set's vertices and a BLAS of
   /// their own built over them (render::liveShare; the head of each part's triangles, so a hit reads the
-  /// part's own tables). Not where no set's triangles are in the order of their level of detail.
+  /// part's own tables). Not where no set's strands are in the order of their level of detail
+  /// (scene::Strands::lodOrdered).
   bool settlesLive() const;
   /// Whether the TLAS stands on the live hair's BLASes now (recordLiveBuild), not the sets' own
   /// (recordSettleBuild): shared with the versions that share the hair; the render thread's
   bool drawnLive() const;
+  /// Makes what drawing its live hair takes where it isn't made: the live BLASes, and a settle scratch
+  /// large enough for their builds. Before a frame draws the live hair; the render thread's, which counts
+  /// them for the build thread (as it does the scratch) and lets them go as the hair is drawn whole again
+  /// (recordSettleBuild). Nothing of it is made before, so a hair never drawn moving costs none of it.
+  /// @return false where it doesn't fit in GPU memory: none of the live BLASes made then
+  bool makeLiveHair();
   /// What the ribbons' pass reads to draw settling set `set`'s live hair: none of its strands where it has
   /// no live BLAS
   shaderio::RibbonPush liveRibbonPush(uint32_t set) const;
   /// Records the live hair's BLASes built anew over the ribbons the frame drew (liveRibbonPush), and the
-  /// TLAS over them in the sets' own BLASes' place, until recordSettleBuild puts those back
+  /// TLAS over them in the sets' own BLASes' place, until recordSettleBuild puts those back; makeLiveHair
+  /// must have made them
   void recordLiveBuild(VkCommandBuffer cmd);
   /// Records the settling strands put back as drawn: their points, still, and their cage. The ribbons
   /// are then drawn again and the BLASes built (recordSettleBuild) by the caller.
   void recordSettleReset(VkCommandBuffer cmd);
   /// Records the settling strands' BLASes built anew over the ribbons as they stand (into ones of their
   /// full size where they were compacted), and the TLAS over them, after the ribbons' writes; the path
-  /// tracer may read them after it. Their compacted sizes are asked for after it (compactSettled).
+  /// tracer may read them after it. Their compacted sizes are asked for after it (compactSettled). The
+  /// live BLASes go once the frames before are done with them (takeReplaced).
   void recordSettleBuild(VkCommandBuffer cmd);
   /// The settle ended in a frame the GPU has finished: its BLASes compacted (each copied into one of
   /// its compacted size, the TLAS built again over them) and the settle's scratch let go, made again by a
@@ -320,9 +329,12 @@ private:
                                                 const GpuScene*           made);
   /// Its settle's scratch is `scratch` now (none: let go), its bytes said for the build thread to count
   void setSettleScratch(nvvk::Buffer scratch);
-  /// Makes its settle's scratch where it was let go (once it last settled); the render thread's
-  /// @return false where it doesn't fit in GPU memory
-  bool ensureSettleScratch();
+  /// Makes its settle's scratch `bytes` big at least where it was let go (once it last settled) or is
+  /// smaller (the live hair's builds may take more), the one before replaced; the render thread's
+  /// @return false where it doesn't fit in GPU memory: the one it has kept
+  bool ensureSettleScratch(VkDeviceSize bytes);
+  /// What it replaced on the render thread so far this frame (takeReplaced), made where nothing was yet
+  Replaced& replaced();
   /// Builds the new BLASes that never build again through `run` in batches, each compacted before the
   /// next is built; `first` says whether the first commands run are its, and then the uploads' copies
   /// must be waited for first

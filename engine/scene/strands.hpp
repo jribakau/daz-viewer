@@ -66,6 +66,10 @@ struct Strands {
   /// Each strand's, into `dynamics`, or kStill; empty with it. A hair grown about a guide runs through
   /// the guide's points, so it moves as the guide settles, whatever its own.
   std::vector<uint32_t> dynamicsOf;
+  /// Its parts' triangles are appended strand by strand in the order of their level of detail
+  /// (sortByLod, as the DAZ import appends them), so any share of them is the head of each part's: the
+  /// renderer draws its hair as it moves only then (render::liveTriangles)
+  bool lodOrdered = false;
 
   size_t strandCount() const { return start.empty() ? 0 : start.size() - 1; }
   /// Whether any of its strands settles
@@ -95,7 +99,7 @@ struct Strands {
 [[nodiscard]] float lodPlace(size_t strand);
 
 /// `strands` (strand numbers of one hair) in the order of their level of detail, lowest place first,
-/// those of a place in their own order: triangles appended in it have any share's at their head
+/// those of a place by their number: triangles appended in it have any share's at their head
 void sortByLod(std::vector<size_t>& strands);
 
 /// The middle of `strands`' roots on the posed `cage`, which their ribbons face away from

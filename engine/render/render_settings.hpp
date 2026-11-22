@@ -81,8 +81,9 @@ struct RenderSettings {
   /// off, it is drawn as it was styled
   bool settleHair = true;
   /// The hair is drawn as it settles (its live hair: a share of its strands, wider, drawn and built anew
-  /// every frame, at the pace of the frames), not settled out of sight in a few frames; off, or where a
-  /// hair has none (GpuScene::settlesLive), it shows as styled until it has settled. An experiment.
+  /// every frame, at the pace of the frames), not settled out of sight in a few frames; off, where a hair
+  /// has none (GpuScene::settlesLive) or where nobody watches the frames (Renderer::setStillOnly,
+  /// setUnwatched), it shows as styled until it has settled. Taken as a settle starts. An experiment.
   bool liveHair = false;
   // the display
   bool     vsync      = true;  ///< frames at the display's refresh; off, as fast as they are drawn

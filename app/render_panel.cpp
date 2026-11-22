@@ -143,7 +143,8 @@ RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QW
   addSwitch(scene, "liveHair", tr("Show hair settling (experimental)"),
             tr("Draws the hair as it falls into place: a share of its strands, each wider to stand for the rest, "
                "drawn and traced anew every frame, then the hair whole once it has settled. Off, it settles out of "
-               "sight over a few frames, shown as styled meanwhile. Takes effect from the next settle."),
+               "sight over a few frames, shown as styled meanwhile. Takes effect from the next settle; Render "
+               "Image, a turntable and saved frames always settle it out of sight."),
             &RenderSettings::liveHair, [this] { return m_settings.settleHair; });
 
   QFormLayout* display = group(tr("Display"), "display");

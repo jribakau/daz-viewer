@@ -37,7 +37,8 @@ namespace fv::app {
 /// thread's timer, never waiting on it. A progress window says which frame it is on and how far its
 /// still has come, and cancels it; once it ends what it moved goes back (putBack()), the picture to the
 /// view's size, and a notice says what came of it. The timeline is stopped while it runs, and plays again
-/// once it ends if it played (the old app's sequencePlayback).
+/// once it ends if it played (the old app's sequencePlayback); a dForce hair settles out of sight
+/// meanwhile, never drawn as it moves (render::Viewport::setUnwatched).
 class StillSequence : public QObject {
   Q_OBJECT
 

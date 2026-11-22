@@ -3,6 +3,7 @@
 #include "engine/daz/follow.hpp"
 #include "engine/io/gltf_export.hpp"
 #include "engine/io/gltf_import.hpp"
+#include "engine/scene/strands.hpp"
 
 #include <gtest/gtest.h>
 
@@ -788,6 +789,15 @@ TEST(DazFigure, AStrandHairIsDrawnAsRibbonsWithTheHairsDazGrowsAboutItsGuides) {
   ASSERT_EQ(model.parts.size(), 1u);
   EXPECT_EQ(model.parts[0].triangleCount(), 6u * 2u * 2u * 2u);
   EXPECT_TRUE(model.materials[model.parts[0].material].baseColorTexture.image);
+  // strand by strand in the order of their level of detail, so a share of the hair is the head of its
+  // triangles (the renderer's live hair)
+  EXPECT_TRUE(strands.lodOrdered);
+  std::vector<size_t> order = {0, 1, 2, 3, 4, 5};
+  fv::scene::sortByLod(order);
+  std::vector<uint32_t> inOrder;
+  for(const size_t l : order)
+    strands.appendTriangles(l, inOrder);
+  EXPECT_EQ(model.parts[0].indices.items(), inOrder);
   fv::scene::RenderScene drawn;
   fv::scene::flatten(model, loaded->pose, glm::mat4(1.0f), drawn);
   EXPECT_EQ(drawn.vertices[0].positions.size(), strands.drawnCount());
@@ -815,6 +825,7 @@ TEST(DazFigure, HerStrandHairIsDrawnAsRibbonsFromHerHead) {
   std::vector<float>      widths;
   for(const auto& set : model.vertices)
     if(set.strands) {
+      EXPECT_TRUE(set.strands->lodOrdered);
       strands += set.strands->strandCount();
       points += set.strands->points.size();
       for(size_t c = 0; c < set.strands->points.size(); c += 97)  // a sample of them

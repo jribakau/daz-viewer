@@ -5,8 +5,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
+#include <numeric>
 #include <vector>
 
 namespace shaderio = fv::render::shaderio;
@@ -236,34 +238,54 @@ TEST(StrandSettle, ALongFineStrandStaysWholeLevelOrHanging) {
   }
 }
 
-TEST(StrandSettle, ItsLiveHairIsAShareOfItsStrandsAtTheHeadOfItsTriangles) {
-  // 200 strands of three points side by side, each a guide, their segments in two pieces
-  constexpr uint32_t     kStrands = 200;
-  auto                   strands  = std::make_shared<Strands>();
-  std::vector<glm::vec3> cage;
+namespace {
+
+// `count` strands of `points` points side by side over `cage` (appended to it), each a guide that
+// settles, their segments in two pieces; their parts' triangles appended as the DAZ import appends them
+std::shared_ptr<Strands> hairOf(uint32_t count, uint32_t points, std::vector<glm::vec3>& cage) {
+  auto strands   = std::make_shared<Strands>();
   strands->start = {0};
-  for(uint32_t i = 0; i < kStrands; ++i) {
-    for(uint32_t c = 0; c < 3; ++c) {
+  for(uint32_t i = 0; i < count; ++i) {
+    for(uint32_t c = 0; c < points; ++c) {
       strands->points.push_back(uint32_t(cage.size()));
-      strands->along.push_back(float(c) / 2.0f);
+      strands->along.push_back(float(c) / float(points - 1));
       strands->halfWidth.push_back(0.001f);
       cage.emplace_back(0.01f * float(i), 1.6f - 0.02f * float(c), 0.0f);
     }
     strands->start.push_back(uint32_t(strands->points.size()));
   }
   strands->dynamics = {Strands::Dynamics{}};
-  strands->dynamicsOf.assign(kStrands, 0);
+  strands->dynamicsOf.assign(count, 0);
+  strands->lodOrdered = true;
+  return strands;
+}
+
+// The triangles of `strands`' strands `of`, a part's as the DAZ import appends a group's: in the order of
+// their level of detail
+std::vector<uint32_t> groupOf(const Strands& strands, std::vector<size_t> of) {
+  fv::scene::sortByLod(of);
+  std::vector<uint32_t> out;
+  for(const size_t i : of)
+    strands.appendTriangles(i, out);
+  return out;
+}
+
+// Strands `first` up to `end`
+std::vector<size_t> strandsFrom(size_t first, size_t end) {
+  std::vector<size_t> out(end - first);
+  std::iota(out.begin(), out.end(), first);
+  return out;
+}
+}  // namespace
+
+TEST(StrandSettle, ItsLiveHairIsAShareOfItsStrandsAtTheHeadOfItsTriangles) {
+  // 200 strands of three points side by side, each a guide, their segments in two pieces
+  constexpr uint32_t     kStrands = 200;
+  std::vector<glm::vec3> cage;
+  const auto             strands = hairOf(kStrands, 3, cage);
   // a part's triangles as the DAZ import appends them: its strands in the order of their level of detail
-  std::vector<size_t> order(kStrands);
-  for(size_t i = 0; i < kStrands; ++i)
-    order[i] = i;
-  fv::scene::sortByLod(order);
-  std::vector<uint32_t> sorted, unsorted;
-  for(const size_t i : order)
-    strands->appendTriangles(i, sorted);
-  for(size_t i = 0; i < kStrands; ++i)
-    strands->appendTriangles(i, unsorted);
-  constexpr uint32_t kStrandTriangles = 2 * 2 * 2;  // two segments, two pieces each, two triangles a piece
+  const std::vector<uint32_t> sorted           = groupOf(*strands, strandsFrom(0, kStrands));
+  constexpr uint32_t          kStrandTriangles = 2 * 2 * 2;  // two segments, two pieces each, two triangles a piece
 
   // a quarter of it: the strands below a quarter, whose triangles lead
   uint32_t below = 0;
@@ -271,28 +293,48 @@ TEST(StrandSettle, ItsLiveHairIsAShareOfItsStrandsAtTheHeadOfItsTriangles) {
     below += fv::scene::lodPlace(i) < 0.25f ? 1 : 0;
   ASSERT_GT(below, 0u);
   ASSERT_LT(below, kStrands);
-  EXPECT_EQ(fv::render::liveTriangles(*strands, sorted, 0.25f), below * kStrandTriangles);
-  for(uint32_t t = 0; t < below * kStrandTriangles; ++t) {
-    // its strand, by its first vertex: a point's edge (three points a strand), or a segment's middle (two)
-    const uint32_t drawn  = sorted[t * 3] / 2;
-    const uint32_t strand = drawn < 3 * kStrands ? drawn / 3 : (drawn - 3 * kStrands) / 2;
-    EXPECT_LT(fv::scene::lodPlace(strand), 0.25f) << "triangle " << t;
-  }
-  // all of it is every triangle; triangles in the strands' own order give only what leads them
+  std::vector<uint32_t> walked;
+  EXPECT_EQ(fv::render::liveTriangles(*strands, sorted, 0.25f, &walked), below * kStrandTriangles);
+  ASSERT_EQ(walked.size(), size_t(below));
+  for(const uint32_t strand : walked)
+    EXPECT_LT(fv::scene::lodPlace(strand), 0.25f) << "strand " << strand;
+  // all of it is every triangle; none of it is still the first strand's, so a group too small to have a
+  // strand below the share is drawn as it moves all the same
   EXPECT_EQ(fv::render::liveTriangles(*strands, sorted, 1.0f), kStrands * kStrandTriangles);
-  uint32_t leading = 0;
-  while(leading < kStrands && fv::scene::lodPlace(leading) < 0.25f)
-    ++leading;
-  EXPECT_EQ(fv::render::liveTriangles(*strands, unsorted, 0.25f), leading * kStrandTriangles);
+  EXPECT_EQ(fv::render::liveTriangles(*strands, sorted, 0.0f), kStrandTriangles);
+  // triangles in the strands' own order, from strand 4: the first, then those below a half that follow
+  // it up to the first past it (strands 4, 5 and 6, not 8 and the rest below a half after 7)
+  ASSERT_GE(fv::scene::lodPlace(7), 0.5f);
+  ASSERT_LT(fv::scene::lodPlace(8), 0.5f);
+  std::vector<uint32_t> unsorted;
+  for(const size_t i : strandsFrom(4, kStrands))
+    strands->appendTriangles(i, unsorted);
+  walked.clear();
+  EXPECT_EQ(fv::render::liveTriangles(*strands, unsorted, 0.5f, &walked), 3 * kStrandTriangles);
+  EXPECT_EQ(walked, (std::vector<uint32_t>{4, 5, 6}));
   // triangles that aren't a strand's whole are none of it
   EXPECT_EQ(fv::render::liveTriangles(*strands, std::vector<uint32_t>{1, 2, 3}, 1.0f), 0u);
 
   // a hair this small is drawn whole while it moves: every strand is live
   EXPECT_EQ(fv::render::liveShare(*strands), 1.0f);
-  const SettleTables tables = settleTables(sceneOf(strands, cage), std::vector<size_t>{0}, std::vector<size_t>{0});
+  RenderScene scene         = sceneOf(strands, cage);
+  scene.parts               = {{.vertices = 0, .indices = sorted}};
+  const SettleTables tables = settleTables(scene, std::vector<size_t>{0}, std::vector<size_t>{0});
   ASSERT_EQ(tables.setLive.size(), 1u);
   EXPECT_EQ(tables.setLive[0].count, kStrands);
   EXPECT_EQ(tables.live.size(), size_t(kStrands));
+  EXPECT_EQ(tables.partLive, std::vector<uint32_t>{kStrands * kStrandTriangles});
+  // a hair whose triangles weren't appended in that order (not the DAZ import's, Strands::lodOrdered) has
+  // none: it settles out of sight, though its triangles lead with whole strands
+  auto unordered          = std::make_shared<Strands>(*strands);
+  unordered->lodOrdered   = false;
+  RenderScene other       = sceneOf(unordered, cage);
+  other.parts             = scene.parts;
+  const SettleTables none = settleTables(other, std::vector<size_t>{0}, std::vector<size_t>{0});
+  ASSERT_EQ(none.setLive.size(), 1u);
+  EXPECT_EQ(none.setLive[0].count, 0u);
+  EXPECT_TRUE(none.live.empty());
+  EXPECT_EQ(none.partLive, std::vector<uint32_t>{0});
   // one of more triangles than a frame draws is a share of them, as many as it draws
   Strands large;
   large.points.assign(4 * fv::render::kLiveTriangles, 0);
@@ -312,4 +354,131 @@ TEST(StrandSettle, ItsLiveHairIsAShareOfItsStrandsAtTheHeadOfItsTriangles) {
   };
   EXPECT_NEAR(glm::distance(vertex(wide, 0), vertex(wide, 1)), 8.0f * glm::distance(vertex(narrow, 0), vertex(narrow, 1)), 1e-6f);
   EXPECT_NEAR(glm::distance((vertex(wide, 0) + vertex(wide, 1)) * 0.5f, (vertex(narrow, 0) + vertex(narrow, 1)) * 0.5f), 0.0f, 1e-6f);
+}
+
+TEST(StrandSettle, EachSetsLiveStrandsAreThoseItsPartsTrianglesLeadWith) {
+  // two settling sets, as 7TEST's two hairs, the second's strands after the first's. The first is of more
+  // triangles than a frame draws while it moves (20,000 strands of eleven points: 800,000), so a share of
+  // them is live; a group of it is three strands past that share. The second's 200 strands are all live.
+  constexpr uint32_t     kBig = 20'000, kSmall = 200;
+  constexpr uint32_t     kBigTriangles = 10 * 2 * 2;  // ten segments, two pieces each, two triangles a piece
+  std::vector<glm::vec3> bigCage, smallCage;
+  const auto             big = hairOf(kBig, 11, bigCage), small = hairOf(kSmall, 3, smallCage);
+  const float            share = fv::render::liveShare(*big);
+  ASSERT_FLOAT_EQ(share, 0.75f);
+  std::vector<size_t> few, rest;  // the first three strands past the share, and the rest
+  for(size_t i = 0; i < kBig; ++i)
+    (few.size() < 3 && fv::scene::lodPlace(i) >= share ? few : rest).push_back(i);
+  RenderScene scene;
+  scene.settling = {{.vertices = 0, .strands = big, .cage = bigCage}, {.vertices = 1, .strands = small, .cage = smallCage}};
+  scene.parts = {{.vertices = 0, .indices = groupOf(*big, rest)},
+                 {.vertices = 0, .indices = groupOf(*big, few)},
+                 {.vertices = 1, .indices = groupOf(*small, strandsFrom(0, kSmall))},
+                 {.vertices = 2, .indices = {0, 1, 2}}};  // of no settling set
+  const std::vector<size_t> none(3, 0);
+  const SettleTables        tables = settleTables(scene, none, none);
+  ASSERT_EQ(tables.setLive.size(), 2u);
+  EXPECT_FLOAT_EQ(tables.setLive[0].share, share);
+  EXPECT_EQ(tables.setLive[1].share, 1.0f);
+
+  // each part's live triangles are what liveTriangles counts at its head, and each set's live strands
+  // (what the ribbons draw) those triangles' strands, among the set's own
+  std::array<std::vector<uint32_t>, 2> walked;
+  for(size_t p = 0; p < 3; ++p) {
+    const uint32_t s = scene.parts[p].vertices;
+    EXPECT_EQ(tables.partLive[p], fv::render::liveTriangles(*scene.settling[s].strands, scene.parts[p].indices.items(),
+                                                            tables.setLive[s].share, &walked[s]))
+        << "part " << p;
+  }
+  EXPECT_EQ(tables.partLive[3], 0u);
+  const std::array<uint32_t, 2> strandBase = {0, kBig};
+  for(uint32_t s = 0; s < 2; ++s) {
+    std::ranges::sort(walked[s]);
+    std::vector<uint32_t> expected;
+    for(const uint32_t i : walked[s])
+      expected.push_back(strandBase[s] + i);
+    const SettleTables::Live& live = tables.setLive[s];
+    ASSERT_LE(live.first + live.count, tables.live.size());
+    EXPECT_EQ(std::vector<uint32_t>(tables.live.begin() + live.first, tables.live.begin() + live.first + live.count), expected)
+        << "set " << s;
+    for(const uint32_t at : expected)
+      ASSERT_EQ(tables.strands[at].set, s);
+  }
+  // the first set's: those below its share, and the few's first (the lowest of them) whatever its place
+  const auto belowShare = size_t(std::ranges::count_if(rest, [&](size_t i) { return fv::scene::lodPlace(i) < share; }));
+  EXPECT_EQ(walked[0].size(), belowShare + 1);
+  EXPECT_EQ(tables.partLive[1], kBigTriangles);
+  std::vector<size_t> fewSorted = few;
+  fv::scene::sortByLod(fewSorted);
+  EXPECT_TRUE(std::ranges::binary_search(walked[0], uint32_t(fewSorted[0])));
+  EXPECT_NEAR(double(tables.partLive[0] + tables.partLive[1]), double(fv::render::kLiveTriangles),
+              0.02 * double(fv::render::kLiveTriangles));
+  // the second's: every strand
+  EXPECT_EQ(tables.setLive[1].count, kSmall);
+}
+
+TEST(StrandSettle, ALiveSettleTakesTheStepsOfTheTimeItsFramesTake) {
+  const auto step = double(shaderio::kSettleStep);
+  // at any frame rate a second of frames takes a second's steps, to a step: what is short of a step a
+  // frame is carried to the next, not dropped
+  for(const double rate : {60.0, 75.0, 100.0, 144.0, 165.0}) {
+    fv::render::SettlePace pace;
+    pace.frame(true, true, true);
+    ASSERT_TRUE(pace.live());
+    uint32_t steps = 0;
+    for(int f = 0; f < int(rate); ++f)
+      steps += pace.steps(1.0 / rate, 10.0);
+    EXPECT_NEAR(double(steps), 1.0 / step, 1.0) << rate << " frames a second";
+  }
+  // a frame slower than kLiveStepsAFrame's takes no more, the time past them dropped rather than made up
+  fv::render::SettlePace pace;
+  pace.frame(true, true, true);
+  EXPECT_EQ(pace.steps(0.5, 10.0), fv::render::kLiveStepsAFrame);
+  EXPECT_EQ(pace.steps(step, 10.0), 1u);
+  // one quicker than a step takes one all the same, and none takes more than are left
+  EXPECT_EQ(pace.steps(step / 4.0, 10.0), 1u);
+  EXPECT_EQ(pace.steps(0.5, 1.5 * step), 2u);
+  // frames of three and a half steps take three, then four (the half carried); a settle anew owes nothing
+  pace.frame(true, true, true);
+  EXPECT_EQ(pace.steps(3.5 * step, 10.0), 3u);
+  EXPECT_EQ(pace.steps(3.5 * step, 10.0), 4u);
+  EXPECT_EQ(pace.steps(3.5 * step, 10.0), 3u);
+  pace.frame(true, true, true);
+  EXPECT_EQ(pace.steps(3.5 * step, 10.0), 3u);
+  // out of sight, a frame takes kSettleStepsAFrame whatever its time, and no more than are left
+  pace.frame(true, false, true);
+  EXPECT_FALSE(pace.live());
+  EXPECT_EQ(pace.steps(1.0 / 60.0, 10.0), fv::render::kSettleStepsAFrame);
+  EXPECT_EQ(pace.steps(1.0 / 60.0, 2.5 * step), 3u);
+}
+
+TEST(StrandSettle, ASettleIsDrawnMovingOrNotAsItStartsToItsEnd) {
+  fv::render::SettlePace pace;
+  // asked for and watched as it starts: drawn as it moves to its end, though the switch goes off meanwhile
+  pace.frame(true, true, true);
+  EXPECT_TRUE(pace.live());
+  pace.frame(false, false, true);
+  EXPECT_TRUE(pace.live());
+  // the next takes the switch as it is then and keeps it: turned on meanwhile, it stays out of sight
+  pace.frame(true, false, true);
+  EXPECT_FALSE(pace.live());
+  pace.frame(false, true, true);
+  EXPECT_FALSE(pace.live());
+  // nobody watching as it starts (Render Image, a still sequence): out of sight
+  pace.frame(true, true, false);
+  EXPECT_FALSE(pace.live());
+  // nor once nobody watches, to its end
+  pace.frame(true, true, true);
+  ASSERT_TRUE(pace.live());
+  pace.frame(false, true, false);
+  EXPECT_FALSE(pace.live());
+  pace.frame(false, true, true);
+  EXPECT_FALSE(pace.live());
+  // nor once its live hair can't be made; the next settle tries again
+  pace.frame(true, true, true);
+  pace.hide();
+  pace.frame(false, true, true);
+  EXPECT_FALSE(pace.live());
+  pace.frame(true, true, true);
+  EXPECT_TRUE(pace.live());
 }
