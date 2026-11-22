@@ -61,11 +61,23 @@ TEST(PixelReadout, AMaterialListsWhatItHas) {
   lit.opacity                   = 0.5f;
   lit.front                     = false;
   lit.specular2                 = 0.3f;
-  lit.unread                    = {"base colour"};
   std::vector<std::string> labels;
   for(const auto& row : materialRows(lit))
     labels.push_back(row.label);
-  EXPECT_EQ(labels, (std::vector<std::string>{"Colour", "Roughness", "Metal", "IOR", "Second specular", "Emission",
-                                              "Opacity", "Face", "Not read"}));
+  EXPECT_EQ(labels, (std::vector<std::string>{"Colour", "Roughness", "Metal", "IOR", "Second specular", "Emission", "Opacity", "Face"}));
   EXPECT_EQ(*materialRows(lit)[5].swatch, glm::vec3(1.0f, 0.5f, 0.0f));  // its colour, at its brightest 1
+}
+
+TEST(PixelReadout, TheGroundReadsItsColourAndRoughnessAndNoMetal) {
+  const auto rows = materialRows(groundSurface(glm::vec3(0.2f), 0.9f));
+  ASSERT_GE(rows.size(), 3u);
+  EXPECT_EQ(rows[0].value, "0.200 0.200 0.200");
+  EXPECT_EQ(rows[1].value, "0.900");
+  EXPECT_EQ(rows[2].value, "0");
+}
+
+TEST(PixelReadout, AnEmittersNitsReadBackAsSo) {
+  // what DAZ's photometric light puts in the scene (kScenePerNit) reads back as itself
+  constexpr double nits = 1000.0;
+  EXPECT_NEAR(candelasOf(glm::vec3(float(nits * fv::scene::kScenePerNit))), nits, nits * 1e-6);
 }

@@ -107,13 +107,33 @@ std::expected<scene::LightProfile, std::string> parseIesProfile(std::span<const 
   for(double& angle : horizontal)
     if(!numbers.next(angle))
       return std::unexpected("its horizontal angles are cut short");
-  if(!std::ranges::is_sorted(vertical) || !std::ranges::is_sorted(horizontal))
-    return std::unexpected("its angles aren't in order");
   std::vector<double> candela(vertical.size() * horizontal.size());
   for(double& value : candela) {
     if(!numbers.next(value))
       return std::unexpected("its candela values are cut short");
     value *= multiplier * ballast;
+  }
+  // angles out of order (a maker's file listing them from the far end) put in order, their candela with them
+  if(!std::ranges::is_sorted(vertical) || !std::ranges::is_sorted(horizontal)) {
+    const auto order = [](const std::vector<double>& angles) {
+      std::vector<size_t> at(angles.size());
+      for(size_t i = 0; i < at.size(); ++i)
+        at[i] = i;
+      std::ranges::stable_sort(at, [&](size_t a, size_t b) { return angles[a] < angles[b]; });
+      return at;
+    };
+    const std::vector<size_t> byVertical = order(vertical), byHorizontal = order(horizontal);
+    std::vector<double> sorted(candela.size()), verticalSorted(vertical.size()), horizontalSorted(horizontal.size());
+    for(size_t h = 0; h < horizontal.size(); ++h)
+      for(size_t v = 0; v < vertical.size(); ++v)
+        sorted[h * vertical.size() + v] = candela[byHorizontal[h] * vertical.size() + byVertical[v]];
+    for(size_t v = 0; v < vertical.size(); ++v)
+      verticalSorted[v] = vertical[byVertical[v]];
+    for(size_t h = 0; h < horizontal.size(); ++h)
+      horizontalSorted[h] = horizontal[byHorizontal[h]];
+    candela    = std::move(sorted);
+    vertical   = std::move(verticalSorted);
+    horizontal = std::move(horizontalSorted);
   }
 
   // each horizontal plane resampled, the planes averaged by the share of the turn each stands for
@@ -141,7 +161,7 @@ std::expected<scene::LightProfile, std::string> parseIesProfile(std::span<const 
   }
   const double peak = *std::ranges::max_element(curve);
   if(!(peak > 0.0))
-    return std::unexpected("it gives no light");
+    return std::unexpected(std::string(kIesGivesNoLight));
   for(size_t i = 0; i < curve.size(); ++i)
     profile.samples[i] = float(std::max(curve[i], 0.0) / peak);
   profile.file.assign(bytes.begin(), bytes.end());

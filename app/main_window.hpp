@@ -30,6 +30,7 @@ class ModelExporter;
 class RenderPanel;
 class ScenePanel;
 class Sidebar;
+class Turntable;
 class ViewportOverlays;
 class ViewportWidget;
 
@@ -58,6 +59,8 @@ public:
   ImageSaver& imageSaver() { return *m_imageSaver; }
   /// File › Export glTF's: what writes the scene, or the selection, as a .glb
   ModelExporter& modelExporter() { return *m_modelExporter; }
+  /// File › Save Turntable's: what saves the view turned about its target, a frame at a time
+  Turntable& turntable() { return *m_turntable; }
   /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
   ViewportOverlays& overlays() { return *m_overlays; }
   /// Once the scene opened is drawn, exports it whole to `path` (File › Export glTF): an unattended
@@ -125,6 +128,7 @@ private:
   ImageSaver*                       m_imageSaver      = nullptr;  // a child: File › Save Image
   ModelExporter*                    m_modelExporter   = nullptr;  // a child: File › Export glTF
   ViewportOverlays*                 m_overlays        = nullptr;  // a child: the stats, the gizmo, the readout
+  Turntable*                        m_turntable       = nullptr;  // a child: File › Save Turntable
   bool                              m_unattended      = false;
   bool                              m_reportedFailure = false;  // the viewport's failure() has been shown
   QTimer                            m_timingTimer;              // timeEditOnceDrawn's

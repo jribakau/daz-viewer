@@ -17,6 +17,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -43,6 +44,26 @@ bool within(const doc::Scene& scene, const doc::Prop& prop, uint32_t ancestor) {
   return false;
 }
 
+// Whether `prop` is hidden in what is exported: it, or a prop it stands in, is hidden; of a selection's
+// props (`root` the selection's), only those below the selection count, so the selection itself is
+// exported shown however the scene has it (a loop of parents is cut)
+bool hiddenIn(const doc::Scene& scene, const doc::Prop& prop, uint32_t root) {
+  const doc::Prop* at = &prop;
+  for(size_t steps = 0; at && steps <= scene.props.size(); ++steps) {
+    if(root != 0 && at->id == root)
+      return false;
+    if(!at->shown)
+      return true;
+    at = at->parent == doc::kNoParent ? nullptr : scene.find(at->parent);
+  }
+  return false;
+}
+
+// Whether `prop` would draw a model of its own once read: a glTF's or a DAZ asset's
+bool drawsAModel(const doc::Prop& prop) {
+  return prop.kind == doc::Prop::Kind::Model || prop.kind == doc::Prop::Kind::Daz;
+}
+
 // A file name of `name`'s, without what Windows doesn't allow in one
 QString fileNameOf(QString name) {
   static const QString kNotAllowed = QStringLiteral("\\/:*?\"<>|");
@@ -56,17 +77,26 @@ QString fileNameOf(QString name) {
 
 std::vector<io::ExportProp> exportedProps(const doc::Scene& scene, ExportScope scope, uint32_t selected) {
   std::vector<io::ExportProp> out;
+  const doc::Prop*            root = scope == ExportScope::Selection ? scene.find(selected) : nullptr;
+  if(scope == ExportScope::Selection && !root)
+    return out;
+  // a selection stands at the file's origin, what stands in it about it (the old app's figure export)
+  const glm::mat4 fromWorld = root ? glm::inverse(doc::toWorld(scene, *root)) : glm::mat4(1.0f);
   for(const doc::Prop& prop : scene.props) {
-    if(!prop.model || !doc::drawn(scene, prop))
+    if(root && !within(scene, prop, root->id))
       continue;
-    if(scope == ExportScope::Selection && !within(scene, prop, selected))
+    const bool hidden = hiddenIn(scene, prop, root ? root->id : 0);
+    // one hidden when the scene was opened is read once it is shown: until then there is nothing of it
+    // to write, which the export says
+    if(!prop.model && !(hidden && drawsAModel(prop)))
       continue;
     out.push_back({.name       = prop.name,
                    .model      = prop.model,
                    .pose       = prop.pose,
-                   .toWorld    = doc::toWorld(scene, prop),
+                   .toWorld    = fromWorld * doc::toWorld(scene, prop),
                    .materials  = prop.materials ? prop.materials->drawn : nullptr,
-                   .settleHair = prop.settleHair});
+                   .settleHair = prop.settleHair,
+                   .hidden     = hidden});
   }
   return out;
 }
@@ -83,14 +113,22 @@ ModelExporter::~ModelExporter() {
 }
 
 void ModelExporter::exportDialog() {
-  const doc::Scene& scene    = *m_session.document().scene;
-  const doc::Prop*  selected = scene.find(m_session.selected());
-  const auto        all      = exportedProps(scene, ExportScope::Scene, 0);
-  if(all.empty()) {
+  // the version the dialog tells of, held, and what it says of the selection copied: the dialogs below run
+  // the event loop, where a load taken in or a file opened puts other versions in its place
+  const std::shared_ptr<const doc::Scene> version  = m_session.document().scene;
+  const doc::Scene&                       scene    = *version;
+  const doc::Prop*                        prop     = scene.find(m_session.selected());
+  const uint32_t                          id       = prop ? prop->id : 0;
+  const QString                           propName = prop ? QString::fromStdString(prop->name) : QString();
+  const auto                              all      = exportedProps(scene, ExportScope::Scene, 0);
+  const auto                              writes   = [](const io::ExportProp& p) { return p.model != nullptr; };
+  if(std::ranges::none_of(all, writes)) {
     QMessageBox::information(&m_window, tr("Export glTF"), tr("The scene has nothing drawn to export."));
     return;
   }
-  const auto chosen = selected ? exportedProps(scene, ExportScope::Selection, selected->id) : std::vector<io::ExportProp>{};
+  auto chosen = id != 0 ? exportedProps(scene, ExportScope::Selection, id) : std::vector<io::ExportProp>{};
+  if(std::ranges::none_of(chosen, writes))
+    chosen.clear();
   const auto counts = [](const std::vector<io::ExportProp>& props) {
     const io::ExportStats s = io::exportStats(props);
     return tr("%1 meshes · %2 triangles · %3 materials · %4 textures · %5 bones · %6 lights")
@@ -104,22 +142,18 @@ void ModelExporter::exportDialog() {
   QMessageBox box(QMessageBox::Question, tr("Export glTF"),
                   tr("Saves %1 as a binary glTF (.glb) as it looks now: its pose, its shape and its materials, with its "
                      "skeleton and skin weights so it can be posed further in Blender or another tool.")
-                      .arg(chosen.empty() ?
-                               tr("the scene") :
-                               tr("<b>%1</b>, or the whole scene,").arg(QString::fromStdString(selected->name).toHtmlEscaped())),
+                      .arg(chosen.empty() ? tr("the scene") : tr("<b>%1</b>, or the whole scene,").arg(propName.toHtmlEscaped())),
                   QMessageBox::Cancel, &m_window);
-  QString details =
-      chosen.empty() ?
-          tr("The scene: %1.").arg(counts(all)) :
-          tr("%1: %2.<br>The whole scene: %3.").arg(QString::fromStdString(selected->name).toHtmlEscaped(), counts(chosen), counts(all));
+  QString details = chosen.empty() ?
+                        tr("The scene: %1.").arg(counts(all)) :
+                        tr("%1: %2.<br>The whole scene: %3.").arg(propName.toHtmlEscaped(), counts(chosen), counts(all));
   details +=
-      tr("<br>Textures go into the file as PNGs. Hidden props are left out; the scene's light, ground and look are "
-         "the scene file's to keep.");
+      tr("<br>Textures go into the file as PNGs. A figure's skeleton keeps its rest pose as its bind pose, posed as it "
+         "stands; hidden props go in hidden. The scene's light, ground and look are the scene file's to keep.");
   box.setInformativeText(details);
   box.setTextFormat(Qt::RichText);
   QPushButton* sceneButton = box.addButton(tr("Export the whole scene…"), QMessageBox::AcceptRole);
-  QPushButton* selectionButton =
-      chosen.empty() ? nullptr : box.addButton(tr("Export %1…").arg(QString::fromStdString(selected->name)), QMessageBox::AcceptRole);
+  QPushButton* selectionButton = chosen.empty() ? nullptr : box.addButton(tr("Export %1…").arg(propName), QMessageBox::AcceptRole);
   box.setDefaultButton(selectionButton ? selectionButton : sceneButton);
   box.exec();
   const ExportScope scope = box.clickedButton() == sceneButton ? ExportScope::Scene : ExportScope::Selection;
@@ -128,7 +162,7 @@ void ModelExporter::exportDialog() {
 
   // named for what it holds: the prop, else the document
   const std::string documentName = m_session.documentName();
-  const QString     name = scope == ExportScope::Selection ? QString::fromStdString(selected->name) :
+  const QString     name = scope == ExportScope::Selection ? propName :
                            documentName.empty() ? QStringLiteral("scene") :
                                                   QFileInfo(QString::fromStdString(documentName)).completeBaseName();
   QSettings         settings;
@@ -141,13 +175,14 @@ void ModelExporter::exportDialog() {
   if(!path.endsWith(QLatin1String(kExtension), Qt::CaseInsensitive))
     path += QLatin1String(kExtension);
   settings.setValue(kFolderKey, QFileInfo(path).absolutePath());
-  exportTo(path, scope);
+  exportTo(path, scope, id, version);
 }
 
-void ModelExporter::exportTo(const QString& path, ExportScope scope) {
-  // the version as it is now: never changed, so it reads the same on the writer's thread
-  const std::shared_ptr<const doc::Scene> version = m_session.document().scene;
-  auto props = std::make_shared<const std::vector<io::ExportProp>>(exportedProps(*version, scope, m_session.selected()));
+void ModelExporter::exportTo(const QString& path, ExportScope scope, uint32_t selected, std::shared_ptr<const doc::Scene> version) {
+  // a version is never changed, so it reads the same on the writer's thread
+  if(!version)
+    version = m_session.document().scene;
+  auto props = std::make_shared<const std::vector<io::ExportProp>>(exportedProps(*version, scope, selected));
   std::optional<io::ExportCamera> camera;
   if(scope == ExportScope::Scene)
     camera = io::ExportCamera{.view = m_session.document().stage.view, .aspect = m_viewAspect ? m_viewAspect() : 1.0f};

@@ -61,8 +61,8 @@ set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/sh
   render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang
   render/shaders/selection.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
 set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/camera_ray.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h
-  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/grid.h render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
-  render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/woven_opacity.h)
+  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/grid.h render/shaders/ground.h render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
+  render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/surface_read.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS
@@ -99,7 +99,7 @@ fv_module(render
     render/still_denoiser.cpp render/still_denoiser.hpp
     render/still_pace.hpp
     render/still_schedule.hpp
-    render/surface_sample.cpp render/surface_sample.hpp
+    render/surface_sample.hpp
     render/strand_settle.cpp render/strand_settle.hpp
     render/strand_settle_pass.cpp render/strand_settle_pass.hpp
     render/studio.cpp render/studio.hpp
@@ -115,7 +115,7 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp
   render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp render/tests/bloom_test.cpp render/tests/local_exposure_test.cpp
-  render/tests/selection_test.cpp render/tests/frame_history_test.cpp render/tests/surface_sample_test.cpp render/tests/grid_test.cpp
+  render/tests/selection_test.cpp render/tests/frame_history_test.cpp render/tests/surface_read_test.cpp render/tests/grid_test.cpp
   DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones

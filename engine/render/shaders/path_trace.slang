@@ -30,6 +30,7 @@
 #include "camera_ray.h"
 #include "cutout_cell.h"
 #include "contribution_roulette.h"
+#include "ground.h"
 #include "shader_io.h"
 #include "shadow_ray.h"
 #include "woven_opacity.h"
@@ -100,14 +101,6 @@ static const float kSpecular2F0 = 0.04;
 // offsetRay), and never less than this many scene units' share
 static const float kOffsetScale = 1.0 / 65536.0;
 static const float kOffsetFloor = 1.0;
-// The ground's fade (ground.h.slang's groundFadeWeight): whole over this share of the disk's radius,
-// then falling linearly to nothing at its edge
-static const float kGroundFadeWhole = 0.55;
-// A ray this close to level never meets the ground
-static const float kGroundGrazing = 1e-6;
-// The ground is met before the scene's own hit only when nearer by this share of the distance: a
-// scene's floor at its lowest point, where the ground lies too, wins the tie rounding would decide
-static const float kGroundMargin = 1e-4;
 // Past anything in a scene, in scene units: how far a ray toward the sky goes
 static const float kRayFar = 1e30;
 // Every instance's mask bit: the rays here see the whole scene
@@ -277,20 +270,13 @@ float3 leaveSurface(float3 p, float3 n)
 // How much of the ground there is at `p`: its share of the fade disk (1 everywhere without one)
 float groundShare(PathFrame frame, float3 p)
 {
-  if(frame.ground.w <= 0.0)
-    return 1.0;
-  const float d = length(p.xz - frame.ground.yz) / frame.ground.w;
-  return saturate((1.0 - d) / (1.0 - kGroundFadeWhole));
+  return groundShare(frame.ground, p.xz);
 }
 
 // Where a ray from above the ground meets it before `tMax`, or -1; from below it is never met
 float groundCrossing(PathFrame frame, RayDesc ray, float tMax)
 {
-  const float height = frame.ground.x;
-  if(frame.groundColor.w == 0.0 || ray.Origin.y <= height || abs(ray.Direction.y) <= kGroundGrazing)
-    return -1.0;
-  const float t = (height - ray.Origin.y) / ray.Direction.y;
-  return t > 0.0 && t < tMax ? t : -1.0;
+  return frame.groundColor.w == 0.0 ? -1.0 : groundAlong(frame.ground.x, ray.Origin, ray.Direction, tMax);
 }
 
 // --- alpha: the ray queries meet the triangles of a material that isn't opaque as candidates

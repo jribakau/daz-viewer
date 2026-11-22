@@ -3,6 +3,7 @@
 #include "app/image_saver.hpp"
 #include "app/main_window.hpp"
 #include "app/model_exporter.hpp"
+#include "app/turntable.hpp"
 #include "app/viewport_overlays.hpp"
 #include "engine/render/device.hpp"
 
@@ -22,6 +23,10 @@ std::atomic<int> s_loggedErrors{0};
 // How long a --smoke run waits for --save-image's file past its end before it closes anyway: a picture
 // is read back and written in well under a second, so only a viewport that failed first takes this
 constexpr int kSaveImageWaitMs = 30000;
+// --turntable's frames: a quarter turn each, few enough for a smoke run to refine each still
+constexpr uint32_t kSmokeTurntableFrames = 4;
+// How long a --smoke run waits for --turntable's frames past its end: each refined to its still first
+constexpr int kTurntableWaitMs = 120000;
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -79,8 +84,13 @@ int main(int argc, char* argv[]) {
                                    "Once the scene opened is drawn, read the pixel under <u,v> (fractions of the view from its "
                                    "top left corner) as View > Pixel readout does, and say in the log what its card says.",
                                    "u,v");
+  const QCommandLineOption turntable("turntable",
+                                     QString("Once the scene opened is drawn, save a turntable of %1 frames into <folder> as PNGs, as File > Save Turntable "
+                                             "does, and say in the log what came of it; with --smoke, close once its time is up and the frames are saved.")
+                                         .arg(kSmokeTurntableFrames),
+                                     "folder");
   parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, materialPreset,
-                     exportGlb, stats, grid, readout});
+                     exportGlb, stats, grid, readout, turntable});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -146,6 +156,8 @@ int main(int argc, char* argv[]) {
     }
     if(parser.isSet(exportGlb))
       window.exportWhenDrawn(parser.value(exportGlb));
+    if(parser.isSet(turntable))
+      window.turntable().startWhenDrawn(parser.value(turntable), kSmokeTurntableFrames);
     if(parser.isSet(materialPreset))
       window.putMaterialPresetWhenDrawn(parser.value(materialPreset));
     for(const QString& file : parser.values(addDaz))
@@ -165,20 +177,32 @@ int main(int argc, char* argv[]) {
         LOGE("Save Image: the picture wasn't saved in time\n");
         window.close();
       });
-    } else if(parser.isSet(smoke) && parser.isSet(exportGlb)) {
-      // it closes once its time is up and the file is written, whichever comes last; a scene that never
-      // draws, past its wait
-      const auto waiting = std::make_shared<int>(2);
+    } else if(parser.isSet(smoke) && (parser.isSet(exportGlb) || parser.isSet(turntable))) {
+      // it closes once its time is up and what it exports is written, whichever comes last; a scene that
+      // never draws, past its wait
+      const auto waiting = std::make_shared<int>(1);
       const auto done    = [&window, waiting] {
         if(--*waiting == 0)
           window.close();
       };
-      QObject::connect(&window.modelExporter(), &fv::app::ModelExporter::finished, &window, done);
-      QTimer::singleShot(parser.value(smoke).toInt(), &window, done);
-      QTimer::singleShot(parser.value(smoke).toInt() + kSaveImageWaitMs, &window, [&window] {
-        LOGE("Export glTF: the scene wasn't exported in time\n");
-        window.close();
-      });
+      const int ms = parser.value(smoke).toInt();
+      if(parser.isSet(exportGlb)) {
+        ++*waiting;
+        QObject::connect(&window.modelExporter(), &fv::app::ModelExporter::finished, &window, done);
+        QTimer::singleShot(ms + kSaveImageWaitMs, &window, [&window] {
+          LOGE("Export glTF: the scene wasn't exported in time\n");
+          window.close();
+        });
+      }
+      if(parser.isSet(turntable)) {
+        ++*waiting;
+        QObject::connect(&window.turntable(), &fv::app::Turntable::finished, &window, done);
+        QTimer::singleShot(ms + kTurntableWaitMs, &window, [&window] {
+          LOGE("Turntable: its frames weren't saved in time\n");
+          window.close();
+        });
+      }
+      QTimer::singleShot(ms, &window, done);
     } else if(parser.isSet(smoke))
       QTimer::singleShot(parser.value(smoke).toInt(), &window, &QWidget::close);
     code = QApplication::exec();

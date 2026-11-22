@@ -6,11 +6,13 @@
 #include "engine/scene/strands.hpp"
 #include "engine/scene/subdivision.hpp"
 
+#include <basisu_gpu_texture.h>  // basis_universal's block decoders, compiled into basisu (nvimageformats')
 #include <json.hpp>              // nlohmann's, from nvpro_core2's third_party
 #include <vulkan/vulkan_core.h>  // scene::Image::format's values
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -63,6 +65,14 @@ constexpr char     kIor[]              = "KHR_materials_ior";
 constexpr char     kEmissiveStrength[] = "KHR_materials_emissive_strength";
 constexpr char     kTextureTransform[] = "KHR_texture_transform";
 constexpr char     kSpecular2[]        = "FV_materials_specular2";
+constexpr char     kNodeVisibility[]   = "KHR_node_visibility";
+// The file is written beside its path under this ending, and put in its place once whole
+constexpr char kPartialEnding[] = ".partial";
+// A block-compressed image's blocks: 4 x 4 texels, 8 bytes (BC1, BC4) or 16 (the rest)
+constexpr uint32_t                             kBlockSide       = 4;
+constexpr size_t                               kBlockTexels     = kBlockSide * kBlockSide;
+constexpr size_t                               kHalfBlockBytes  = 8;
+constexpr size_t                               kWholeBlockBytes = 16;
 constexpr std::array<std::byte, kGlbAlignment> kZeros{};
 
 Json vec(std::span<const float> values) {
@@ -237,9 +247,89 @@ std::vector<Weights> drawnWeights(const scene::ModelVertices& set) {
 
 // --- images
 
-// An image's largest level as an 8-bit PNG, its swizzle applied: RGB when it is opaque throughout,
-// else RGBA. A format of other than 8-bit channels (a block-compressed one, floats) can't be.
-std::expected<std::vector<std::byte>, std::string> pngOf(const scene::Image& image) {
+// The block-compressed formats an export decodes (basis_universal's decoders), as 8-bit RGBA
+enum class Blocks : uint8_t { None, Bc1Rgb, Bc1Rgba, Bc3, Bc4, Bc5, Bc7 };
+
+Blocks blocksOf(VkFormat format) {
+  switch(format) {
+    case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+    case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+      return Blocks::Bc1Rgb;
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+      return Blocks::Bc1Rgba;
+    case VK_FORMAT_BC3_UNORM_BLOCK:
+    case VK_FORMAT_BC3_SRGB_BLOCK:
+      return Blocks::Bc3;
+    case VK_FORMAT_BC4_UNORM_BLOCK:
+      return Blocks::Bc4;
+    case VK_FORMAT_BC5_UNORM_BLOCK:
+      return Blocks::Bc5;
+    case VK_FORMAT_BC7_UNORM_BLOCK:
+    case VK_FORMAT_BC7_SRGB_BLOCK:
+      return Blocks::Bc7;
+    default:
+      return Blocks::None;
+  }
+}
+
+// A block-compressed image's largest level decoded to 8-bit RGBA, each texel as the GPU reads it (a
+// channel the format hasn't reads 0, its alpha 1)
+std::expected<std::vector<uint8_t>, std::string> decodeBlocks(const scene::Image& image, Blocks blocks) {
+  const uint32_t across = (image.width + kBlockSide - 1) / kBlockSide, down = (image.height + kBlockSide - 1) / kBlockSide;
+  const size_t blockBytes =
+      blocks == Blocks::Bc1Rgb || blocks == Blocks::Bc1Rgba || blocks == Blocks::Bc4 ? kHalfBlockBytes : kWholeBlockBytes;
+  if(image.levels.empty() || image.levels[0].size() < size_t(across) * down * blockBytes)
+    return std::unexpected("its blocks are missing");
+  const auto*                                  in = reinterpret_cast<const uint8_t*>(image.levels[0].data());
+  std::vector<uint8_t>                         rgba(size_t(image.width) * image.height * 4);
+  std::array<basisu::color_rgba, kBlockTexels> texels;
+  for(uint32_t by = 0; by < down; ++by)
+    for(uint32_t bx = 0; bx < across; ++bx) {
+      const uint8_t* block = in + (size_t(by) * across + bx) * blockBytes;
+      texels.fill(basisu::color_rgba(0, 0, 0, kOpaque));
+      switch(blocks) {
+        case Blocks::Bc1Rgb:
+          basisu::unpack_bc1(block, texels.data(), false);
+          break;
+        case Blocks::Bc1Rgba:
+          basisu::unpack_bc1(block, texels.data(), true);
+          break;
+        case Blocks::Bc3:
+          basisu::unpack_bc3(block, texels.data());
+          break;
+        case Blocks::Bc4:
+          basisu::unpack_bc4(block, &texels[0].r, sizeof(basisu::color_rgba));
+          break;
+        case Blocks::Bc5:
+          basisu::unpack_bc5(block, texels.data());
+          break;
+        case Blocks::Bc7:
+          basisu::unpack_bc7(block, texels.data());
+          break;
+        case Blocks::None:
+          break;
+      }
+      // the block's texels within the image: one at its right or bottom edge may stand past it
+      for(uint32_t y = 0; y < kBlockSide && by * kBlockSide + y < image.height; ++y)
+        for(uint32_t x = 0; x < kBlockSide && bx * kBlockSide + x < image.width; ++x) {
+          const basisu::color_rgba& texel = texels[y * kBlockSide + x];
+          uint8_t* out = &rgba[((size_t(by) * kBlockSide + y) * image.width + bx * kBlockSide + x) * 4];
+          out[0]       = texel.r;
+          out[1]       = texel.g;
+          out[2]       = texel.b;
+          out[3]       = texel.a;
+        }
+    }
+  return rgba;
+}
+
+// An image's largest level as 8-bit RGBA, each texel as the GPU reads it before its swizzle: an 8-bit
+// format's (a channel it hasn't reads 0, its alpha 1), or a block-compressed one's decoded. A float or
+// a 16-bit format can't be.
+std::expected<std::vector<uint8_t>, std::string> rgbaOf(const scene::Image& image) {
+  if(const Blocks blocks = blocksOf(VkFormat(image.format)); blocks != Blocks::None)
+    return decodeBlocks(image, blocks);
   uint32_t channels = 0;
   bool     bgra     = false;
   switch(VkFormat(image.format)) {
@@ -260,21 +350,39 @@ std::expected<std::vector<std::byte>, std::string> pngOf(const scene::Image& ima
       channels = 4;
       break;
     default:
-      return std::unexpected(std::format("its format ({}) isn't one of 8-bit channels", image.format));
+      return std::unexpected(
+          std::format("its format ({}) is neither of 8-bit channels nor one of the BC blocks a "
+                      "PNG can be made of",
+                      image.format));
   }
   const size_t pixels = size_t(image.width) * image.height;
   if(image.levels.empty() || image.levels[0].size() < pixels * channels)
     return std::unexpected("its pixels are missing");
-  const auto* in = reinterpret_cast<const uint8_t*>(image.levels[0].data());
-  // each pixel as the GPU reads it: a channel the format hasn't reads 0, its alpha 1
+  const auto*          in = reinterpret_cast<const uint8_t*>(image.levels[0].data());
   std::vector<uint8_t> rgba(pixels * 4);
-  bool                 opaque = true;
   for(size_t p = 0; p < pixels; ++p) {
     std::array<uint8_t, 4> texel = {0, 0, 0, kOpaque};
     for(uint32_t c = 0; c < channels; ++c)
       texel[c] = in[p * channels + c];
     if(bgra)
       std::swap(texel[0], texel[2]);
+    std::memcpy(&rgba[p * 4], texel.data(), texel.size());
+  }
+  return rgba;
+}
+
+// An image's largest level as an 8-bit PNG, its swizzle applied: RGB when it is opaque throughout,
+// else RGBA (rgbaOf's formats)
+std::expected<std::vector<std::byte>, std::string> pngOf(const scene::Image& image) {
+  auto read = rgbaOf(image);
+  if(!read)
+    return std::unexpected(read.error());
+  const size_t          pixels = size_t(image.width) * image.height;
+  std::vector<uint8_t>& rgba   = *read;
+  bool                  opaque = true;
+  for(size_t p = 0; p < pixels; ++p) {
+    std::array<uint8_t, 4> texel;
+    std::memcpy(texel.data(), &rgba[p * 4], texel.size());
     for(size_t c = 0; c < 4; ++c) {
       const uint8_t from = image.swizzle[c];
       rgba[p * 4 + c]    = from < 4 ? texel[from] : from == scene::Image::kOne ? kOpaque : 0;
@@ -289,6 +397,11 @@ std::expected<std::vector<std::byte>, std::string> pngOf(const scene::Image& ima
   if(!png.ok())
     return std::unexpected(png.error);
   return std::move(png.bytes);
+}
+
+// Why a file of `bytes` isn't written
+std::string tooLarge(uint64_t bytes) {
+  return std::format("the scene comes to more than {:.1f} GB, past what a GLB can hold (4 GB)", double(bytes) / 1e9);
 }
 
 // What an image is called in the file: its source's file name
@@ -313,29 +426,42 @@ public:
     m_gltf["scene"]       = 0;
   }
 
-  void run(const std::optional<ExportCamera>& camera) {
+  // Puts the file together in memory: its props, the camera, the images. What makes it too much for a
+  // GLB stops it as soon as that is known: the geometry before the images are encoded, the images as
+  // they are.
+  // @return why it can't be written; empty once it can
+  std::string run(const std::optional<ExportCamera>& camera) {
     m_drawn.resize(m_props.size());
     for(size_t i = 0; i < m_props.size(); ++i) {
       core::throwIfStopped(m_stop);
       if(m_props[i].model)
         addProp(i);
+      else
+        note(std::format("{} is left out: it is hidden, and wasn't read when the scene was opened", m_props[i].name));
     }
     if(camera)
       addCamera(*camera);
-    writeImages();
+    if(m_binary.size() > kGlbMostBytes)
+      return tooLarge(m_binary.size());
+    if(std::string error = writeImages(); !error.empty())
+      return error;
     finish();
+    return {};
   }
 
   ExportResult result;
 
-  // The GLB: its header, its JSON and its binary chunk
+  // The GLB: its header, its JSON and its binary chunk, written beside `path` and put in its place once
+  // whole, so a file there stays as it was when the write fails
   std::string write(const std::filesystem::path& path) const {
     std::string text = m_gltf.dump();
     text.resize((text.size() + kGlbAlignment - 1) / kGlbAlignment * kGlbAlignment, kJsonPadding);
     const uint64_t total = kGlbHeaderBytes + kGlbChunkHeader + text.size() + kGlbChunkHeader + m_binary.size();
     if(total > kGlbMostBytes)
-      return std::format("the scene is {:.1f} GB, more than a GLB can hold (4 GB)", double(total) / 1e9);
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      return tooLarge(total);
+    std::filesystem::path partial = path;
+    partial += kPartialEnding;
+    std::ofstream out(partial, std::ios::binary | std::ios::trunc);
     if(!out.is_open())
       return std::format("it can't be written there ({})", std::generic_category().message(errno));
     const auto word = [&](uint32_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
@@ -349,31 +475,38 @@ public:
     word(kGlbBinaryChunk);
     m_binary.write(out);
     out.close();
+    std::error_code unremoved;
     if(out.fail()) {
       const std::string why = std::generic_category().message(errno);
-      std::error_code   unremoved;
-      std::filesystem::remove(path, unremoved);
+      std::filesystem::remove(partial, unremoved);
       return std::format("it couldn't be written whole ({})", why);
+    }
+    std::error_code moved;
+    std::filesystem::rename(partial, path, moved);
+    if(moved) {
+      std::filesystem::remove(partial, unremoved);
+      return std::format("it couldn't take the place of the file there ({})", moved.message());
     }
     return {};
   }
 
 private:
-  // One prop: flattened as drawn, its node in the world, its model's nodes under it, its meshes, skins
-  // and lights
+  // One prop: its node in the world, its model's nodes under it at their pose, its meshes (flattened at
+  // its model's rest: a skin's bind pose), skins and lights
   void addProp(size_t index) {
     const ExportProp&   prop  = m_props[index];
     const scene::Model& model = *prop.model;
     scene::RenderScene& drawn = m_drawn[index];
-    scene::flatten(model, prop.pose, prop.toWorld, drawn, {.materials = prop.materials.get()});
+    // a part on no skin is the same at any pose, its node placing it; a skinned one at rest is what its
+    // skin's joints pose from their rest
+    scene::flatten(model, {}, prop.toWorld, drawn, {.materials = prop.materials.get()});
     ++result.stats.props;
 
-    // where each node stands, as flatten put it
-    const bool             posed = prop.pose.size() == model.nodes.size();
-    std::vector<glm::mat4> world(model.nodes.size());
+    // where each node stands at rest, as flatten put it: what each joint's inverse bind undoes
+    std::vector<glm::mat4> rest(model.nodes.size());
     for(size_t n = 0; n < model.nodes.size(); ++n)
-      world[n] = (model.nodes[n].parent ? world[*model.nodes[n].parent] : prop.toWorld)
-                 * (posed ? prop.pose[n] : model.nodes[n].local);
+      rest[n] = (model.nodes[n].parent ? rest[*model.nodes[n].parent] : prop.toWorld) * model.nodes[n].local;
+    const bool posed = prop.pose.size() == model.nodes.size();
 
     // the prop's node, and its model's nodes under it
     Json&      nodes    = m_gltf["nodes"];
@@ -381,6 +514,8 @@ private:
     Json       node     = {{"name", prop.name}};
     if(prop.toWorld != glm::mat4(1.0f))
       node["matrix"] = matrix(prop.toWorld);
+    if(prop.hidden)
+      node["extensions"][kNodeVisibility] = {{"visible", false}};
     nodes.push_back(std::move(node));
     m_gltf["scenes"][0]["nodes"].push_back(propNode);
     const auto base = int(nodes.size());
@@ -419,8 +554,12 @@ private:
     }
     for(const auto& [skin, parts] : skinnedBy) {
       const int mesh     = addMesh(index, parts, materialBase, std::format("{} skin {}", prop.name, skin));
-      const int gltfSkin = addSkin(model.skins[skin], world, base, std::format("{} skin {}", prop.name, skin));
-      nodes.push_back({{"name", std::format("{} (skinned)", prop.name)}, {"mesh", mesh}, {"skin", gltfSkin}});
+      const int gltfSkin = addSkin(model.skins[skin], rest, base, std::format("{} skin {}", prop.name, skin));
+      // at the scene's root, where its joints alone place it (glTF's rule): hidden with its prop
+      Json skinned = {{"name", std::format("{} (skinned)", prop.name)}, {"mesh", mesh}, {"skin", gltfSkin}};
+      if(prop.hidden)
+        skinned["extensions"][kNodeVisibility] = {{"visible", false}};
+      nodes.push_back(std::move(skinned));
       m_gltf["scenes"][0]["nodes"].push_back(int(nodes.size()) - 1);
     }
 
@@ -441,8 +580,8 @@ private:
     }
     if(dualQuaternion)
       note(
-          std::format("{}: glTF skins linearly, so its joints bent further won't keep their volume as here (DAZ's dual "
-                      "quaternion blend); posed as it is, it looks as drawn",
+          std::format("{}: glTF skins linearly, so where DAZ's dual quaternion blend keeps a bent joint's volume "
+                      "here, it bends thinner in another tool",
                       prop.name));
     if(settles && prop.settleHair)
       note(std::format("{}: its dForce hair is written as it hangs before it settles", prop.name));
@@ -516,15 +655,15 @@ private:
     return m_attributes[key] = std::move(out);
   }
 
-  // A skin of the model's, its joints the nodes written from `base` on: its bind pose the pose drawn,
-  // each joint's inverse bind matrix the inverse of where it stands now
-  int addSkin(const scene::Skin& skin, const std::vector<glm::mat4>& world, int base, const std::string& name) {
+  // A skin of the model's, its joints the nodes written from `base` on: its bind pose the model's rest,
+  // each joint's inverse bind matrix the inverse of where it stands at rest (`rest`, in the world)
+  int addSkin(const scene::Skin& skin, const std::vector<glm::mat4>& rest, int base, const std::string& name) {
     Json                   joints = Json::array();
     std::vector<glm::mat4> inverseBinds;
     bool                   flat = false;
     for(const uint32_t joint : skin.joints) {
       joints.push_back(base + int(joint));
-      const glm::mat4& at = world[joint];
+      const glm::mat4& at = rest[joint];
       const bool       ok = std::abs(glm::determinant(glm::mat3(at))) > std::numeric_limits<float>::min();
       flat                = flat || !ok;
       inverseBinds.push_back(ok ? glm::inverse(at) : glm::mat4(1.0f));
@@ -675,14 +814,26 @@ private:
   }
 
   // Every image the materials read as a PNG in the file, made a few at a time on the pool; one that
-  // can't be is left out, the textures that read it with it
-  void writeImages() {
+  // can't be is left out, the textures that read it with it. Their bytes are counted as they are made:
+  // once the file would be past a GLB's, no more are.
+  // @return why the file can't be written; empty once they are in it
+  std::string writeImages() {
     std::vector<std::expected<std::vector<std::byte>, std::string>> encoded(m_images.size());
+    std::atomic<uint64_t>                                           bytes = m_binary.size();
+    std::atomic<bool>                                               over  = false;
     core::parallelFor(m_images.size(), kMostImagesEncodedAtOnce, [&](size_t i) {
       core::throwIfStopped(m_stop);
+      if(over.load(std::memory_order_relaxed))
+        return;
       encoded[i] = pngOf(*m_images[i]);
+      if(encoded[i] && bytes.fetch_add(encoded[i]->size()) + encoded[i]->size() > kGlbMostBytes) {
+        over       = true;
+        encoded[i] = std::unexpected(std::string());  // its bytes go now
+      }
     });
     core::throwIfStopped(m_stop);
+    if(over)
+      return tooLarge(bytes);
     m_gltf["samplers"] =
         Json::array({{{"magFilter", kLinear}, {"minFilter", kLinearMipLinear}, {"wrapS", kRepeat}, {"wrapT", kRepeat}}});
     std::vector<std::optional<int>> textureOf(m_images.size());
@@ -699,7 +850,7 @@ private:
     }
     // the slots wrote each image's place among m_images: now its texture's, or none
     if(!m_gltf.contains("materials"))
-      return;
+      return {};
     for(Json& material : m_gltf["materials"]) {
       const auto retarget = [&](Json& holder, const char* key) {
         if(!holder.contains(key))
@@ -726,6 +877,7 @@ private:
         }
       }
     }
+    return {};
   }
 
   // The photometric webs, the buffer, and the extensions used
@@ -812,10 +964,12 @@ ExportResult exportGlb(std::span<const ExportProp>        props,
         return {.error = std::format("{} can't be written: {}", prop.name, problem)};
   if(std::ranges::none_of(props, [](const ExportProp& prop) { return prop.model != nullptr; }))
     return {.error = "there is nothing to export"};
-  exporter.run(camera);
+  std::string error = exporter.run(camera);
   core::throwIfStopped(stop);
   ExportResult result = std::move(exporter.result);
-  if(std::string error = exporter.write(path); !error.empty())
+  if(error.empty())
+    error = exporter.write(path);
+  if(!error.empty())
     return {.error = std::move(error), .notes = std::move(result.notes), .stats = result.stats};
   std::error_code size;
   result.bytes = std::filesystem::file_size(path, size);

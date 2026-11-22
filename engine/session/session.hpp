@@ -216,6 +216,9 @@ public:
   /// environment image has come in, so what shows them reads them again; the setters above don't
   /// call it
   void setStageListener(std::function<void()> listener) { m_stageListener = std::move(listener); }
+  /// What to call, on the UI thread, each time the camera has moved (a drag, a standard view, a fit, a
+  /// scene file's view), so what follows it reads it again (the axis gizmo)
+  void setViewListener(std::function<void()> listener) { m_viewListener = std::move(listener); }
   /// What to call, on the UI thread, once the document's version of what is in it, its selection, its
   /// file or whether it is modified may have changed (an open, an edit, an undo, a prop read, a save),
   /// so what shows them reads them again
@@ -401,6 +404,7 @@ private:
   SceneInfo                m_info;
   std::vector<std::string> m_errors;                          // failed opens not yet taken
   std::function<void()>    m_stageListener;                   // setStageListener's
+  std::function<void()>    m_viewListener;                    // setViewListener's
   std::function<void()>    m_documentListener;                // setDocumentListener's
   std::function<void()>    m_selectionListener;               // setSelectionListener's
   uint32_t                 m_importsUnderWay = 0;             // files asked for and not yet in the document

@@ -15,12 +15,13 @@ constexpr double    kTwoDecimalsBelowMs = 10.0;          // formatMs: past this,
 constexpr int       kSignificant        = 3;             // figures' significant digits
 constexpr int       kMostDecimals       = 6;
 constexpr double    kWhole              = 1000.0;  // figures: from here on, a whole number with its thousands apart
+constexpr int       kDigitsAGroup       = 3;       // a whole number's digits between its commas: its thousands
 constexpr char      kMinus[]            = "−";     // a real minus sign, as the old card had
 
 // A whole number with its thousands apart by commas: 12,300
 std::string grouped(long long value) {
   std::string digits = std::to_string(value < 0 ? -value : value);
-  for(int at = int(digits.size()) - 3; at > 0; at -= 3)
+  for(int at = int(digits.size()) - kDigitsAGroup; at > 0; at -= kDigitsAGroup)
     digits.insert(size_t(at), ",");
   return value < 0 ? "-" + digits : digits;
 }
@@ -103,13 +104,12 @@ std::vector<ReadoutRow> materialRows(const render::SurfaceSample& s) {
     rows.push_back({"Opacity", figures(s.opacity), std::nullopt});
   if(!s.front)
     rows.push_back({"Face", "seen from behind", std::nullopt});
-  if(!s.unread.empty()) {
-    std::string names;
-    for(const std::string& name : s.unread)
-      names += (names.empty() ? "" : ", ") + name;
-    rows.push_back({"Not read", names + " (compressed): factors alone", std::nullopt});
-  }
   return rows;
+}
+
+render::SurfaceSample groundSurface(const glm::vec3& color, float roughness) {
+  // as the path tracer's ground hit has it: a dielectric of no metal, glTF's specular
+  return {.baseColor = color, .metallic = 0.0f, .roughness = roughness};
 }
 
 }  // namespace fv::app

@@ -47,7 +47,10 @@ struct Brightness {
 
 /// Rec. 709 luminance of a linear colour
 double luminance(const glm::vec3& rgb);
-/// cd/m2 of a radiance in the scene's light (scene::kScenePerNit)
+/// cd/m2 of a radiance in the scene's light: the inverse of scene::kScenePerNit, by which every
+/// photometric value comes into the scene (a DAZ light's, an emitter's in nits, an IES web's candela),
+/// so an emitter of so many nits reads as that many. The old card took 18,000 cd/m2 a unit (its sky's
+/// calibration, src/lib/camera.ts's CD_PER_UNIT), which read the same emitter 3.2 times too bright.
 double candelasOf(const glm::vec3& radiance);
 /// Stops from mid grey (0.18) of an exposed luminance, as the exposure's false colour bands them; none
 /// for black
@@ -60,7 +63,10 @@ std::string figures(double value);
 Brightness brightness(const glm::vec3& radiance, double exposed, uint32_t samples, bool moving);
 /// The material's rows as the card lists them: its colour, roughness and metal always, the rest where
 /// the surface has them (an IOR where it reflects, a second specular, emission in cd/m2, opacity under
-/// 1, the face seen from behind), and the textures it couldn't read
+/// 1, the face seen from behind)
 std::vector<ReadoutRow> materialRows(const render::SurfaceSample& surface);
+/// The stage's ground as the path tracer draws it, of `color` (linear) and `roughness`: a surface for
+/// the card's rows (materialRows), as the old card read the ground
+render::SurfaceSample groundSurface(const glm::vec3& color, float roughness);
 
 }  // namespace fv::app

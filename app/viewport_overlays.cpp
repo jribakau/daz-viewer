@@ -2,6 +2,7 @@
 
 #include "app/viewport_widget.hpp"
 #include "engine/doc/document.hpp"
+#include "engine/doc/materials.hpp"
 #include "engine/render/device.hpp"
 #include "engine/render/readback.hpp"
 #include "engine/scene/color.hpp"
@@ -28,69 +29,82 @@ namespace fv::app {
 
 namespace {
 
-// --- how the panels look (the old app's glass cards)
+// A colour's channel or alpha at its fullest: a CSS fraction times this is Qt's
+constexpr double kChannelMax = 255.0;
+// A CSS colour's fraction of opacity as Qt's alpha
+constexpr int alphaOf(double opacity) {
+  return int(opacity * kChannelMax + 0.5);
+}
+
+// --- how the panels look (the old app's glass cards: app.css's --glass and the readout card's style)
 constexpr int    kMargin      = 10;    // px between a panel and the viewport's edge (the old CSS's)
-constexpr int    kPadX        = 10;    // px inside a panel, across
+constexpr int    kPadX        = 10;    // px inside a panel, across (the readout card's padding)
 constexpr int    kPadY        = 7;     // and down
-constexpr int    kCorner      = 8;     // px, a panel's corners' radius
-constexpr int    kFontPx      = 11;    // the stats' and the card's monospaced text
-constexpr double kLineSpacing = 1.45;  // of the font's size, a line's height
+constexpr int    kCorner      = 8;     // px, a panel's corners' radius (--radius-lg)
+constexpr int    kFontPx      = 11;    // px, the stats' and the card's monospaced text (the card's font)
+constexpr double kLineSpacing = 1.45;  // of the font's size, a line's height (the card's line-height)
 constexpr int    kGraphHeight = 56;    // px, the frame graph's (FrameTimeGraph.svelte's HEIGHT)
 constexpr int    kGraphGap    = 4;     // px above the graph's caption
 constexpr int    kTableIndent = 12;    // px between the function table's columns
-constexpr int    kGlassGrey   = 20;    // the glass's grey, of 255
-const QColor     kGlass(kGlassGrey, kGlassGrey, kGlassGrey, 175);
-const QColor     kGlassLine(255, 255, 255, 40);
+constexpr double kHairline    = 0.5;   // px a 1 px edge is drawn in by, so it lies on the pixels' centres
+// --glass: rgb(20 20 20 / 0.78), the picture showing through; --glass-line: white at 0.07, its edge
+constexpr int    kGlassGrey        = 20;
+constexpr double kGlassOpacity     = 0.78;
+constexpr double kGlassLineOpacity = 0.07;
+const QColor     kGlass(kGlassGrey, kGlassGrey, kGlassGrey, alphaOf(kGlassOpacity));
+const QColor     kGlassLine(255, 255, 255, alphaOf(kGlassLineOpacity));
 const QString    kMsColumn = QStringLiteral("000.00");  // as wide as the function table's widest time
-const QColor     kText(230, 230, 230);
-const QColor     kMuted(150, 150, 150);
-const QColor     kAccent(77, 163, 255);  // the GPU's line, the old app's --accent
-const QColor     kWarn(229, 165, 75);    // the 60 and 30 fps lines
+const QColor     kText(0xe8, 0xe8, 0xe8);               // --text, #e8e8e8
+const QColor     kMuted(0x9a, 0x9a, 0x9a);              // --muted, #9a9a9a
+const QColor     kAccent(0xff, 0x2a, 0x45);             // the GPU's line in the graph: --accent, #ff2a45
+const QColor     kWarn(0xe0, 0xa3, 0x47);               // the 60 and 30 fps lines: --warn, #e0a347
 constexpr double kSixtyFpsMs  = 1000.0 / 60.0;
 constexpr double kThirtyFpsMs = 1000.0 / 30.0;
 
-// --- the axis gizmo (ViewGizmo.svelte): an 84 px circle, its view box -1 to 1
-constexpr int   kGizmoSide      = 84;
-constexpr float kGizmoReach     = 0.72f;  // the ends' distance from the middle, of the box's half
-constexpr float kGizmoBack      = 0.98f;  // the background circle's radius
-constexpr float kPositiveRadius = 0.2f;
-constexpr float kNegativeRadius = 0.14f;
-constexpr float kAxisWidth      = 0.06f;
-constexpr float kRingWidth      = 0.05f;
-constexpr float kFarZ           = -0.2f;  // an end pointing this far away is drawn dimmer
-constexpr int   kBackAlpha      = 90;     // the background's alpha, and under the pointer
-constexpr int   kBackHoverAlpha = 180;
-constexpr int   kFarAlpha       = 150;
-constexpr int   kHollowAlpha    = 205;  // a negative end's fill
-const QColor    kLetterColor(13, 13, 13);
-const QColor    kAxisColors[3] = {QColor(229, 97, 106), QColor(124, 199, 107), QColor(77, 163, 255)};
-constexpr char  kAxisNames[3]  = {'X', 'Y', 'Z'};
+// --- the axis gizmo (ViewGizmo.svelte): an 84 px circle, its view box -1 to 1, its sizes in that box
+constexpr int    kGizmoSide        = 84;          // px across
+constexpr float  kGizmoReach       = 0.72f;       // the ends' distance from the middle (its R)
+constexpr float  kGizmoBack        = 0.98f;       // the background circle's radius
+constexpr float  kPositiveRadius   = 0.2f;        // a positive end's disc, which carries its letter
+constexpr float  kNegativeRadius   = 0.14f;       // a negative end's ring, smaller: the side looked from
+constexpr float  kAxisWidth        = 0.06f;       // a positive axis's line from the middle
+constexpr float  kRingWidth        = 0.05f;       // a negative end's ring, and the white ring under the pointer
+constexpr float  kFarZ             = -0.2f;       // an end pointing this far away is drawn dimmer
+constexpr double kBackOpacity      = 0.35;        // the background's, rgb(20 20 20 / 0.35)
+constexpr double kBackHoverOpacity = 0.7;         // and under the pointer
+constexpr double kFarOpacity       = 0.55;        // a far end's
+constexpr double kHollowOpacity    = 0.8;         // a negative end's fill, rgb(20 20 20 / 0.8)
+const QColor     kLetterColor(0x0d, 0x0d, 0x0d);  // its letters', #0d0d0d
+// the axes' colours, X red, Y green, Z blue: #e5616a, #7cc76b, #4da3ff
+const QColor   kAxisColors[3] = {QColor(0xe5, 0x61, 0x6a), QColor(0x7c, 0xc7, 0x6b), QColor(0x4d, 0xa3, 0xff)};
+constexpr char kAxisNames[3]  = {'X', 'Y', 'Z'};
 // each axis's end's view: its positive end's, its negative end's
 constexpr session::ViewPreset kAxisViews[3][2] = {{session::ViewPreset::Right, session::ViewPreset::Left},
                                                   {session::ViewPreset::Top, session::ViewPreset::Bottom},
                                                   {session::ViewPreset::Front, session::ViewPreset::Back}};
 
 // --- the pixel readout's card (PixelReadoutCard.svelte)
-constexpr int    kCardWidth     = 236;
-constexpr int    kCardGap       = 14;  // px between the mark and the card
-constexpr int    kCardInset     = 4;   // px the card keeps from the viewport's top and bottom
-constexpr int    kCloseSide     = 18;
-constexpr double kCrossInset    = 5.5;  // px, the close button's cross inside it
-constexpr double kCrossWidth    = 1.4;
-constexpr int    kSwatchSide    = 9;
-constexpr int    kSwatchGap     = 5;  // px between a swatch and its value
-constexpr double kSwatchRound   = 2.0;
-constexpr int    kMarkSide      = 15;   // the ring's window, about the pixel
-constexpr double kMarkInset     = 2.5;  // the ring inside it
-constexpr double kMarkWidth     = 1.5;  // its white, over a dark edge this much wider
-constexpr double kMarkEdge      = 2.0;
-constexpr int    kMarkEdgeAlpha = 160;
-constexpr int    kTitlePx       = 12;
-constexpr int    kLightPx       = 13;
-constexpr int    kNotePx        = 10;
+constexpr int    kCardWidth       = 236;  // px (its CARD_W)
+constexpr int    kCardGap         = 14;   // px between the mark and the card (its GAP)
+constexpr int    kCardInset       = 4;    // px the card keeps from the viewport's top and bottom
+constexpr int    kCloseSide       = 18;   // px, the close button's square (its .close)
+constexpr int    kCloseLift       = 1;    // px it stands above the padding, its cross centred on the title's line
+constexpr double kCrossInset      = 5.5;  // px, the close button's cross inside it
+constexpr double kCrossWidth      = 1.4;  // px, the cross's lines
+constexpr int    kSwatchSide      = 9;    // px, a colour's swatch (its .swatch)
+constexpr int    kSwatchGap       = 5;    // px between a swatch and its value
+constexpr double kSwatchRound     = 2.0;  // px, its corners' radius
+constexpr int    kMarkSide        = 15;   // px, the ring's window about the pixel: the old mark's 13 and its shadow
+constexpr double kMarkInset       = 2.5;  // px, the ring inside it
+constexpr double kMarkWidth       = 1.5;  // px, its white (the old mark's border), over a dark edge this much wider
+constexpr double kMarkEdge        = 2.0;
+constexpr double kMarkEdgeOpacity = 0.6;  // the dark edge's, the old mark's rgb(0 0 0 / 0.6) shadow
+constexpr int    kTitlePx         = 11;   // px, the title's, bold (the card's header)
+constexpr int    kLightPx         = 13;   // px, the brightness line's (its .light)
+constexpr int    kNotePx          = 10;   // px, the notes' (its .note)
 
 // --- timing
-constexpr int kPollMs = 250;  // the stats and the gizmo's view, the old graph's poll
+constexpr int kPollMs = 250;  // the stats and a reading that refines: the old graph's poll
 
 // The settings' keys of the View menu's toggles
 constexpr char kStatsKey[]     = "view/stats";
@@ -112,7 +126,7 @@ void paintGlass(QPainter& painter, const QRect& rect) {
   painter.setRenderHint(QPainter::Antialiasing);
   painter.setPen(QPen(kGlassLine, 1.0));
   painter.setBrush(kGlass);
-  painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), kCorner, kCorner);
+  painter.drawRoundedRect(QRectF(rect).adjusted(kHairline, kHairline, -kHairline, -kHairline), kCorner, kCorner);
 }
 
 QColor swatchOf(const glm::vec3& linear) {
@@ -312,7 +326,7 @@ void AxisGizmo::paintEvent(QPaintEvent* /*event*/) {
   painter.translate(half, half);
   painter.scale(half, half);
   painter.setPen(Qt::NoPen);
-  painter.setBrush(QColor(kGlassGrey, kGlassGrey, kGlassGrey, m_hover ? kBackHoverAlpha : kBackAlpha));
+  painter.setBrush(QColor(kGlassGrey, kGlassGrey, kGlassGrey, alphaOf(m_hover ? kBackHoverOpacity : kBackOpacity)));
   painter.drawEllipse(QPointF(0, 0), kGizmoBack, kGizmoBack);
   QFont letters = font();
   letters.setBold(true);
@@ -321,7 +335,7 @@ void AxisGizmo::paintEvent(QPaintEvent* /*event*/) {
     const QPointF at(end.at.x * kGizmoReach, -end.at.y * kGizmoReach);
     QColor        color = kAxisColors[end.axis];
     if(end.at.z < kFarZ)
-      color.setAlpha(kFarAlpha);
+      color.setAlpha(alphaOf(kFarOpacity));
     const bool hovered = m_hover && *m_hover == end.axis * 2 + (end.positive ? 0 : 1);
     if(end.positive) {
       painter.setPen(QPen(color, kAxisWidth, Qt::SolidLine, Qt::RoundCap));
@@ -341,7 +355,7 @@ void AxisGizmo::paintEvent(QPaintEvent* /*event*/) {
       painter.restore();
     } else {
       painter.setPen(QPen(hovered ? QColor(Qt::white) : color, kRingWidth));
-      painter.setBrush(QColor(kGlassGrey, kGlassGrey, kGlassGrey, kHollowAlpha));
+      painter.setBrush(QColor(kGlassGrey, kGlassGrey, kGlassGrey, alphaOf(kHollowOpacity)));
       painter.drawEllipse(at, kNegativeRadius, kNegativeRadius);
     }
   }
@@ -395,7 +409,7 @@ QSize ReadoutCard::wanted() const {
 }
 
 QRect ReadoutCard::closeButton() const {
-  return {width() - kPadX - kCloseSide + kCardInset, kPadY - 1, kCloseSide, kCloseSide};
+  return {width() - kPadX - kCloseSide + kCardInset, kPadY - kCloseLift, kCloseSide, kCloseSide};
 }
 
 void ReadoutCard::paintEvent(QPaintEvent* /*event*/) {
@@ -471,7 +485,7 @@ void ReadoutMark::paintEvent(QPaintEvent* /*event*/) {
   painter.setRenderHint(QPainter::Antialiasing);
   const QRectF ring = QRectF(rect()).adjusted(kMarkInset, kMarkInset, -kMarkInset, -kMarkInset);
   painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(QColor(0, 0, 0, kMarkEdgeAlpha), kMarkWidth + kMarkEdge));
+  painter.setPen(QPen(QColor(0, 0, 0, alphaOf(kMarkEdgeOpacity)), kMarkWidth + kMarkEdge));
   painter.drawEllipse(ring);
   painter.setPen(QPen(Qt::white, kMarkWidth));
   painter.drawEllipse(ring);
@@ -501,6 +515,22 @@ ViewportOverlays::ViewportOverlays(QMainWindow& window, ViewportWidget& viewport
   window.installEventFilter(this);
   connect(&m_timer, &QTimer::timeout, this, &ViewportOverlays::poll);
   m_timer.start(kPollMs);
+  // the gizmo follows the camera each time it moves (the old one followed the renderer's camera topic)
+  m_gizmo->setView(m_session.document().stage.view);
+  // (the session goes before the window's children, so it never calls it once this is gone)
+  m_session.setViewListener([this] { m_gizmo->setView(m_session.document().stage.view); });
+}
+
+void ViewportOverlays::setUnattended(bool unattended) {
+  m_unattended = unattended;
+  // the grid is the engine's, a pass of each frame's: a run draws it only when it asks (--grid), so its
+  // times don't hang on the last session's View menu
+  if(unattended && m_showGrid) {
+    const QSignalBlocker quiet(m_showGrid);  // not kept in the settings: the run's alone
+    m_showGrid->setChecked(false);
+    m_viewport.viewport().setGrid(false);
+  }
+  place();
 }
 
 QAction* ViewportOverlays::toggle(QMenu* menu, const QString& text, const char* key, bool fallback, const QString& tip) {
@@ -536,8 +566,9 @@ void ViewportOverlays::addToMenu(QMenu* view) {
     });
   view->addSeparator();
   QAction* grid = m_showGrid = toggle(view, tr("&Grid"), kGridKey, false,
-                                      tr("A grid on the floor the scene stands on, a line every 10 cm and every metre, its X axis red and "
-                                         "its Z axis blue: over the picture, never in a saved one"));
+                                      tr("A grid on the world's floor (y = 0), lined every 10 cm, metre, 10 m, 100 m and km as far "
+                                         "as they can be told apart, its X axis red, its Y axis green and its Z axis blue: over "
+                                         "the picture, never in a saved one"));
   grid->setShortcut(QKeySequence(Qt::Key_G));
   connect(grid, &QAction::toggled, this, [this](bool on) { m_viewport.viewport().setGrid(on); });
   m_viewport.viewport().setGrid(grid->isChecked());
@@ -548,7 +579,10 @@ void ViewportOverlays::addToMenu(QMenu* view) {
                           "graph of the last frames, in the viewport's corner"));
   m_functionTimes = toggle(view, tr("&Function times"), kFunctionsKey, false,
                            tr("The performance stats' table of each pass's CPU and GPU time"));
-  m_readout       = view->addAction(tr("&Pixel readout"));
+  // a part of the stats' panel: offered while it shows, as the old Display menu did
+  m_functionTimes->setVisible(m_showStats->isChecked());
+  connect(m_showStats, &QAction::toggled, m_functionTimes, &QAction::setVisible);
+  m_readout = view->addAction(tr("&Pixel readout"));
   m_readout->setCheckable(true);
   m_readout->setToolTip(
       tr("A click in the viewport reads that pixel instead of selecting: the surface there, its material as the "
@@ -581,6 +615,7 @@ void ViewportOverlays::showStatsForRun() {
   if(m_showStats) {
     const QSignalBlocker quiet(m_showStats);  // not kept in the settings: the run's alone
     m_showStats->setChecked(true);
+    m_functionTimes->setVisible(true);
   }
   m_logStats = true;
   place();
@@ -603,8 +638,8 @@ void ViewportOverlays::read(glm::vec2 at) {
   m_reading->readAt    = m_viewport.viewport().stats().samples;
   showReading();
   place();
-  // what the ray meets there, and the light the picture shows there: each back on the render thread,
-  // then here
+  // what the ray meets there, its surface read on the GPU against the scene it was traced against, and
+  // the light the picture shows there: each back on the render thread, then here
   render::Viewport& viewport = m_viewport.viewport();
   viewport.pick(at, [this, asked](render::Pick pick) {
     QMetaObject::invokeMethod(
@@ -613,10 +648,6 @@ void ViewportOverlays::read(glm::vec2 at) {
           if(!m_reading || m_reading->asked != asked)
             return;
           m_reading->pick = pick;
-          m_reading->surface.reset();
-          if(const auto scene = m_viewport.drawnScene(); scene && pick.hit && pick.placement)
-            m_reading->surface = render::sampleSurface(*scene, *pick.placement, pick.primitive, pick.barycentrics,
-                                                       m_session.document().stage.view.eye);
           showReading();
         },
         Qt::QueuedConnection);
@@ -656,33 +687,30 @@ void ViewportOverlays::read(glm::vec2 at) {
 void ViewportOverlays::showReading() {
   if(!m_reading)
     return;
-  const Reading& r = *m_reading;
-  QString        title;
+  const Reading&       r      = *m_reading;
+  const scene::Ground& ground = m_session.document().stage.surroundings.ground;
+  QString              title;
   if(!r.pick)
     title = tr("Reading…");
+  else if(r.pick->ground)
+    title = ground.mode == scene::Ground::Mode::Water ? tr("Water") : tr("Ground");
   else if(!r.pick->hit)
     title = tr("Nothing: the background");
-  else {
-    // the surface, then the prop: "Skin · Leyla"
-    const doc::Prop* prop  = m_session.document().scene->find(r.pick->prop);
-    const auto       drawn = m_viewport.drawnScene();
-    QStringList      names;
-    if(drawn && r.surface && r.surface->material < drawn->materials.size()
-       && !drawn->materials[r.surface->material].name.empty())
-      names << QString::fromStdString(drawn->materials[r.surface->material].name);
-    if(prop)
-      names << QString::fromStdString(prop->name);
-    title = names.isEmpty() ? tr("A surface") : names.join(QStringLiteral(" · "));
-  }
+  else
+    title = surfaceName(*r.pick);
   std::optional<Brightness> light;
   QString                   note;
   if(r.lit) {
     light = brightness(r.radiance, r.exposed, r.samples, r.samples == 0);
     note  = QString::fromStdString(light->note);
-    if(r.pick && r.pick->hit)
+    if(r.pick && (r.pick->hit || r.pick->ground))
       note += tr(" · %1 m away").arg(QString::fromStdString(figures(r.pick->distance)));
   }
-  std::vector<ReadoutRow> rows = r.surface ? materialRows(*r.surface) : std::vector<ReadoutRow>{};
+  std::vector<ReadoutRow> rows;
+  if(r.pick && r.pick->surface)
+    rows = materialRows(*r.pick->surface);
+  else if(r.pick && r.pick->ground)
+    rows = materialRows(groundSurface(ground.color, ground.roughness));
   m_card->setContent(title, light, note, rows);
   if(m_logReading && r.pick && r.lit) {
     m_logReading = false;
@@ -694,9 +722,25 @@ void ViewportOverlays::showReading() {
   place();
 }
 
+QString ViewportOverlays::surfaceName(const render::Pick& pick) const {
+  // the surface, then the prop: "Skin · Leyla". The surface is its model's part's material, by the name
+  // the document's materials give it (a prop's own, or those it is drawn with): a version made since
+  // the pick shares the prop's model, so its names are the same
+  QStringList      names;
+  const doc::Prop* prop = m_session.document().scene->find(pick.prop);
+  if(prop && prop->model && pick.part < prop->model->parts.size()) {
+    const uint32_t                         material  = prop->model->parts[pick.part].material;
+    const std::span<const scene::Material> materials = doc::materialsOf(*prop);
+    if(material < materials.size() && !materials[material].name.empty())
+      names << QString::fromStdString(materials[material].name);
+  }
+  if(prop)
+    names << QString::fromStdString(prop->name);
+  return names.isEmpty() ? tr("A surface") : names.join(QStringLiteral(" · "));
+}
+
 void ViewportOverlays::poll() {
   updateStats();
-  m_gizmo->setView(m_session.document().stage.view);
   const render::Viewport::Stats stats = m_viewport.viewport().stats();
   if(m_readWhenDrawn && !m_session.sceneInfo().loading && m_session.sceneInfo().triangles > 0 && stats.samples > 0) {
     m_logReading = true;

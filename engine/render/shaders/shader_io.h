@@ -239,15 +239,25 @@ struct LocalExposurePush {
   float bloomStar;             ///< and the star's of the glow
 };
 
+/// A surface's material where a pick met it, as the path tracer reads it there (surface_read.h)
+struct GpuSurface {
+  float4 baseColor;      ///< rgb: its base colour, linear; w: how opaque it is there (1 for an opaque material)
+  float4 specularColor;  ///< rgb: KHR_materials_specular's colour; w: its factor
+  float4 emission;       ///< rgb: what it gives off toward the eye, in the scene's light; w: its index of refraction
+  float4 factors;        ///< x: metallic; y: roughness; z: the second specular lobe's weight; w: its roughness
+};
+
 /// What a pick found (selection.slang's pick): written by the GPU, read back by SelectionPass
 struct GpuPick {
-  float4   position;      ///< xyz: where the camera's ray met the scene; w: how far along it, < 0 where it met nothing
-  uint32_t instance;      ///< the TLAS instance it met
-  uint32_t geometry;      ///< and the geometry of its BLAS
-  uint32_t primitive;     ///< and the triangle of that
-  uint32_t prop;          ///< the part's GpuPart::prop
-  float2   barycentrics;  ///< where on the triangle: its second and third corners' shares
-  float2   pad;
+  float4     position;   ///< xyz: where the camera's ray met the scene; w: how far along it, < 0 where it met nothing
+  uint32_t   instance;   ///< the TLAS instance it met
+  uint32_t   geometry;   ///< and the geometry of its BLAS
+  uint32_t   primitive;  ///< and the triangle of that
+  uint32_t   prop;       ///< the part's GpuPart::prop
+  float2     barycentrics;  ///< where on the triangle: its second and third corners' shares
+  float2     uv;            ///< its texture coordinates there (TEXCOORD_0's)
+  float4     normal;   ///< xyz: its smooth normal in the world, turned to the eye; w: 1 seen from its front, else 0
+  GpuSurface surface;  ///< its material there
 };
 
 /// The selection pass's push constants (selection.slang): a camera ray a pixel through the eye's frame
@@ -263,7 +273,7 @@ struct SelectionPush {
   uint2    size;             ///< the view's, in pixels
   uint2    pixel;            ///< pick: the pixel whose centre its ray goes through
   uint32_t selected;         ///< outline: the prop it outlines (GpuPart::prop); never 0
-  float    gridHeight;       ///< grid: the floor's height it lies on (grid.h)
+  uint32_t pad;
 };
 
 /// The still's Keep detail pass's push constants (still_keep.slang)

@@ -1,5 +1,10 @@
 #include "engine/session/view_presets.hpp"
 
+#include <glm/gtc/constants.hpp>
+
+#include <algorithm>
+#include <cmath>
+
 namespace fv::session {
 
 namespace {
@@ -38,6 +43,21 @@ scene::CameraView presetView(const scene::CameraView& view, ViewPreset preset) {
   if(!(distance > kLeastDistance))
     distance = kDefaultDistance;
   return {.eye = view.target + presetDirection(preset) * distance, .target = view.target, .lens = view.lens};
+}
+
+std::vector<scene::CameraView> turntableViews(const scene::CameraView& view, uint32_t frames) {
+  const uint32_t                 count  = std::max(frames, 1u);
+  const glm::vec3                offset = view.eye - view.target;
+  std::vector<scene::CameraView> out;
+  out.reserve(count);
+  for(uint32_t i = 0; i < count; ++i) {
+    // turned about +Y: from +Z toward +X, as the old app's turn
+    const float     angle = glm::two_pi<float>() * float(i) / float(count);
+    const float     c = std::cos(angle), s = std::sin(angle);
+    const glm::vec3 turned(offset.x * c + offset.z * s, offset.y, -offset.x * s + offset.z * c);
+    out.push_back({.eye = view.target + turned, .target = view.target, .lens = view.lens});
+  }
+  return out;
 }
 
 }  // namespace fv::session

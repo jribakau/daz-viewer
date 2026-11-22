@@ -36,11 +36,7 @@ void ViewportWidget::stop() {
 void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
                               const scene::Bounds&                      bounds,
                               std::function<void(Built)>                done) {
-  m_viewport.setScene(scene, bounds, [this, scene, done = std::move(done)](render::Viewport::Built built) {
-    if(built.error.empty()) {
-      std::lock_guard lock(m_drawnMutex);
-      m_drawn = scene;
-    }
+  m_viewport.setScene(std::move(scene), bounds, [done = std::move(done)](render::Viewport::Built built) {
     done({.error        = std::move(built.error),
           .triangles    = built.stats.triangles,
           .parts        = built.stats.parts,
@@ -53,11 +49,6 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
           .settling     = built.stats.settlingStrands,
           .buildMs      = built.stats.buildMs});
   });
-}
-
-std::shared_ptr<const scene::RenderScene> ViewportWidget::drawnScene() const {
-  std::lock_guard lock(m_drawnMutex);
-  return m_drawn;
 }
 
 void ViewportWidget::pick(glm::vec2 at, std::function<void(Pick)> done) {

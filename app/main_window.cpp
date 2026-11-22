@@ -9,6 +9,7 @@
 #include "app/scene_panel.hpp"
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
+#include "app/turntable.hpp"
 #include "app/viewport_overlays.hpp"
 #include "app/viewport_widget.hpp"
 #include "engine/render/device.hpp"
@@ -134,6 +135,7 @@ MainWindow::MainWindow(render::Device& device)
     return m_viewport->height() > 0 ? float(m_viewport->width()) / float(m_viewport->height()) : 1.0f;
   });
   m_overlays      = new ViewportOverlays(*this, *m_viewport, *m_session, device);
+  m_turntable     = new Turntable(*this, *m_session, m_viewport->viewport());
   buildMenus();
   documentChanged();
 
@@ -188,6 +190,7 @@ void MainWindow::buildMenus() {
   file->addAction(tr("Save &As..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), this, &MainWindow::saveAs);
   file->addSeparator();
   file->addAction(tr("Save &Image..."), QKeySequence(Qt::CTRL | Qt::Key_E), m_imageSaver, &ImageSaver::saveDialog);
+  file->addAction(tr("Save &Turntable..."), m_turntable, &Turntable::dialog);
   file->addAction(tr("E&xport glTF..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E), m_modelExporter, &ModelExporter::exportDialog);
   file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -407,6 +410,7 @@ void MainWindow::showUnattended() {
   m_unattended = true;
   m_imageSaver->setUnattended(true);
   m_modelExporter->setUnattended(true);
+  m_turntable->setUnattended(true);
   m_overlays->setUnattended(true);
   // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
   m_renderPanel->useDefaults();

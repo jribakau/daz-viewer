@@ -308,31 +308,127 @@ TEST(GltfExport, ASubdivisionSurfaceIsWrittenRefinedItsVerticesWeightedAsItsCage
   EXPECT_FLOAT_EQ(w.weights[4][0], 0.5f);
   EXPECT_FLOAT_EQ(w.weights[4][1], 0.5f);
   EXPECT_NE(w.joints[4][0], w.joints[4][1]);
-  // drawn where the scene drew it
+  // refined at rest: halfway up its left edge, unbent
+  EXPECT_LT(glm::distance(set->vertices.positions[4], glm::vec3(0.0f, 1.75f, 0.0f)), 1e-5f);
+  // posed by its skin, its cage's corners stand where the scene drew them (the refined vertex between
+  // two bones bends with both, where the scene refines the bent cage: near it, not on it)
   fv::scene::RenderScene before, after;
   fv::scene::flatten(m, scene.pose, glm::mat4(1.0f), before);
   fv::scene::flatten(read.model, {}, glm::mat4(1.0f), after);
-  const auto expected = cornersByMaterial(before).at("Skin"), actual = cornersByMaterial(after).at("Skin");
-  ASSERT_EQ(expected.size(), actual.size());
-  for(size_t i = 0; i < expected.size(); ++i)
-    EXPECT_LT(glm::distance(actual[i], expected[i]), 1e-5f) << i;
+  const auto drawn = cornersByMaterial(before).at("Skin"), actual = cornersByMaterial(after).at("Skin");
+  ASSERT_EQ(drawn.size(), actual.size());
+  for(size_t i = 0; i < drawn.size(); ++i)
+    if(m.parts[1].indices[i] != 4)
+      EXPECT_LT(glm::distance(actual[i], drawn[i]), 1e-5f) << i;
 }
 
-TEST(GltfExport, AnImageOfACompressedFormatIsLeftOutAndSaid) {
-  const auto       folder = testFolder("compressed");
-  Scene            scene  = testScene();
-  fv::scene::Image block{.format = VK_FORMAT_BC7_UNORM_BLOCK, .width = 4, .height = 4};
-  block.levels.emplace_back(16, std::byte{0});
+TEST(GltfExport, ASkinsBindPoseIsItsModelsRestItsJointsPosedAsDrawn) {
+  const auto       folder = testFolder("rest_bind");
+  const Scene      scene  = testScene();
+  const ExportProp prop{.name = "Prop", .model = scene.model, .pose = scene.pose, .toWorld = moved({2, 0, 0})};
+  const auto       written = exportGlb(std::span(&prop, 1), folder / "out.glb");
+  ASSERT_TRUE(written.ok()) << written.error;
+  const auto read = importGltf(folder / "out.glb");
+  ASSERT_TRUE(read.ok()) << read.error;
+  ASSERT_EQ(read.model.skins.size(), 1u);
+  // each joint's inverse bind undoes where it stands at rest: the hip at (2, 1, 0), the knee a metre up
+  const auto& binds = read.model.skins[0].inverseBinds;
+  ASSERT_EQ(binds.size(), 2u);
+  EXPECT_LT(glm::distance(glm::vec3(glm::inverse(binds[0])[3]), glm::vec3(2, 1, 0)), 1e-5f);
+  EXPECT_LT(glm::distance(glm::vec3(glm::inverse(binds[1])[3]), glm::vec3(2, 2, 0)), 1e-5f);
+  // the skinned vertices are the strip at rest: straight up
+  const auto strip = std::ranges::find_if(read.model.vertices, [](const auto& v) { return v.skin.has_value(); });
+  ASSERT_NE(strip, read.model.vertices.end());
+  EXPECT_LT(glm::distance(strip->vertices.positions[2], glm::vec3(2, 2.5f, 0)), 1e-5f);
+  // and the knee's node is bent as drawn
+  const auto knee = std::ranges::find(read.model.nodes, "knee", &fv::scene::Node::name);
+  ASSERT_NE(knee, read.model.nodes.end());
+  EXPECT_LT(glm::distance(glm::vec3(knee->local[0]), glm::vec3(scene.pose[3][0])), 1e-5f);
+}
+
+TEST(GltfExport, AHiddenPropGoesInHiddenAndOneNeverReadIsSaid) {
+  const auto                    folder  = testFolder("hidden");
+  const Scene                   scene   = testScene();
+  const std::vector<ExportProp> props   = {{.name = "Shown", .model = scene.model, .pose = scene.pose},
+                                           {.name = "Hidden", .model = scene.model, .pose = scene.pose, .hidden = true},
+                                           {.name = "Unread", .hidden = true}};
+  const auto                    written = exportGlb(props, folder / "out.glb");
+  ASSERT_TRUE(written.ok()) << written.error;
+  ASSERT_EQ(written.notes.size(), 1u);
+  EXPECT_NE(written.notes[0].find("Unread"), std::string::npos);
+  const auto json = jsonOf(folder / "out.glb");
+  const auto used = json["extensionsUsed"].get<std::vector<std::string>>();
+  EXPECT_NE(std::ranges::find(used, "KHR_node_visibility"), used.end());
+  // the hidden prop's node and its skinned mesh's, hidden; the shown one's not
+  std::vector<std::string> hidden;
+  for(const auto& node : json["nodes"])
+    if(node.contains("extensions") && node["extensions"].contains("KHR_node_visibility"))
+      hidden.push_back(node["name"].get<std::string>());
+  EXPECT_EQ(hidden, (std::vector<std::string>{"Hidden", "Hidden (skinned)"}));
+  // read back, the hidden one isn't drawn
+  const auto read = importGltf(folder / "out.glb");
+  ASSERT_TRUE(read.ok()) << read.error;
+  fv::scene::RenderScene drawn;
+  fv::scene::flatten(read.model, {}, glm::mat4(1.0f), drawn);
+  EXPECT_EQ(cornersByMaterial(drawn).at("Skin").size(), 6u);  // one strip's two triangles
+}
+
+TEST(GltfExport, AnImageOfBlocksIsDecodedIntoItsPng) {
+  const auto folder = testFolder("blocks");
+  Scene      scene  = testScene();
+  // one BC1 block, its first colour pure red (5:6:5's 0xF800) over its second, blue: every texel the first
+  const uint8_t    red[] = {0x00, 0xF8, 0x1F, 0x00, 0, 0, 0, 0};
+  fv::scene::Image block{.format = VK_FORMAT_BC1_RGB_SRGB_BLOCK, .width = 4, .height = 4};
+  block.levels.emplace_back(reinterpret_cast<const std::byte*>(red), reinterpret_cast<const std::byte*>(red) + sizeof(red));
   block.source        = "packed.ktx2";
   scene.model->images = {std::make_shared<const fv::scene::Image>(std::move(block))};
   const ExportProp prop{.name = "Prop", .model = scene.model, .pose = scene.pose};
   const auto       written = exportGlb(std::span(&prop, 1), folder / "out.glb");
   ASSERT_TRUE(written.ok()) << written.error;
+  EXPECT_TRUE(written.notes.empty());
+  const auto read = importGltf(folder / "out.glb");
+  ASSERT_TRUE(read.ok()) << read.error;
+  const Material* cloth = named(read.model, "Cloth");
+  ASSERT_TRUE(cloth && cloth->baseColorTexture.image);
+  const auto& image = *read.model.images[*cloth->baseColorTexture.image];
+  ASSERT_EQ(image.width, 4u);
+  const auto* pixel = reinterpret_cast<const uint8_t*>(image.levels[0].data());
+  EXPECT_EQ(pixel[0], 255);
+  EXPECT_EQ(pixel[1], 0);
+  EXPECT_EQ(pixel[2], 0);
+}
+
+TEST(GltfExport, AnImageOfFloatsIsLeftOutAndSaid) {
+  const auto       folder = testFolder("floats");
+  Scene            scene  = testScene();
+  fv::scene::Image floats{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .width = 1, .height = 1};
+  floats.levels.emplace_back(8, std::byte{0});
+  floats.source       = "light.exr";
+  scene.model->images = {std::make_shared<const fv::scene::Image>(std::move(floats))};
+  const ExportProp prop{.name = "Prop", .model = scene.model, .pose = scene.pose};
+  const auto       written = exportGlb(std::span(&prop, 1), folder / "out.glb");
+  ASSERT_TRUE(written.ok()) << written.error;
   ASSERT_EQ(written.notes.size(), 1u);
-  EXPECT_NE(written.notes[0].find("packed.ktx2"), std::string::npos);
+  EXPECT_NE(written.notes[0].find("light.exr"), std::string::npos);
   const auto read = importGltf(folder / "out.glb");
   ASSERT_TRUE(read.ok()) << read.error;
   EXPECT_FALSE(named(read.model, "Cloth")->baseColorTexture.image);
+}
+
+TEST(GltfExport, ItTakesTheOldFilesPlaceOnlyOnceWrittenWhole) {
+  const auto       folder = testFolder("in_place");
+  const Scene      scene  = testScene();
+  const ExportProp prop{.name = "Prop", .model = scene.model, .pose = scene.pose};
+  std::ofstream(folder / "out.glb") << "the file before";
+  ASSERT_TRUE(exportGlb(std::span(&prop, 1), folder / "out.glb").ok());
+  EXPECT_GT(std::filesystem::file_size(folder / "out.glb"), 100u);
+  EXPECT_FALSE(std::filesystem::exists(folder / "out.glb.partial"));
+  // where it can't take the place (a folder stands there), what stands there stays, and nothing is left
+  std::filesystem::create_directories(folder / "taken.glb");
+  const auto failed = exportGlb(std::span(&prop, 1), folder / "taken.glb");
+  EXPECT_FALSE(failed.ok());
+  EXPECT_TRUE(std::filesystem::is_directory(folder / "taken.glb"));
+  EXPECT_FALSE(std::filesystem::exists(folder / "taken.glb.partial"));
 }
 
 TEST(GltfExport, AStoppedExportThrowsAndWritesNothing) {

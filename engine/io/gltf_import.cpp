@@ -24,6 +24,7 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <set>
 #include <numeric>
 #include <optional>
 #include <string_view>
@@ -627,12 +628,16 @@ private:
         if(const auto part = partOf(*node.meshIndex, p, node.skinIndex))
           m_model.placements.push_back({.part = *part, .node = m_nodeIndex[nodeIndex]});
     }
-    // EXT_lights_ies stands alone: a node with a KHR light too keeps the IES one (the old renderer's)
+    // EXT_lights_ies stands alone: a node with a KHR light too keeps the IES one (the old renderer's),
+    // shaped by its web; one whose web can't be read shines evenly all the same, and one whose web gives
+    // no light is dark, as the old renderer drew them
     const std::optional<FvIesLight>& ies = nodeIndex < m_fv.iesLights.size() ? m_fv.iesLights[nodeIndex] : std::nullopt;
-    if(const auto profile = ies ? profileOf(ies->profile) : nullptr) {
-      m_model.lights.push_back(
-          {.light = {.type = scene::Light::Type::Point, .color = ies->color, .intensity = ies->multiplier, .profile = profile},
-           .node = m_nodeIndex[nodeIndex]});
+    if(ies) {
+      const std::shared_ptr<const scene::LightProfile> profile = profileOf(ies->profile);
+      if(!m_darkProfiles.contains(ies->profile))
+        m_model.lights.push_back(
+            {.light = {.type = scene::Light::Type::Point, .color = ies->color, .intensity = ies->multiplier, .profile = profile},
+             .node = m_nodeIndex[nodeIndex]});
     } else if(node.lightIndex && *node.lightIndex < m_asset.lights.size()) {
       const size_t l = *node.lightIndex;
       m_model.lights.push_back({.light = lightOf(m_asset.lights[l], l < m_fv.lightRadii.size() ? m_fv.lightRadii[l] : 0.0f),
@@ -643,14 +648,15 @@ private:
   }
 
   // EXT_lights_ies's profile `index`, read the first time a light asks for it: from its buffer view, a
-  // file beside the glTF or a data URI. None, with a note, where it can't be read: its lights are then
-  // the node's KHR light, if it has one.
+  // file beside the glTF or a data URI. None, with a note, where it can't be read (its lights shine
+  // evenly), or where it gives no light (in m_darkProfiles: its lights are dark).
   std::shared_ptr<const scene::LightProfile> profileOf(size_t index) {
     if(const auto found = m_profiles.find(index); found != m_profiles.end())
       return found->second;
     std::shared_ptr<const scene::LightProfile>& profile = m_profiles[index];
     if(index >= m_fv.iesProfiles.size()) {
-      m_notes.push_back(std::format("an EXT_lights_ies light names profile {}, of {}: left out", index, m_fv.iesProfiles.size()));
+      m_notes.push_back(std::format("an EXT_lights_ies light names profile {}, of {}: it shines evenly", index,
+                                    m_fv.iesProfiles.size()));
       return profile;
     }
     const FvIesProfile&        source = m_fv.iesProfiles[index];
@@ -674,13 +680,20 @@ private:
       if(name.empty())
         name = source.uri;
       if(!file.ok()) {
-        m_notes.push_back(std::format("EXT_lights_ies profile {} (\"{}\") left out: {}", index, name, file.error()));
+        m_notes.push_back(std::format("EXT_lights_ies profile {} (\"{}\") can't be read, so its lights shine evenly: {}",
+                                      index, name, file.error()));
         return profile;
       }
     }
     auto parsed = parseIesProfile(bytes, name);
+    if(!parsed && parsed.error() == kIesGivesNoLight) {
+      m_darkProfiles.insert(index);
+      m_notes.push_back(std::format("EXT_lights_ies profile {} (\"{}\") gives no light, so its lights are dark", index, name));
+      return profile;
+    }
     if(!parsed) {
-      m_notes.push_back(std::format("EXT_lights_ies profile {} (\"{}\") left out: {}", index, name, parsed.error()));
+      m_notes.push_back(std::format("EXT_lights_ies profile {} (\"{}\") can't be read, so its lights shine evenly: {}",
+                                    index, name, parsed.error()));
       return profile;
     }
     profile = std::make_shared<const scene::LightProfile>(std::move(*parsed));
@@ -1081,6 +1094,7 @@ private:
   std::map<PartKey, std::optional<uint32_t>>  m_parts;
   std::optional<uint32_t>                     m_defaultMaterial;
   std::map<size_t, std::shared_ptr<const scene::LightProfile>> m_profiles;  // EXT_lights_ies's, read once each
+  std::set<size_t> m_darkProfiles;  // of those, the ones that give no light: their lights are dark
 };
 
 }  // namespace

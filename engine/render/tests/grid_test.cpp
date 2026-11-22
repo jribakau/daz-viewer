@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 using namespace fv::render::shaderio;
 
 TEST(Grid, ALineCoversThePixelItRunsThroughAndNoneBetween) {
@@ -37,4 +39,30 @@ TEST(Grid, TheAxesAreDrawnInTheirColoursOverTheLinesAndKeptFarOff) {
   // far off, where a metre is a pixel: the lines are gone, the axes are not
   EXPECT_FLOAT_EQ(gridColor({3.0f, 2.4f}, 1.0f).w, 0.0f);
   EXPECT_GT(gridColor({3.0f, 0.0f}, 1.0f).w, 0.0f);
+}
+
+TEST(Grid, FartherOffACoarserFamilyShowsAndTheNextPlainer) {
+  // half a metre a pixel: a metre's cells are 2 pixels, gone; 10 m's are 20, the finest shown
+  const float far = 0.5f;
+  EXPECT_FLOAT_EQ(gridColor({1.0f, 3.3f}, far).w, 0.0f);
+  EXPECT_FLOAT_EQ(gridColor({10.0f, 3.3f}, far).w, kGridMinorAlpha);
+  EXPECT_FLOAT_EQ(gridColor({100.0f, 3.3f}, far).w, kGridMajorAlpha);
+  // a kilometre's lines are still there a hundred metres a pixel off
+  EXPECT_GT(gridColor({1000.0f, 3.3f}, 10.0f).w, 0.0f);
+}
+
+TEST(Grid, TheYAxisIsMetWhereARayPassesNearestIt) {
+  // straight through it, a metre up, 5 m off
+  const glm::vec3 through = gridYAxisNearest({0, 1, 5}, {0, 0, -1});
+  EXPECT_FLOAT_EQ(through.x, 0.0f);
+  EXPECT_FLOAT_EQ(through.y, 5.0f);
+  EXPECT_FLOAT_EQ(through.z, 1.0f);
+  // a metre beside it, looking down at 45 degrees: nearest a metre off, where the ray is at its height
+  const glm::vec3 beside = gridYAxisNearest({1, 3, 2}, glm::normalize(glm::vec3(0, -1, -1)));
+  EXPECT_NEAR(beside.x, 1.0f, 1e-5f);
+  EXPECT_NEAR(beside.y, 2.0f * std::sqrt(2.0f), 1e-5f);
+  EXPECT_NEAR(beside.z, 1.0f, 1e-5f);
+  // along it, or away from it: never met
+  EXPECT_LT(gridYAxisNearest({0, 1, 5}, {0, 1, 0}).y, 0.0f);
+  EXPECT_LT(gridYAxisNearest({0, 1, 5}, {0, 0, 1}).y, 0.0f);
 }

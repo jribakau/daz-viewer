@@ -372,13 +372,14 @@ void Renderer::releaseRetired(uint64_t completedFrame) {
 void Renderer::recordSelection(VkCommandBuffer cmd) {
   if(!m_ready || !m_output.image)
     return;
-  const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Selection);
+  const auto                timed = m_profiler.scope(cmd, FrameProfiler::Section::Selection);
+  const shaderio::PathFrame frame = pathFrame(m_imageExtent, glm::vec2(0.0f));  // the ground where it draws it
   m_selection.record(cmd, {.scene = hasScene() ? m_scene : nullptr,
                            .ray   = scene::rayFrame(m_stage.view, m_framing, m_imageExtent.width, m_imageExtent.height),
                            .extent      = m_imageExtent,
                            .picture     = m_output.image,
                            .pictureView = m_output.descriptor.imageView,
-                           .floor       = hasScene() ? m_sceneBounds.min.y : 0.0f});  // the ground's (pathFrame)
+                           .ground      = frame.groundColor.w > 0.0f ? std::optional(frame.ground) : std::nullopt});
 }
 
 bool Renderer::settled() const {
@@ -430,9 +431,12 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_stillStarted)
     m_still.poll();
   m_profiler.poll();
-  if(hasScene() && m_scene->settles() && (!m_settleDone || m_settings.settleHair != m_settleOn)) {
-    const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Settle);
-    recordSettle(cmd);
+  if(hasScene() && m_scene->settles()) {
+    if(!m_settleDone || m_settings.settleHair != m_settleOn) {
+      const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Settle);
+      recordSettle(cmd);
+    } else if(m_settleLog)
+      recordSettle(cmd);  // done: it records no more, but reads its timers until the log can say what it took
   }
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;

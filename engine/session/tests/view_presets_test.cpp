@@ -41,3 +41,19 @@ TEST(ViewPresets, TheOrbitCameraStandsWhereAPresetPutsIt) {
   EXPECT_FLOAT_EQ(camera.pitch(), fv::session::OrbitCamera::kMaxPitch);
   EXPECT_EQ(camera.target(), glm::vec3(0, 1, 0));
 }
+
+TEST(ViewPresets, ATurntableTurnsAboutTheTargetInEqualStepsFromTheView) {
+  const fv::scene::CameraView view{.eye = {0, 2, 3}, .target = {0, 1, 0}, .lens = {.focalLengthMm = 85.0f}};
+  const auto                  views = fv::session::turntableViews(view, 4);
+  ASSERT_EQ(views.size(), 4u);
+  EXPECT_EQ(views[0], view);  // the first is the view itself
+  // a quarter turn about +Y each, from +Z toward +X, as high and as far off
+  EXPECT_LT(glm::distance(views[1].eye, glm::vec3(3, 2, 0)), 1e-5f);
+  EXPECT_LT(glm::distance(views[2].eye, glm::vec3(0, 2, -3)), 1e-5f);
+  EXPECT_LT(glm::distance(views[3].eye, glm::vec3(-3, 2, 0)), 1e-5f);
+  for(const auto& turned : views) {
+    EXPECT_EQ(turned.target, view.target);
+    EXPECT_EQ(turned.lens, view.lens);
+  }
+  EXPECT_EQ(fv::session::turntableViews(view, 0).size(), 1u);  // at least one
+}

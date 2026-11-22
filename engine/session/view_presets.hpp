@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace fv::session {
 
@@ -26,5 +27,10 @@ glm::vec3 presetDirection(ViewPreset preset);
 /// `view` turned to see its target from `preset`'s side, as far off as it was (a metre when it stood
 /// on it), its lens kept
 scene::CameraView presetView(const scene::CameraView& view, ViewPreset preset);
+
+/// A turntable's views (the old app's turntableViews): `frames` (at least one) about `view`'s target,
+/// turning about the world's up in equal steps from `view` itself, the first, each as far off and as
+/// high, its lens kept
+std::vector<scene::CameraView> turntableViews(const scene::CameraView& view, uint32_t frames);
 
 }  // namespace fv::session

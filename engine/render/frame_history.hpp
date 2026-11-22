@@ -24,6 +24,8 @@ public:
     std::vector<double> gpu;
   };
 
+  /// Keeps a frame presented `intervalMs` after the one before, its GPU work `gpuMs`, over the oldest
+  /// once kKept are kept; any thread
   void add(double intervalMs, double gpuMs) {
     std::lock_guard lock(m_mutex);
     m_frames[size_t(m_count % kKept)] = {intervalMs, gpuMs};

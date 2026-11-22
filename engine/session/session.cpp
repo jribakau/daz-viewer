@@ -701,6 +701,8 @@ void Session::takeSceneFile(const io::SceneFile& read, File& file) {
   m_display.setStage(m_doc.stage);
   if(m_stageListener)
     m_stageListener();
+  if(read.view && m_viewListener)
+    m_viewListener();
 }
 
 std::string Session::documentName() const {
@@ -936,6 +938,8 @@ void Session::setLens(const scene::Lens& lens) {
 void Session::viewMoved() {
   m_doc.stage.view = m_camera.view();
   m_display.setStage(m_doc.stage);
+  if(m_viewListener)
+    m_viewListener();
 }
 
 }  // namespace fv::session

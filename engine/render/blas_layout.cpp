@@ -70,9 +70,8 @@ HitOwners hitOwners(const BlasLayout& layout, const scene::RenderScene& scene) {
     owners.first.push_back(uint32_t(owners.owners.size()));
     const auto geometries = uint32_t(layout.blases[layout.instances[i].blas].parts.size());
     for(uint32_t g = 0; g < geometries; ++g) {
-      const uint32_t          at        = layout.placementOf(i, g);
-      const scene::Placement& placement = scene.placements[at];
-      owners.owners.push_back({.prop = placement.prop, .node = placement.node, .part = placement.modelPart, .placement = at});
+      const scene::Placement& placement = scene.placements[layout.placementOf(i, g)];
+      owners.owners.push_back({.prop = placement.prop, .node = placement.node, .part = placement.modelPart});
     }
   }
   return owners;

@@ -108,7 +108,26 @@ TEST(IesProfile, WhatIsntAWebSaysWhy) {
   const std::string dark = "TILT=NONE\n1 1000 1 2 1 1 2 0 0 0\n1 1 0\n0 90\n0\n0 0\n";
   const auto        none = parseIesProfile(bytesOf(dark), "dark.ies");
   ASSERT_FALSE(none);
-  EXPECT_NE(none.error().find("no light"), std::string::npos);
+  EXPECT_EQ(none.error(), fv::io::kIesGivesNoLight);
+}
+
+TEST(IesProfile, AnglesOutOfOrderArePutInOrderWithTheirCandela) {
+  // kDownlight's web, its vertical angles from 90 down and its planes from 90 down
+  const std::string backwards = R"(IESNA:LM-63-2002
+TILT=NONE
+1 1000 2 4 2 1 2 0.1 0.1 0
+1 1 50
+90 60 30 0
+90 0
+0 20 60 100
+0 40 80 100
+)";
+  const auto        sorted    = parseIesProfile(bytesOf(backwards), "backwards.ies");
+  const auto        expected  = parseIesProfile(bytesOf(kDownlight), "downlight.ies");
+  ASSERT_TRUE(sorted) << sorted.error();
+  ASSERT_TRUE(expected) << expected.error();
+  for(size_t i = 0; i < expected->samples.size(); ++i)
+    EXPECT_NEAR(sorted->samples[i], expected->samples[i], 1e-6f) << i;
 }
 
 // With FV_DAZ_LIBRARY naming a content folder: every photometric web a store's lights read parses

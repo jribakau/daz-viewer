@@ -3,7 +3,6 @@
 #include "app/readout_text.hpp"
 #include "engine/render/frame_profiler.hpp"
 #include "engine/render/gpu_memory.hpp"
-#include "engine/render/surface_sample.hpp"
 #include "engine/render/viewport.hpp"
 #include "engine/session/view_presets.hpp"
 
@@ -44,6 +43,8 @@ class OverlayPanel : public QWidget {
   Q_OBJECT
 
 public:
+  /// A panel over `owner`'s viewport, a tool window of `owner`'s; one that `takesClicks` is clicked,
+  /// one that doesn't lets its clicks through to what is under it
   OverlayPanel(QWidget* owner, bool takesClicks);
   /// Puts it at `rect` of the viewport `viewport` (in its coordinates), shown when `shown`
   void placeOver(const QWidget& viewport, const QRect& rect, bool shown);
@@ -92,12 +93,12 @@ protected:
   void leaveEvent(QEvent* event) override;
 
 private:
-  /// An axis's end as the camera sees it: across, up, and toward the eye (-1 to 1)
+  /// An axis's end as the camera sees it
   struct End {
-    glm::vec3           at;
-    int                 axis     = 0;  ///< 0 X, 1 Y, 2 Z
-    bool                positive = true;
-    session::ViewPreset view     = session::ViewPreset::Front;
+    glm::vec3           at;                                     ///< across, up, and toward the eye (-1 to 1)
+    int                 axis     = 0;                           ///< 0 X, 1 Y, 2 Z
+    bool                positive = true;                        ///< its positive end, or its negative
+    session::ViewPreset view     = session::ViewPreset::Front;  ///< the view from that side, which a click looks along
   };
   std::vector<End> ends() const;  ///< far ones first, so the near draw over them
   /// The end under `point`, the nearest first; none
@@ -115,10 +116,12 @@ class ReadoutCard final : public OverlayPanel {
 public:
   explicit ReadoutCard(QWidget* owner);
   /// What it shows: a title, the brightness, its note, and the material's rows; none but the title while reading
-  void  setContent(QString title, std::optional<Brightness> light, QString note, std::vector<ReadoutRow> rows);
+  void setContent(QString title, std::optional<Brightness> light, QString note, std::vector<ReadoutRow> rows);
+  /// The size it wants for what it shows
   QSize wanted() const;
 
 signals:
+  /// Its close button was clicked: the reading is put away (clicks still read out)
   void closed();
 
 protected:
@@ -126,6 +129,7 @@ protected:
   void mousePressEvent(QMouseEvent* event) override;
 
 private:
+  /// Where its close button is, in its top right corner
   QRect closeButton() const;
 
   QString                   m_title;
@@ -168,11 +172,9 @@ public:
   /// Draws the ground grid for the run, not kept in the settings: an unattended run's (--grid)
   void showGridForRun();
   /// From now on no panel is shown, so an unattended run puts no window over the user's; they read and
-  /// log as they would
-  void setUnattended(bool unattended) {
-    m_unattended = unattended;
-    place();
-  }
+  /// log as they would. The grid is off for the run, whatever the settings say, unless it asks for it
+  /// (showGridForRun): it is a pass of each frame the run's times would count.
+  void setUnattended(bool unattended);
   /// What the stats panel says now, a line each
   QStringList statsLines() const;
 
@@ -182,13 +184,16 @@ protected:
 private:
   /// Every panel where it goes on the viewport, shown or not
   void place();
-  /// The timer's: the stats, the gizmo's view, a reading that refines
+  /// The timer's: the stats, a reading that refines
   void poll();
+  /// The stats panel from what the viewport says now, when it shows
   void updateStats();
   /// Reads the pixel under `at` (fractions of the view): what it meets and the light there
   void read(glm::vec2 at);
   /// The card, from the last reading
   void showReading();
+  /// What `pick` met, as the card's title names it: its surface and its prop
+  QString surfaceName(const render::Pick& pick) const;
   /// A toggle of the View menu's, kept in the settings under `key`
   QAction* toggle(QMenu* menu, const QString& text, const char* key, bool fallback, const QString& tip);
 
@@ -215,14 +220,13 @@ private:
   struct Reading {
     QPointF                     point;
     glm::vec2                   at{0.0f};
-    uint64_t                    asked = 0;  ///< which request this is, so a late answer to an earlier is dropped
-    std::optional<render::Pick> pick;
-    std::optional<render::SurfaceSample> surface;
-    bool                                 lit = false;  ///< the light's reading came back
-    glm::vec3                            radiance{0.0f};
-    double                               exposed = 0.0;
-    uint32_t                             samples = 0;
-    uint32_t                             readAt  = 0;  ///< the viewport's samples when it was asked
+    uint64_t                    asked = 0;    ///< which request this is, so a late answer to an earlier is dropped
+    std::optional<render::Pick> pick;         ///< what it met, its surface read with it
+    bool                        lit = false;  ///< the light's reading came back
+    glm::vec3                   radiance{0.0f};
+    double                      exposed = 0.0;
+    uint32_t                    samples = 0;
+    uint32_t                    readAt  = 0;  ///< the viewport's samples when it was asked
   };
   std::optional<Reading>   m_reading;
   uint64_t                 m_asked = 0;
