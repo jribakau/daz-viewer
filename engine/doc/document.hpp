@@ -1,7 +1,9 @@
 #pragma once
 
 #include "engine/doc/materials.hpp"
+#include "engine/scene/camera.hpp"
 #include "engine/scene/model.hpp"
+#include "engine/scene/scene.hpp"
 #include "engine/scene/stage.hpp"
 #include "engine/scene/transform.hpp"
 
@@ -11,6 +13,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,6 +38,28 @@ struct Unworn {
   std::string key;                                  ///< its key ("w2"); empty in a file from before keys
   int64_t     id                              = 0;  ///< its number; 0 in a file from before numbers
   bool        operator==(const Unworn&) const = default;
+};
+
+/// A camera prop's: its lens, how far ahead of it down its -Z the point the view orbits is, and whether
+/// looking through it holds it still (a scene file's `camera`)
+struct PropCamera {
+  /// How far ahead the point a camera orbits is when nothing says, metres: a figure across a room
+  static constexpr float kDefaultTargetDistance = 3.0f;
+  /// The nearest it may be, metres (the old renderer's): nearer, the orbit has no room to turn in
+  static constexpr float kNearestTarget = 1e-3f;
+
+  scene::Lens lens;
+  float       targetDistance                      = kDefaultTargetDistance;
+  bool        locked                              = false;  ///< the view through it moves, but doesn't move it
+  bool        operator==(const PropCamera&) const = default;
+};
+
+/// A light prop's (a scene file's `light`): its light, down its -Z, and its group in the light mix
+/// (scene::LightMix's lamps: 0 to 2)
+struct PropLight {
+  scene::Light light;
+  uint8_t      group                              = 0;
+  bool         operator==(const PropLight&) const = default;
 };
 
 /// A thing in the scene, as a scene file lists it: a model read from a file or a DAZ asset, a light,
@@ -75,6 +100,11 @@ struct Prop {
   /// A scene file's worn items a DAZ figure couldn't put on (a product not installed here): kept for a
   /// save to write back as they were, in their place among the others
   std::vector<Unworn> unworn;
+  /// A camera's lens and orbit (Kind::Camera); none for anything else
+  std::optional<PropCamera> camera;
+  /// A light's light (Kind::Light, its model made of it); none for anything else, or a file's light
+  /// that said nothing of it
+  std::optional<PropLight> light;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an
@@ -93,6 +123,8 @@ struct Scene {
 glm::mat4 toWorld(const Scene& scene, const Prop& prop);
 /// Whether `prop` is drawn: it and every prop it stands in are shown
 bool drawn(const Scene& scene, const Prop& prop);
+/// Whether prop `id` is `ancestor` or stands in it, through its parents (a loop of parents ends the walk)
+bool standsIn(const Scene& scene, uint32_t id, uint32_t ancestor);
 /// A new version of `scene` with `prop` in place of the one of its id, sharing the rest
 std::shared_ptr<const Scene> withProp(const Scene& scene, const Prop& prop);
 

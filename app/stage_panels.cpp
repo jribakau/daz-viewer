@@ -1,16 +1,25 @@
 #include "app/stage_panels.hpp"
 
+#include "app/light_fields.hpp"
 #include "app/light_presets.hpp"
 #include "app/section.hpp"
 #include "engine/session/session.hpp"
 
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -65,6 +74,28 @@ const Range kBloom{.min = 0.0, .max = Look::kMostBloom, .step = 0.005, .decimals
 constexpr int kPresetColumns = 3;
 // where the last HDR image was chosen from, for the next (QSettings)
 constexpr char kImageFolderKey[] = "light/imageFolder";
+// the user's own light presets (QSettings: light_presets.hpp's JSON)
+constexpr char kSavedPresetsKey[] = "light/presets";
+// the light mix's reach either way, stops (the old app's MIX_STOPS): a sixteenth to sixteen times the light
+const Range kMixStops{.min = -4.0, .max = 4.0, .step = 0.1, .decimals = 1, .unit = QStringLiteral("stops")};
+// the light mix's groups as the Light tab names them, with what each holds (lightMix.ts MIX_LABELS, MIX_HINTS)
+struct MixShown {
+  const char* label;
+  const char* tip;
+};
+constexpr MixShown kMixShown[scene::LightMix::kGroups] = {
+    {QT_TRANSLATE_NOOP("LightPanel", "Sky"),
+     QT_TRANSLATE_NOOP("LightPanel", "The environment: the studio, a plain colour or the HDRI. What is seen of it behind the scene follows.")},
+    {QT_TRANSLATE_NOOP("LightPanel", "Sun"), QT_TRANSLATE_NOOP("LightPanel", "The sun's direct light")},
+    {QT_TRANSLATE_NOOP("LightPanel", "Glowing surfaces"),
+     QT_TRANSLATE_NOOP("LightPanel", "Every surface that gives light: bulbs, screens, candles, signs")},
+    {QT_TRANSLATE_NOOP("LightPanel", "Lamps"),
+     QT_TRANSLATE_NOOP("LightPanel", "The lights of the scene, unless a light is put in another group (its Mix group)")},
+    {QT_TRANSLATE_NOOP("LightPanel", "Lamps 2"), QT_TRANSLATE_NOOP("LightPanel", "The lights put in the second lamp group")},
+    {QT_TRANSLATE_NOOP("LightPanel", "Lamps 3"), QT_TRANSLATE_NOOP("LightPanel", "The lights put in the third lamp group")},
+};
+// the preset buttons of a group of presets, and of the user's, to a row
+constexpr int kYoursColumns = 2;
 
 // A panel's column of sections, and a Reset button under them that calls `reset`
 QVBoxLayout* columnOf(QWidget* panel) {
@@ -107,21 +138,90 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   };
 
   QFormLayout* presets = addSection(column, tr("Presets"), QStringLiteral("light.presets"));
-  QStringList  labels, tips;
-  for(const LightPreset& preset : m_presets) {
-    labels << preset.label;
-    tips << preset.tip;
+  // the old app's, a row of buttons for each of its groups
+  for(size_t first = 0; first < m_presets.size();) {
+    const QString group = m_presets[first].group;
+    size_t        end   = first;
+    QStringList   labels, tips;
+    for(; end < m_presets.size() && m_presets[end].group == group; ++end) {
+      labels << m_presets[end].label;
+      tips << m_presets[end].tip;
+    }
+    presets->addRow(new QLabel(group));
+    m_controls.buttons(
+        presets, labels, tips, kPresetColumns,
+        [this, now, first, end] {
+          for(size_t i = first; i < end; ++i)
+            if(m_presets[i].lights(now()))
+              return int(i - first);
+          return -1;
+        },
+        [this, first](int i) { putOn(m_presets[first + size_t(i)]); });
+    first = end;
   }
-  m_controls.buttons(
-      presets, labels, tips, kPresetColumns,
-      [this, now] {
-        const auto found = std::ranges::find_if(m_presets, [&](const LightPreset& p) { return p.lights(now()); });
-        return found == m_presets.end() ? -1 : int(found - m_presets.begin());
-      },
-      [this](int i) {
-        m_session.setSurroundings(m_presets[size_t(i)].on(m_session.document().stage.surroundings));
-        m_controls.refresh();
-      });
+  // the user's own, and a button to save the light as one
+  m_saved        = readSavedPresets(QSettings().value(kSavedPresetsKey).toByteArray());
+  auto* yoursRow = new QHBoxLayout;
+  yoursRow->addWidget(new QLabel(tr("Yours")), 1);
+  auto* save = new QPushButton(tr("Save…"));
+  save->setToolTip(tr("Keep the light as it is, as a preset of your own"));
+  connect(save, &QPushButton::clicked, this, [this] { saveYours(); });
+  yoursRow->addWidget(save);
+  presets->addRow(yoursRow);
+  m_yours     = new QWidget;
+  m_yoursGrid = new QGridLayout(m_yours);
+  m_yoursGrid->setContentsMargins(0, 0, 0, 0);
+  presets->addRow(m_yours);
+  // the one put on last, once the light has moved off it, offered back
+  auto* changedRow = new QHBoxLayout;
+  m_changed        = new QLabel;
+  m_changed->setWordWrap(true);
+  m_putBack = new QPushButton(tr("Put it back"));
+  connect(m_putBack, &QPushButton::clicked, this, [this] {
+    if(m_lastPut)
+      putOn(*m_lastPut);
+  });
+  changedRow->addWidget(m_changed, 1);
+  changedRow->addWidget(m_putBack);
+  presets->addRow(changedRow);
+  m_controls.onRefresh([this, now] {
+    showYours();
+    const bool moved = m_lastPut && !m_lastPut->lights(now());
+    m_changed->setVisible(moved);
+    m_putBack->setVisible(moved);
+    if(moved)
+      m_changed->setText(tr("Changed since %1.").arg(m_lastPut->label));
+  });
+  refreshYours();
+
+  // the scene's lights: added here, chosen in the list, edited below it
+  QFormLayout* lights = addSection(column, tr("Lights"), QStringLiteral("light.lights"));
+  auto*        addRow = new QHBoxLayout;
+  addRow->addWidget(new QLabel(tr("Add")));
+  using Type = scene::Light::Type;
+  for(const auto& [label, type] : {std::pair(tr("Point"), Type::Point), std::pair(tr("Spot"), Type::Spot),
+                                   std::pair(tr("Directional"), Type::Directional)}) {
+    auto* button = new QPushButton(label);
+    button->setToolTip(tr("A light above what the view looks at, aimed at it"));
+    connect(button, &QPushButton::clicked, this, [this, type] { m_session.addLight(type); });
+    addRow->addWidget(button);
+  }
+  lights->addRow(addRow);
+  m_lights = new QListWidget;
+  m_lights->setToolTip(tr("The scene's lights: choose one to edit it here, as in the Scene tab"));
+  m_lights->setMaximumHeight(m_lights->fontMetrics().height() * kPresetColumns * kPresetColumns);
+  lights->addRow(m_lights);
+  connect(m_lights, &QListWidget::currentRowChanged, this, [this](int row) {
+    if(row >= 0 && size_t(row) < m_listedLights.size())
+      m_session.setSelected(m_listedLights[size_t(row)]);
+  });
+  m_lightHint = new QLabel(tr("Choose a light, or add one: it is a prop of the scene, moved in the Scene tab."));
+  m_lightHint->setWordWrap(true);
+  lights->addRow(m_lightHint);
+  addLightFields(m_controls, lights, m_session, [this] {
+    const doc::Prop* prop = m_session.document().scene->find(m_session.selected());
+    return prop && prop->kind == doc::Prop::Kind::Light ? prop->id : 0u;
+  });
 
   using Source             = scene::Environment::Source;
   QFormLayout* environment = addSection(column, tr("Environment"), QStringLiteral("light.environment"));
@@ -148,6 +248,32 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
         return image.empty() ? tr("Load…") : QString::fromStdWString(image.filename().wstring());
       },
       [this] { chooseImage(); });
+  // the samples' HDRIs, as the old app's picker offered them
+  std::vector<std::filesystem::path> samples;
+  std::error_code                    unreadable;
+  if(!m_sampleImages.empty())
+    for(const auto& entry : std::filesystem::directory_iterator(m_sampleImages, unreadable))
+      if(entry.is_regular_file(unreadable) && entry.path().extension() == ".hdr")
+        samples.push_back(entry.path());
+  std::ranges::sort(samples);
+  QStringList sampleNames;
+  for(const std::filesystem::path& sample : samples)
+    sampleNames << QString::fromStdWString(sample.stem().wstring());
+  m_controls.choice(
+      environment, tr("Samples"), tr("The HDR images that come with Figure Viewer, a place's light each"), sampleNames,
+      [now, samples] {
+        const auto found = std::ranges::find(samples, now().environment.image);
+        return now().environment.source == Source::Image && found != samples.end() ? int(found - samples.begin()) : -1;
+      },
+      [this, samples](int i) {
+        Surroundings surroundings       = m_session.document().stage.surroundings;
+        surroundings.environment.source = Source::Image;
+        surroundings.environment.image  = samples[size_t(i)];
+        m_session.setSurroundings(surroundings);  // drawn once it is read: the session calls back
+        m_controls.refresh();
+      });
+  if(samples.empty())
+    environment->setRowVisible(environment->rowCount() - 1, false);
   m_controls.color(
       environment, tr("Colour"), tr("The plain environment's colour"), [now] { return now().environment.plainColor; },
       change([](Surroundings& s, glm::vec3 c) { s.environment.plainColor = c; }),
@@ -221,11 +347,156 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
       ground, tr("Fade"), tr("How far the floor reaches before it fades out, in the scene's radii; 0 is endless"), kGroundFade,
       [now] { return double(now().ground.fade); }, change([](Surroundings& s, double v) { s.ground.fade = float(v); }), groundOn);
 
+  // the light mix: each group as a whole; a lamp group past the first once a light is in it
+  QFormLayout* mix = addSection(column, tr("Light mix"), QStringLiteral("light.mix"));
+  auto*        mixHint =
+      new QLabel(tr("Each group of lights as a whole: off, brighter or dimmer by stops, or tinted. One stop doubles the light."));
+  mixHint->setWordWrap(true);
+  mix->addRow(mixHint);
+  using Group = scene::LightMix::Group;
+  for(size_t g = 0; g < scene::LightMix::kGroups; ++g) {
+    const Group group = Group(g);
+    const auto  level = [now, group]() -> const scene::MixLevel& { return now().mix[group]; };
+    // a lamp group past the first shows once a light is in it, or it isn't as lit
+    const auto shown = [this, level, g] {
+      if(g <= size_t(Group::Lamps) || !level().neutral())
+        return true;
+      const uint8_t lamp = uint8_t(g - size_t(Group::Lamps));
+      return std::ranges::any_of(m_session.document().scene->props,
+                                 [lamp](const doc::Prop& p) { return p.light && p.light->group == lamp; });
+    };
+    const auto onlyWhileShown = [this, mix, shown] {
+      const int row = mix->rowCount() - 1;
+      m_controls.onRefresh([mix, row, shown] { mix->setRowVisible(row, shown()); });
+    };
+    m_controls.toggle(
+        mix, tr(kMixShown[g].label), tr(kMixShown[g].tip), [level] { return level().on; },
+        change([group](Surroundings& s, bool on) { s.mix[group].on = on; }));
+    onlyWhileShown();
+    m_controls.slider(
+        mix, tr("Strength"), tr("How many stops brighter or dimmer this group's light is than as it was lit: +1 is twice, -1 half"),
+        kMixStops, [level] { return double(level().stops); },
+        change([group](Surroundings& s, double v) { s.mix[group].stops = float(v); }), [level] { return level().on; });
+    onlyWhileShown();
+    m_controls.color(
+        mix, tr("Tint"), tr("The colour this group's light is multiplied by"), [level] { return level().tint; },
+        change([group](Surroundings& s, glm::vec3 c) { s.mix[group].tint = c; }), [level] { return level().on; });
+    onlyWhileShown();
+  }
+  auto* neutral = new QPushButton(tr("Reset the mix"));
+  neutral->setToolTip(tr("Every group as it is lit"));
+  connect(neutral, &QPushButton::clicked, this, change([](Surroundings& s, bool) { s.mix = {}; }));
+  mix->addRow(QString(), neutral);
+  m_controls.onRefresh([neutral, now] { neutral->setEnabled(!now().mix.neutral()); });
+
   addReset(column, this, tr("The light as it starts"), [this] {
     m_session.setSurroundings({});
     m_controls.refresh();
   });
+  refresh();
+}
+
+void LightPanel::refresh() {
+  refreshLights();
   m_controls.refresh();
+}
+
+void LightPanel::putOn(const LightPreset& preset) {
+  m_lastPut = preset;
+  m_session.setSurroundings(preset.on(m_session.document().stage.surroundings));
+  refresh();
+}
+
+void LightPanel::saveYours() {
+  const Surroundings& now = m_session.document().stage.surroundings;
+  // a saved one's own name, to save over it; after one of the old app's, the user's version of it
+  QString offered = tr("Light %1").arg(m_saved.size() + 1);
+  if(const auto mine = std::ranges::find_if(m_saved, [&](const SavedLightPreset& p) { return p.preset().lights(now); });
+     mine != m_saved.end())
+    offered = mine->name;
+  else if(m_lastPut)
+    offered = tr("My %1").arg(m_lastPut->label.toLower());
+  bool ok = false;
+  const QString name = QInputDialog::getText(this, tr("Save the light"), tr("Name"), QLineEdit::Normal, offered, &ok).trimmed();
+  if(!ok || name.isEmpty())
+    return;
+  const SavedLightPreset saved{.name = name, .environment = now.environment, .sun = now.sun};
+  m_saved = withSaved(std::move(m_saved), saved);
+  QSettings().setValue(kSavedPresetsKey, writeSavedPresets(m_saved));
+  m_lastPut = saved.preset();
+  refreshYours();
+  m_controls.refresh();
+}
+
+void LightPanel::refreshYours() {
+  while(QLayoutItem* item = m_yoursGrid->takeAt(0)) {
+    delete item->widget();
+    delete item;
+  }
+  for(size_t i = 0; i < m_saved.size(); ++i) {
+    const SavedLightPreset& saved = m_saved[i];
+    auto*                   cell  = new QWidget;
+    auto*                   row   = new QHBoxLayout(cell);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+    auto* button = new QPushButton(saved.name);
+    button->setCheckable(true);
+    button->setToolTip(tr("Put on %1, a preset of yours").arg(saved.name));
+    connect(button, &QPushButton::clicked, this, [this, i] { putOn(m_saved[i].preset()); });
+    auto* drop = new QToolButton;
+    drop->setText(QStringLiteral("×"));
+    drop->setToolTip(tr("Delete %1").arg(saved.name));
+    connect(drop, &QToolButton::clicked, this, [this, i] {
+      const QString name = m_saved[i].name;
+      if(QMessageBox::question(this, tr("Delete a preset"), tr("Delete your light preset %1?").arg(name)) != QMessageBox::Yes)
+        return;
+      m_saved.erase(m_saved.begin() + std::ptrdiff_t(i));
+      QSettings().setValue(kSavedPresetsKey, writeSavedPresets(m_saved));
+      if(m_lastPut && m_lastPut->label == name)
+        m_lastPut.reset();
+      refreshYours();
+      m_controls.refresh();
+    });
+    row->addWidget(button, 1);
+    row->addWidget(drop);
+    m_yoursGrid->addWidget(cell, int(i) / kYoursColumns, int(i) % kYoursColumns);
+  }
+  m_yours->setVisible(!m_saved.empty());
+}
+
+void LightPanel::showYours() {
+  // each the cell of its place in the grid, its button first
+  for(size_t i = 0; i < m_saved.size(); ++i)
+    if(QLayoutItem* cell = m_yoursGrid->itemAtPosition(int(i) / kYoursColumns, int(i) % kYoursColumns); cell && cell->widget())
+      if(auto* button = cell->widget()->findChild<QPushButton*>()) {
+        const QSignalBlocker quiet(button);
+        button->setChecked(m_saved[i].preset().lights(m_session.document().stage.surroundings));
+      }
+}
+
+void LightPanel::refreshLights() {
+  const doc::Scene&     scene = *m_session.document().scene;
+  std::vector<uint32_t> listed;
+  for(const doc::Prop& prop : scene.props)
+    if(prop.kind == doc::Prop::Kind::Light)
+      listed.push_back(prop.id);
+  QStringList names;
+  for(const uint32_t id : listed)
+    names << QString::fromStdString(scene.find(id)->name);
+  const QSignalBlocker quiet(m_lights);
+  // made again only when its lights are others: it may be the list a row was just chosen in
+  bool same = listed == m_listedLights && m_lights->count() == names.size();
+  for(int i = 0; same && i < names.size(); ++i)
+    same = m_lights->item(i)->text() == names[i];
+  if(!same) {
+    m_listedLights = listed;
+    m_lights->clear();
+    m_lights->addItems(names);
+  }
+  const auto chosen = std::ranges::find(listed, m_session.selected());
+  m_lights->setCurrentRow(chosen == listed.end() ? -1 : int(chosen - listed.begin()));
+  m_lights->setVisible(!listed.empty());
+  m_lightHint->setVisible(chosen == listed.end());
 }
 
 void LightPanel::chooseImage() {
@@ -270,6 +541,34 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
       m_controls.refresh();
     };
   };
+  // what the view looks through: the free view, or a camera prop, which its moves then move
+  QFormLayout* looking = addSection(column, tr("Look through"), QStringLiteral("camera.look"));
+  m_looks              = new QComboBox;
+  m_looks->setToolTip(
+      tr("The free view orbits on its own; looking through a camera, orbiting moves that camera unless it is "
+         "locked, and the lens below is its (0 goes to the next camera)"));
+  looking->addRow(m_looks);
+  connect(m_looks, &QComboBox::activated, this, [this](int i) { m_session.lookThrough(m_looks->itemData(i).toUInt()); });
+  const auto viewCamera = [this]() -> const doc::Prop* {
+    const doc::Prop* prop = m_session.document().scene->find(m_session.viewCamera());
+    return prop && prop->camera ? prop : nullptr;
+  };
+  m_controls.toggle(
+      looking, tr("Locked"), tr("Orbiting, panning and zooming while looking through a locked camera don't move it"),
+      [viewCamera] { return viewCamera() && viewCamera()->camera->locked; },
+      [this, viewCamera](bool locked) {
+        if(const doc::Prop* prop = viewCamera()) {
+          doc::PropCamera camera = *prop->camera;
+          camera.locked          = locked;
+          m_session.setCamera(prop->id, camera);
+        }
+      },
+      [viewCamera] { return viewCamera() != nullptr; });
+  auto* fromView = new QPushButton(tr("Camera from view"));
+  fromView->setToolTip(tr("Place a camera where the view is, to come back to it or render from it"));
+  connect(fromView, &QPushButton::clicked, this, [this] { m_session.addCamera(); });
+  looking->addRow(QString(), fromView);
+
   QFormLayout* lens = addSection(column, tr("Lens"), QStringLiteral("camera.lens"));
   m_controls.slider(
       lens, tr("Focal length"),
@@ -392,6 +691,19 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
     m_session.setLens({});
     m_controls.refresh();
   });
+  refresh();
+}
+
+void CameraPanel::refresh() {
+  const QSignalBlocker quiet(m_looks);
+  m_looks->clear();
+  m_looks->addItem(tr("Perspective (free view)"), 0u);
+  for(const doc::Prop& prop : m_session.document().scene->props)
+    if(prop.camera)
+      m_looks->addItem(prop.camera->locked ? tr("%1 (locked)").arg(QString::fromStdString(prop.name)) :
+                                             QString::fromStdString(prop.name),
+                       prop.id);
+  m_looks->setCurrentIndex(std::max(m_looks->findData(m_session.viewCamera()), 0));
   m_controls.refresh();
 }
 

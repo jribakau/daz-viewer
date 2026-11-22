@@ -125,6 +125,9 @@ public:
   /// Draws `gizmo` over the picture shown from the next frame on, after the outline, but not over a
   /// capture of it; one not shown: none
   void setGizmo(scene::Gizmo gizmo);
+  /// Draws `markers` (cameras', lights') over the picture shown from the next frame on, under the gizmo,
+  /// but not over a capture of it (Renderer::setMarkers)
+  void setMarkers(std::vector<scene::Marker> markers);
   /// Draws the ground grid over the picture shown from the next frame on, or not (Renderer::showGrid)
   void setGrid(bool shown);
 

@@ -705,7 +705,7 @@ float3 environmentLight(PathFrame frame, float3 direction)
   if(!environmentHasImage(frame))
     return frame.envColor.rgb * frame.envIntensity;
   const float2 uv = getSphericalUv(quatRotateInverse(frame.envRotation, direction));
-  return g_environment.SampleLevel(uv, 0.0).rgb * frame.envIntensity;
+  return g_environment.SampleLevel(uv, 0.0).rgb * frame.envColor.rgb * frame.envIntensity;
 }
 
 // The pdf over solid angle a light sample of the environment has toward `direction`: the texel's
@@ -734,7 +734,7 @@ float3 sampleEnvironment(PathFrame frame, float3 xi, out float3 toLight, out flo
   const float2 uv = environmentSampleCoords(g_envTable, xi, size.x, size.y, local);
   toLight         = quatRotate(frame.envRotation, local);
   pdf             = g_environment.Load(int3(environmentTexel(uv), 0)).a;
-  return g_environment.SampleLevel(uv, 0.0).rgb * frame.envIntensity;
+  return g_environment.SampleLevel(uv, 0.0).rgb * frame.envColor.rgb * frame.envIntensity;
 }
 
 // What the camera sees where nothing is hit
@@ -745,7 +745,7 @@ float3 background(PathFrame frame, float3 direction)
   if(!environmentHasImage(frame) || frame.envBlur <= 0.0)
     return environmentLight(frame, direction);
   const float2 uv = getSphericalUv(quatRotateInverse(frame.envRotation, direction));
-  return smoothHDRBlur(g_environment, uv, frame.envBlur).rgb * frame.envIntensity;
+  return smoothHDRBlur(g_environment, uv, frame.envBlur).rgb * frame.envColor.rgb * frame.envIntensity;
 }
 
 // --- the sun: a disk of radiance E / (2 pi (1 - cos h)) for an irradiance E facing it and a half

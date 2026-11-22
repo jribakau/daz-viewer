@@ -662,8 +662,7 @@ TEST(Session, AHiddenPropIsReadOnceItIsShownIntoEveryVersionThatHasIt) {
   ASSERT_TRUE(ui.runNext());  // read: into the document's version
   EXPECT_FALSE(session.reading(hidden.id));
   ASSERT_TRUE(session.document().scene->props[1].model);
-  ASSERT_TRUE(ui.runNext());  // the version without it, posed: overtaken
-  drawNext(display, ui);
+  drawNext(display, ui);  // the version shown but not read draws as the one drawn: nothing was flattened for it
   EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 2u);
   EXPECT_NEAR(display.scenes.back().bounds.max.x, 6.0f, 1e-5f);
   EXPECT_TRUE(session.takeErrors().empty());

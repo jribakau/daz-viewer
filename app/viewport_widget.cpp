@@ -135,6 +135,9 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void ViewportWidget::mouseReleaseEvent(QMouseEvent* event) {
+  // a drag of the view has ended: the camera looked through moves in another step after it
+  if(m_session && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton))
+    m_session->endViewGesture();
   if(event->button() != Qt::LeftButton)
     return;
   if(m_gizmoDrag) {
@@ -161,6 +164,8 @@ void ViewportWidget::endGizmoDrag(glm::vec2 at) {
 
 void ViewportWidget::focusOutEvent(QFocusEvent* event) {
   QWidget::focusOutEvent(event);
+  if(m_session)
+    m_session->endViewGesture();  // a drag's release won't come here
   // the focus gone mid-drag (another window, a dialog): the release won't come here, so the drag ends
   if(m_gizmoDrag)
     endGizmoDrag(m_gizmoAt);

@@ -105,8 +105,13 @@ int main(int argc, char* argv[]) {
                                              "does, and say in the log what came of it; with --smoke, close once its time is up and the frames are saved.")
                                          .arg(kSmokeTurntableFrames),
                                      "folder");
+  const QCommandLineOption cameras("cameras",
+                                   "Once the scene opened is drawn, add a camera from the view and a spot light, look through "
+                                   "the camera and orbit it (moving it), lift the lamps by the light mix, lock the camera and "
+                                   "orbit again (holding it), go back to the free view and undo it all, each said in the log; "
+                                   "the markers are drawn meanwhile.");
   parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial, pose,
-                     materialPreset, wear, exportGlb, stats, grid, readout, turntable});
+                     materialPreset, wear, exportGlb, stats, grid, readout, turntable, cameras});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -198,6 +203,8 @@ int main(int argc, char* argv[]) {
       window.putMaterialPresetWhenDrawn(parser.value(materialPreset));
     if(parser.isSet(wear))
       window.wearWhenDrawn(parser.value(wear));
+    if(parser.isSet(cameras))
+      window.camerasWhenDrawn();
     for(const QString& file : parser.values(addDaz))
       window.addDazAsset(file);
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {

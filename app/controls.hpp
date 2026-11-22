@@ -120,6 +120,10 @@ public:
              std::function<void(glm::vec3)> set,
              std::function<bool()>          enabled = {});
 
+  /// Calls `refresh` with the controls' own each time they are shown again: what else a panel shows of
+  /// the value (a row shown for one kind of it alone, a list of what it may be)
+  void onRefresh(std::function<void()> refresh) { m_refresh.push_back(std::move(refresh)); }
+
   void refresh() const;
 
 private:

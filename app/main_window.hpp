@@ -101,6 +101,10 @@ public:
   /// (clothing, a hair) on its first DAZ figure as the Library does, then hides it, undoes that, takes it
   /// off and undoes that, and says in the log what each did, for an unattended run (--wear)
   void wearWhenDrawn(const QString& file);
+  /// Once the scene opened is drawn, adds a camera from the view and a spot light, looks through the
+  /// camera and orbits it (moving it), locks it and orbits again (holding it), goes back to the free view
+  /// and undoes what moved, saying in the log what each did: the cameras, for an unattended run (--cameras)
+  void camerasWhenDrawn();
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -110,6 +114,8 @@ private:
   void buildFrameMenu(QMenu* menu);
   void buildEditMenu(QMenu* menu);
   void openDialog();
+  /// File › New: an empty document, once changes not saved are settled
+  void newDocument();
   /// Saves the document to its scene file, or asks where when it has none
   /// @return whether it was saved
   bool save();

@@ -4,6 +4,7 @@
 #include "engine/doc/document.hpp"
 #include "engine/doc/history.hpp"
 #include "engine/scene/gizmo.hpp"
+#include "engine/scene/markers.hpp"
 #include "engine/scene/material_edits.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/transform.hpp"
@@ -98,6 +99,8 @@ public:
   virtual void setSelection(uint32_t /*prop*/) {}
   /// Draws `gizmo` over the picture from the next frame on (not into a capture of it); one not shown: none
   virtual void setGizmo(const scene::Gizmo& /*gizmo*/) {}
+  /// Draws `markers` (the cameras and lights) over the picture from the next frame on (not into a capture of it)
+  virtual void setMarkers(std::vector<scene::Marker> /*markers*/) {}
 };
 
 /// The document being worked on and what it is drawn with, on the UI thread: the window opens, edits
@@ -141,6 +144,7 @@ public:
       ShapePreset,  ///< a shape preset put on a figure (applyShapePreset)
       PosePreset,   ///< a pose preset put on a figure (applyPosePreset)
       Wardrobe,     ///< something put on a figure or taken off (putOn)
+      View,         ///< what the view did, or wouldn't (a locked camera looked through)
     };
     About       about = About::Open;  ///< what it is about
     std::string text;                 ///< what to say, a sentence
@@ -414,6 +418,86 @@ public:
   std::function<std::vector<uint8_t>(std::span<const std::string> files)> presetsOnItems(uint32_t id,
                                                                                          std::vector<std::string> keys) const;
 
+  // ---- what is in the scene (session_props.cpp)
+  /// An empty document in place of this one, its stage at its defaults and the empty stage framed, the
+  /// free view looked through: what File › New starts from. Its history starts again; what the
+  /// document before was loading stops.
+  void newDocument();
+  /// Adds the model file at `path` (.gltf, .glb) to the scene as a new prop at the origin, beside what is
+  /// there: imported on the loader, then an undo step, selected. If it can't be read, takeErrors says why.
+  void addModel(const std::filesystem::path& path);
+  /// Adds a camera where the view is, through its lens, orbiting what the view orbits (the old app's
+  /// Camera from view): an undo step, selected
+  /// @return its id
+  uint32_t addCamera();
+  /// Adds a light of `type` a metre and a half above the view's target and a metre toward the eye, aimed
+  /// at the target, at the old app's strength (20 cd, a directional light 3 lux): an undo step, selected
+  /// @return its id
+  uint32_t addLight(scene::Light::Type type);
+  /// Adds a group at the bottom middle of what `members` draw (else the view's target) and moves each
+  /// member that doesn't stand in another of them into it, where it stands in the world: one undo step,
+  /// the group selected
+  /// @return its id
+  uint32_t addGroup(std::vector<uint32_t> members = {});
+  /// Takes group `id` away, what stood in it standing in what the group stood in, where it is in the
+  /// world: an undo step, the first of them selected
+  void ungroup(uint32_t id);
+  /// Removes the props `ids` from the scene: one undo step, which brings them back as they were. What
+  /// stood in one and isn't removed stays where it is in the world, in the nearest of its parents left.
+  /// The camera looked through going, the view goes back to the free view.
+  void removeProps(std::vector<uint32_t> ids);
+  /// A copy of each of `ids` where it stands, named anew ("Lamp 2"): sharing its model and what reshapes
+  /// it, its edits and dials its own from then on; a group's holding a copy of what stands in it. One undo
+  /// step, the first copy selected.
+  /// @return the copies' ids, in the order of `ids`
+  std::vector<uint32_t> duplicateProps(std::vector<uint32_t> ids);
+  /// Names prop `id` `name` (one of nothing but spaces isn't taken): an undo step
+  void renameProp(uint32_t id, std::string name);
+  /// Has `ids` stand in `parent` (doc::kNoParent: in the world), each where it stands in the world; one
+  /// that `parent` stands in (or is) stays where it stands: one undo step
+  void setParent(std::vector<uint32_t> ids, uint32_t parent);
+  /// Shows or hides the props `ids`: one undo step
+  void setShown(std::vector<uint32_t> ids, bool shown);
+  /// What DAZ prop `id` is treated as, as a scene file names its kind ("character", "creature",
+  /// "vehicle", "set", "prop"): an undo step
+  void setKindName(uint32_t id, std::string kindName);
+  /// Turns prop `id` (a camera, a light) where it stands to look at the middle of what `target` draws:
+  /// an undo step
+  void aimAt(uint32_t id, uint32_t target);
+  /// Light prop `id`'s light and mix group: an undo step, which edits of the same light within
+  /// doc::History::kMergeWindow join (a slider dragged); its model made again
+  void setLight(uint32_t id, const doc::PropLight& light);
+  /// Camera prop `id`'s lens, orbit and lock: an undo step, which edits of the same camera's within
+  /// doc::History::kMergeWindow join. The camera looked through takes the view with it.
+  void setCamera(uint32_t id, const doc::PropCamera& camera);
+  /// What prop `id` and what stands in it drew, in the world, as the scene was last sent to be drawn;
+  /// none for what draws nothing
+  std::optional<scene::Bounds> propBounds(uint32_t id) const;
+  /// Frames what prop `id` and what stands in it draw, as F frames the scene
+  void frameProp(uint32_t id);
+  /// Draws only the props `ids` and what stands in them (the old app's Isolate), the rest kept but not
+  /// drawn, nor their markers: not an edit, nor saved. None, or none of them left, draws every prop again.
+  void setIsolated(std::vector<uint32_t> ids);
+  /// The props isolated; none while every prop is drawn
+  std::vector<uint32_t> isolated() const;
+
+  // ---- cameras (session_cameras.cpp)
+  /// Looks through camera prop `id`, its lens the view's: from then on the view's moves move it, unless it
+  /// is locked, when they don't move the view either. 0 goes back to the free view where it was left.
+  /// Not an edit, but saved (a scene file's `view.active`).
+  void lookThrough(uint32_t id);
+  /// The camera prop looked through; 0 for the free view
+  uint32_t viewCamera() const { return m_viewCamera; }
+  /// A drag of the view has ended: the moves of the camera looked through after it are another undo step
+  void endViewGesture() { ++m_viewGesture; }
+  /// Stands the view where `view` says, upright, without moving the camera looked through, locked or not:
+  /// a turntable's frame, which is put back after
+  void showView(const scene::CameraView& view);
+  /// Whether the cameras and lights show over the picture as markers a click selects (the old app's
+  /// line helpers); the camera looked through never does
+  void setMarkersShown(bool shown);
+  bool markersShown() const { return m_markersShown; }
+
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
   std::vector<std::string> takeErrors() { return std::exchange(m_errors, {}); }
@@ -562,6 +646,28 @@ private:
   void updateGizmo();
   /// The camera's frame for the view's size, which the gizmo is hit and dragged through
   scene::RayFrame viewRay() const;
+  /// The view moves while looking through a locked camera: said once a look through, and refused
+  /// @return whether the move is refused (session_cameras.cpp)
+  bool viewLocked();
+  /// The view has moved (a drag of `gesture`'s, the wheel's, or none: a step of its own): the camera looked
+  /// through, if any, goes where it is, an undo step
+  enum class ViewMove : uint8_t { Drag, Wheel, Jump };
+  void moveViewCamera(ViewMove move);
+  /// The lens of the camera looked through set to `lens`: an undo step
+  /// @return false when the free view is looked through
+  bool setViewCameraLens(const scene::Lens& lens);
+  /// The camera looked through has moved or changed in the document (an undo, an edit, its parent
+  /// moved): the view goes with it; gone, back to the free view
+  void followViewCamera();
+  /// Looks through camera `id` of the document just opened, the view the file's (`free` its free view)
+  void adoptViewCamera(uint32_t id, const scene::CameraView& free);
+  /// The markers of the document's cameras and lights, sent to the display when they changed
+  void updateMarkers();
+  /// The marker a click at `at` (the view's 0 to 1) picks, its prop; none
+  std::optional<uint32_t> markerAt(glm::vec2 at) const;
+  /// `next` as the document's version, an edit named `label` that selects `select` (0 leaves the
+  /// selection)
+  void editSelecting(std::shared_ptr<const doc::Scene> next, std::string label, uint32_t select);
 
   Display&                 m_display;
   ToUi                     m_toUi;
@@ -579,13 +685,28 @@ private:
   std::filesystem::path    m_imageLoading;          // the one last sent to be read and drawn, until it is
   scene::Environment       m_environmentWanted;  // the environment last asked for, which an image drawn late answers to
   SceneInfo                m_info;
-  std::vector<std::string> m_errors;                            // failed opens not yet taken
-  std::vector<Notice>      m_notices;                           // what to tell, not yet taken
-  std::function<void()>    m_stageListener;                     // setStageListener's
-  std::function<void()>    m_viewListener;                      // setViewListener's
-  std::function<void()>    m_documentListener;                  // setDocumentListener's
-  std::function<void()>    m_selectionListener;                 // setSelectionListener's
-  uint32_t                 m_importsUnderWay = 0;               // files asked for and not yet in the document
+  std::vector<std::string> m_errors;  // failed opens not yet taken
+  // the cameras (session_cameras.cpp): the camera prop looked through (0: the free view), where the free
+  // view was left, the camera as the view last followed it (its world and its own), the view's drags
+  // begun, whether a locked camera's refusal was said this look through, and the markers
+  uint32_t                              m_viewCamera = 0;
+  scene::CameraView                     m_freeView;
+  glm::mat4                             m_viewCameraWorld{1.0f};
+  std::optional<doc::PropCamera>        m_viewCameraSynced;
+  uint64_t                              m_viewGesture   = 0;
+  bool                                  m_lockedNoticed = false;
+  bool                                  m_markersShown  = true;
+  std::vector<scene::Marker>            m_markersSent;
+  std::map<uint32_t, scene::Bounds>     m_propBounds;           // what each prop drew, as the scene was last sent
+  scene::LightMix                       m_sentMix;              // what the scene last sent was flattened with
+  std::vector<uint32_t>                 m_isolated;             // the props isolated (setIsolated); none: every one
+  std::vector<uint32_t>                 m_sentIsolated;         // and those the scene last sent was flattened with
+  std::vector<Notice>                   m_notices;              // what to tell, not yet taken
+  std::function<void()>                 m_stageListener;        // setStageListener's
+  std::function<void()>                 m_viewListener;         // setViewListener's
+  std::function<void()>                 m_documentListener;     // setDocumentListener's
+  std::function<void()>                 m_selectionListener;    // setSelectionListener's
+  uint32_t                              m_importsUnderWay = 0;  // files asked for and not yet in the document
   std::shared_ptr<const doc::Scene>     m_saved;                // the version as it was opened or saved
   bool                                  m_stageEdited = false;  // the stage set since then
   uint32_t                              m_selected    = 0;      // the prop selected, 0 for none

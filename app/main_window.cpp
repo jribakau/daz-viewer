@@ -12,6 +12,7 @@
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
 #include "app/turntable.hpp"
+#include "app/view_cameras.hpp"
 #include "app/viewport_overlays.hpp"
 #include "app/viewport_widget.hpp"
 #include "app/wardrobe_panel.hpp"
@@ -80,6 +81,10 @@ constexpr int   kTimingPollMs = 100;
 constexpr char kSmokeValueStep[] = "Roughness";
 constexpr int  kLibraryWidth     = 560;   // px, the Library's before it is ever resized: four cards across
 constexpr int  kNoticeMs         = 6000;  // how long a notice (what a shape preset did) stays in the status bar
+// --cameras: how far it drags the view, pixels (a fifth of a turn), and the steps it undoes after: the
+// lock, the move, the light and the camera
+constexpr float kCameraSmokeOrbit = 240.0f;
+constexpr int   kCameraSmokeSteps = 4;
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -101,7 +106,7 @@ MainWindow::MainWindow(render::Device& device)
   m_viewport->setSession(m_session.get());
   m_session->setContentLibrary(contentLibrary(), contentCache());
   m_sidebar    = new Sidebar(this);
-  m_scenePanel = new ScenePanel(*m_session);
+  m_scenePanel = new ScenePanel(*m_session, [this] { showLibrary(); });
   m_renderPanel =
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
   m_lightPanel  = new LightPanel(*m_session);
@@ -259,6 +264,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::buildMenus() {
   QMenu* file = menuBar()->addMenu(tr("&File"));
+  file->addAction(tr("&New"), QKeySequence::New, this, &MainWindow::newDocument);
   file->addAction(tr("&Open..."), QKeySequence::Open, this, &MainWindow::openDialog);
   file->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
   // Windows has no key of its own for Save As
@@ -276,6 +282,7 @@ void MainWindow::buildMenus() {
   view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_session->frameScene(); });
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
   m_overlays->addToMenu(view);
+  addCameraActions(view, *m_session, [this](const QString& said) { statusBar()->showMessage(said, kNoticeMs); });
   view->addSeparator();
   QAction* sidebar = m_sidebar->toggleViewAction();
   sidebar->setText(tr("&Sidebar"));
@@ -295,6 +302,14 @@ void MainWindow::buildEditMenu(QMenu* menu) {
   m_undo = menu->addAction(tr("&Undo"), QKeySequence::Undo, this, [this] { m_session->undo(); });
   m_redo = menu->addAction(tr("&Redo"), this, [this] { m_session->redo(); });
   m_redo->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)});
+  m_scenePanel->addToEditMenu(menu);
+}
+
+void MainWindow::newDocument() {
+  if(!settleChanges())
+    return;
+  m_session->newDocument();
+  updateStatus();
 }
 
 void MainWindow::documentChanged() {
@@ -310,6 +325,8 @@ void MainWindow::documentChanged() {
     m_redo->setText(history.canRedo() ? tr("&Redo %1").arg(QString::fromStdString(history.redoLabel())) : tr("&Redo"));
   }
   m_scenePanel->refresh();
+  m_lightPanel->refresh();   // its lights
+  m_cameraPanel->refresh();  // its cameras, and the lens of the one looked through
   m_materialPanel->refresh();
   if(m_morphsPanel)
     m_morphsPanel->refresh();
@@ -522,6 +539,79 @@ void MainWindow::wearWhenDrawn(const QString& file) {
         if(m_session->itemsFrom(id, file).empty())
           LOGE("Wardrobe: undoing the take-off didn't put %s back on\n", file.c_str());
         [[fallthrough]];
+      default:
+        timer->stop();
+        timer->deleteLater();
+    }
+  });
+  timer->start(kTimingPollMs);
+}
+
+void MainWindow::camerasWhenDrawn() {
+  auto* timer  = new QTimer(this);
+  auto  step   = std::make_shared<int>(0);
+  auto  camera = std::make_shared<uint32_t>(0);
+  connect(timer, &QTimer::timeout, this, [this, timer, step, camera] {
+    const session::Session::SceneInfo& scene = m_session->sceneInfo();
+    if(scene.loading || scene.triangles == 0)
+      return;  // the scene, or what was done to it, is still on its way
+    // after the run's dial and pose (--dial, --pose), set and drawn: they make steps of their own
+    if(m_dialWhenDrawn || m_poseWhenDrawn)
+      return;
+    const auto& history = m_session->history();
+    const auto  where   = [this, camera] {
+      const doc::Scene& document = *m_session->document().scene;
+      const doc::Prop*  prop     = document.find(*camera);
+      return prop ? glm::vec3(doc::toWorld(document, *prop)[3]) : glm::vec3(0.0f);
+    };
+    using Group = scene::LightMix::Group;
+    switch((*step)++) {
+      case 0: {
+        *camera = m_session->addCamera();
+        m_session->addLight(scene::Light::Type::Spot);
+        LOGI("Cameras: %s\n", history.undoLabel().c_str());
+        // looking through it, the view's drag moves it
+        m_session->lookThrough(*camera);
+        const glm::vec3 before = where();
+        m_session->orbit(kCameraSmokeOrbit, 0.0f);
+        m_session->endViewGesture();
+        const float moved = glm::distance(where(), before);
+        if(moved > 0.0f)
+          LOGI("Cameras: %s: the camera looked through moved %.2f m with the view\n", history.undoLabel().c_str(), double(moved));
+        else
+          LOGE("Cameras: the camera looked through didn't move with the view\n");
+        // the light mix: the lamps a stop up, the sky tinted
+        scene::Surroundings mixed     = m_session->document().stage.surroundings;
+        mixed.mix[Group::Lamps].stops = 1.0f;
+        mixed.mix[Group::Sky].tint    = glm::vec3(1.0f, 0.8f, 0.6f);
+        m_session->setSurroundings(mixed);
+        break;
+      }
+      case 1: {
+        // locked, it holds the view still; then back to the free view, both markers drawn
+        doc::PropCamera locked = *m_session->document().scene->find(*camera)->camera;
+        locked.locked          = true;
+        m_session->setCamera(*camera, locked);
+        const glm::vec3 before = where();
+        m_session->orbit(kCameraSmokeOrbit, 0.0f);
+        if(where() != before)
+          LOGE("Cameras: the locked camera moved with the view\n");
+        else
+          LOGI("Cameras: %s: the view held still\n", history.undoLabel().c_str());
+        m_session->lookThrough(0);
+        break;
+      }
+      case 2: {
+        m_session->setSurroundings({});
+        // the lock, the move, the light and the camera taken back
+        for(int i = 0; i < kCameraSmokeSteps && history.canUndo(); ++i) {
+          LOGI("Cameras: undo %s\n", history.undoLabel().c_str());
+          m_session->undo();
+        }
+        if(m_session->document().scene->find(*camera))
+          LOGE("Cameras: undoing didn't take the camera away\n");
+        break;
+      }
       default:
         timer->stop();
         timer->deleteLater();

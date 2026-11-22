@@ -53,6 +53,7 @@ public:
   void pick(glm::vec2 at, std::function<void(Pick)> done) override;
   void setSelection(uint32_t prop) override { m_viewport.setSelection(prop); }
   void setGizmo(const scene::Gizmo& gizmo) override { m_viewport.setGizmo(gizmo); }
+  void setMarkers(std::vector<scene::Marker> markers) override { m_viewport.setMarkers(std::move(markers)); }
 
 protected:
   void paintEvent(QPaintEvent* event) override;

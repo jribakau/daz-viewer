@@ -182,7 +182,7 @@ void Turntable::step() {
       }
       // the frame drawn with this view is the one the stage's next present counts (Stats::inputSamples)
       m_drawnFrom = stats.inputSamples;
-      m_session.setView(m_views[m_frame]);
+      m_session.showView(m_views[m_frame]);
       m_since = std::chrono::steady_clock::now();
       m_step  = Step::Drawing;
       break;
@@ -239,7 +239,7 @@ void Turntable::written(const std::string& error) {
 void Turntable::end(const std::string& error) {
   m_timer.stop();
   m_views.clear();
-  m_session.setView(m_before);
+  m_session.showView(m_before);
   if(m_progress) {
     m_progress->disconnect(this);  // closed, it says it was cancelled
     m_progress->close();

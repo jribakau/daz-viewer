@@ -139,6 +139,8 @@ public:
   void select(uint32_t prop) { m_selection.select(prop); }
   /// Draws `gizmo` over the picture from the next frame on, after the outline (GizmoPass)
   void setGizmo(scene::Gizmo gizmo) { m_gizmo.set(std::move(gizmo)); }
+  /// Draws `markers` (cameras', lights') over the picture from the next frame on, under the gizmo
+  void setMarkers(std::vector<scene::Marker> markers) { m_gizmo.setMarkers(std::move(markers)); }
   /// Draws the ground grid over the picture from the next frame on, on the scene's floor, or not
   void showGrid(bool shown) { m_selection.showGrid(shown); }
   /// Records the picks asked for, and the ground grid, the selection's outline and the gizmo over the

@@ -130,8 +130,8 @@ struct PathFrame {
   float4 forward;
   float4 right;
   float4 up;
-  float4 envRotation;      ///< the quaternion (x, y, z, w) the environment is turned by about +Y
-  float4 envColor;         ///< rgb: the environment's colour all round when it has no image; w: 1 when it has
+  float4 envRotation;  ///< the quaternion (x, y, z, w) the environment is turned by about +Y
+  float4 envColor;  ///< rgb: the environment's colour all round when it has no image, its image's tint when it has; w: 1 when it has
   float4 backgroundColor;  ///< rgb: what the camera sees where nothing is hit, when that is a colour; w: 1 then
   float4 ground;       ///< x: the plane's height; y, z: its fade disk's centre (x, z); w: the disk's radius, 0: no fade
   float4 groundColor;  ///< rgb: its base colour; w: 1 when there is a ground

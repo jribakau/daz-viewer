@@ -42,7 +42,79 @@ constexpr float kCoverReach = 1.0f;
 // The layers lines are drawn in, the later on top: the rings' far sides, the handles, the lit one, the
 // turn under way, the dot at the centre
 enum Layer : uint8_t { kFarSides, kHandles, kLitHandle, kTurn, kDot, kLayers };
+// A marker's lines' half width, pixels: a line a pixel and a half wide, as thin as reads at a glance
+constexpr float kMarkerHalfWidth = 0.75f;
+// The most vkCmdUpdateBuffer writes at once, bytes (Vulkan's bound), in whole lines
+constexpr VkDeviceSize kMostUpdateBytes = 65536;
+constexpr VkDeviceSize kUpdateLines     = kMostUpdateBytes / sizeof(shaderio::GizmoLineGpu);
+
+// The pixels from `lo` to `hi` within a picture of `extent`: its first pixel and the one past its last
+std::pair<glm::uvec2, glm::uvec2> pixelsWithin(glm::vec2 lo, glm::vec2 hi, VkExtent2D extent) {
+  const glm::vec2 size(float(extent.width), float(extent.height));
+  return {glm::uvec2(glm::clamp(lo, glm::vec2(0.0f), size)), glm::uvec2(glm::clamp(glm::ceil(hi), glm::vec2(0.0f), size))};
+}
+
+// The picture from what the passes before left it as to what a shader draws on, and back
+void pictureToDraw(VkCommandBuffer cmd, VkImage picture) {
+  nvvk::cmdImageMemoryBarrier(cmd, {.image     = picture,
+                                    .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                    .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                    .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                    .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                    .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
+}
+void pictureDrawn(VkCommandBuffer cmd, VkImage picture) {
+  nvvk::cmdImageMemoryBarrier(cmd, {.image         = picture,
+                                    .oldLayout     = VK_IMAGE_LAYOUT_GENERAL,
+                                    .newLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                    .dstStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                    .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                    .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT});
+}
+
+// `lines` into `buffer` in the frame's commands, once the last frame's pass has read it, for the shader
+// to read
+void uploadLines(VkCommandBuffer cmd, VkBuffer buffer, std::span<const shaderio::GizmoLineGpu> lines) {
+  nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                         VK_ACCESS_2_SHADER_STORAGE_READ_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  for(size_t first = 0; first < lines.size(); first += kUpdateLines) {
+    const size_t count = std::min<size_t>(kUpdateLines, lines.size() - first);
+    vkCmdUpdateBuffer(cmd, buffer, VkDeviceSize(first * sizeof(shaderio::GizmoLineGpu)),
+                      VkDeviceSize(count * sizeof(shaderio::GizmoLineGpu)), lines.data() + first);
+  }
+  nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                         VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+}
 }  // namespace
+
+std::vector<MarkerRun> markerRunsGpu(std::span<const scene::Marker>       markers,
+                                     const scene::RayFrame&               ray,
+                                     VkExtent2D                           extent,
+                                     std::vector<shaderio::GizmoLineGpu>& lines) {
+  lines.clear();
+  std::vector<MarkerRun>               runs;
+  const glm::vec2                      size(float(extent.width), float(extent.height));
+  const std::vector<scene::MarkerLine> laid = scene::markerLines(markers, ray, size);
+  for(size_t i = 0; i < laid.size() && lines.size() < kMostMarkerLines;) {
+    // a marker's lines, together, over its own pixels: a marker is small, the markers spread over the picture
+    const uint32_t marker = laid[i].marker;
+    const uint32_t first  = uint32_t(lines.size());
+    glm::vec2      lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
+    for(; i < laid.size() && laid[i].marker == marker && lines.size() < kMostMarkerLines; ++i) {
+      const shaderio::GizmoLineGpu line{.from = laid[i].from, .to = laid[i].to, .color = markers[marker].color, .halfWidth = kMarkerHalfWidth};
+      const glm::vec2 reach(line.halfWidth + kCoverReach);
+      lo = glm::min(lo, glm::min(line.from, line.to) - reach);
+      hi = glm::max(hi, glm::max(line.from, line.to) + reach);
+      lines.push_back(line);
+    }
+    const auto [origin, past] = pixelsWithin(lo, hi, extent);
+    if(past.x > origin.x && past.y > origin.y)
+      runs.push_back({.first = first, .count = uint32_t(lines.size()) - first, .origin = origin, .end = past});
+  }
+  return runs;
+}
 
 std::vector<shaderio::GizmoLineGpu> gizmoLinesGpu(const scene::Gizmo& gizmo, const scene::RayFrame& ray, VkExtent2D extent) {
   const glm::vec2                     size(float(extent.width), float(extent.height));
@@ -86,6 +158,11 @@ std::string GizmoPass::init(Device& device) {
                                                             | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
      r != VK_SUCCESS)
     return std::format("The gizmo's lines' buffer could not be made ({}).", string_VkResult(r));
+  if(const VkResult r = device.allocator().createBuffer(m_markerLines, sizeof(shaderio::GizmoLineGpu) * kMostMarkerLines,
+                                                        VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT
+                                                            | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
+     r != VK_SUCCESS)
+    return std::format("The markers' lines' buffer could not be made ({}).", string_VkResult(r));
   return {};
 }
 
@@ -93,12 +170,47 @@ void GizmoPass::deinit() {
   if(!m_device)
     return;
   m_device->allocator().destroyBuffer(m_lines);
+  m_device->allocator().destroyBuffer(m_markerLines);
   m_pipeline.deinit();
   m_device = nullptr;
 }
 
 void GizmoPass::record(VkCommandBuffer cmd, const Inputs& in) {
-  if(!m_gizmo.shown || !m_lines.buffer || !in.picture || in.extent.width == 0 || in.extent.height == 0)
+  if(!in.picture || in.extent.width == 0 || in.extent.height == 0)
+    return;
+  recordMarkers(cmd, in);
+  recordGizmo(cmd, in);
+}
+
+void GizmoPass::recordMarkers(VkCommandBuffer cmd, const Inputs& in) {
+  if(m_markers.empty() || !m_markerLines.buffer)
+    return;
+  std::vector<shaderio::GizmoLineGpu> lines;
+  const std::vector<MarkerRun>        runs = markerRunsGpu(m_markers, in.ray, in.extent, lines);
+  if(runs.empty())
+    return;  // all of them off the picture
+  uploadLines(cmd, m_markerLines.buffer, lines);
+  pictureToDraw(cmd, in.picture);
+  const VkDescriptorImageInfo pictureInfo{.imageView = in.pictureView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  const VkWriteDescriptorSet  writes[] = {storageImage(kPictureBinding, &pictureInfo)};
+  for(size_t r = 0; r < runs.size(); ++r) {
+    const MarkerRun& run = runs[r];
+    if(r > 0)  // two markers' pixels may overlap: each drawn over the one before
+      nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                             VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    const shaderio::GizmoPush push{.lines = m_markerLines.address + VkDeviceAddress(run.first) * sizeof(shaderio::GizmoLineGpu),
+                                   .origin = run.origin,
+                                   .size   = glm::uvec2(in.extent.width, in.extent.height),
+                                   .count  = std::min(run.count, uint32_t(shaderio::kGizmoMostLines)),
+                                   .pad    = 0};
+    m_pipeline.dispatch(cmd, writes, &push, {run.end.x - run.origin.x, run.end.y - run.origin.y}, uint32_t(shaderio::kGizmoGroupSide));
+  }
+  pictureDrawn(cmd, in.picture);
+}
+
+void GizmoPass::recordGizmo(VkCommandBuffer cmd, const Inputs& in) {
+  if(!m_gizmo.shown || !m_lines.buffer)
     return;
   const std::vector<shaderio::GizmoLineGpu> lines = gizmoLinesGpu(m_gizmo, in.ray, in.extent);
   if(lines.empty())

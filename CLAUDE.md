@@ -229,6 +229,28 @@ the outline on the world's floor (`selection.slang`'s grid and gridOpen, `shader
 behind; the Pose tab's gizmo is drawn after it), off in a smoke run unless `--grid` asks. `--stats`, `--grid` and `--readout u,v`
 show them in a smoke run and log what they say.
 
+A camera prop carries its lens, its orbit (`targetDistance`) and its lock (`doc::PropCamera`), a light prop its light and its
+light-mix group (`doc::PropLight`, its model made of it: `session/session_props.*`'s `lightModel`), read and written over a
+scene file's records field by field as the old app wrote them (`io/scene_props.*`; what this app doesn't read, a light's
+linking, a camera's flash, kept). `Session::lookThrough` (`session/session_cameras.cpp`) has the view look through one:
+the view's moves then move it, a drag one undo step (`endViewGesture`, the viewport's release), unless it is locked (the
+moves refused, said once); its lens is the Camera tab's; the document changing it (an undo, a parent moved) moves the
+view after it, and a turntable's frames go through `showView`, which moves no camera. A scene file's `view.active` is
+looked through as it opens and saved back, its free view kept apart. Cameras and lights show as the old renderer's line
+helpers (`scene/markers.*`: a frustum, a star, a cone, an arrow, a size held on the screen), drawn by the gizmo pass after
+the capture's copy (`GizmoPass::setMarkers`, a dispatch over each marker's pixels); a click within 14 px of one's anchor
+picks its prop on the CPU before the GPU's pick (View › Camera and light markers). What has no model counts in
+`drawnAlike` only through what stands in it, so a camera moved draws no new scene. The Scene tab (`app/scene_panel.*`,
+its list `app/prop_tree.*`) adds, copies (sharing the model and what reshapes it), removes, groups, renames, re-parents by
+drag (each where it stands in the world: `Session::setParent`), aims, isolates (`Session::setIsolated`: drawn alone, not
+an edit nor saved) and treats props as another DAZ kind; the Light tab's
+Lights section and the Scene tab's Light share `app/light_fields.*`. The light mix (`scene::LightMix`, in
+`Surroundings`, a file's `lighting.mix`) scales the sky and the sun in the renderer's path frame (an image's tint in
+`envColor`), and the lamps by group and the glow as the session flattens (`detail::mixLights`, `mixGlow`: a change of
+those draws the scene again). The user's light presets are kept in the settings (`light/presets`, `SavedLightPreset`).
+File › New (`Session::newDocument`) empties the document and puts the stage at its defaults. `--cameras` adds a camera and
+a light in a smoke run, looks through and orbits the camera, locks it, mixes the light and undoes it all.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is

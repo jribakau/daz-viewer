@@ -121,11 +121,14 @@ struct SceneProp {
   /// A light's (the file's `light`): shining down its -Z, a directional light's size from its radius
   /// as the old renderer read it (scene::Light::directionalSize); none for a prop that isn't a light
   std::optional<scene::Light> light;
-  /// A camera's (the file's `camera`): its lens, and how far ahead of it, down its -Z, the point it
-  /// orbits is
+  /// A light's group in the light mix (its `light.group`, scene::LightMix's lamps): 0 to 2
+  uint8_t lightGroup = 0;
+  /// A camera's (the file's `camera`): its lens, how far ahead of it, down its -Z, the point it orbits
+  /// is, and whether looking through it holds it still
   struct Camera {
     scene::Lens lens;
     float       targetDistance                  = 0.0f;  ///< metres
+    bool        locked                          = false;
     bool        operator==(const Camera&) const = default;
   };
   std::optional<Camera> camera;  ///< none for a prop that isn't a camera
@@ -147,6 +150,11 @@ struct SceneFile {
   int subdivision = 0;  ///< how many times its SubD figures are subdivided (the app's Subdivision); 0 when it doesn't say
   /// The view: through the camera prop it looks through, else its free view; none when the file has neither
   std::optional<scene::CameraView> view;
+  /// The camera prop the view looks through (its `view.active`), by its id; empty for the free view
+  std::string activeCamera;
+  /// Its free view (`view.free`), where the view goes back to from the camera it looks through; none
+  /// when it has none
+  std::optional<scene::CameraView> freeView;
   Changes<scene::Look>             look;          ///< the exposure, the tone map and the grade
   Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
   std::vector<std::string>         notes;         ///< what isn't drawn yet, a line each, for the log
@@ -173,7 +181,12 @@ struct SceneSave {
   /// The file as it was read (SceneFile::json) or last written, written over: what this app doesn't
   /// read of it stays as it is. None for a new file.
   std::shared_ptr<const SceneJson> original;
-  scene::Stage                     stage;  ///< the view, the look and the surroundings
+  /// The look, the surroundings and the free view: where the view goes back to from a camera it looks
+  /// through, else the view
+  scene::Stage stage;
+  /// The camera prop the view looks through (`view.active`), by its id among `props`; empty for the
+  /// free view
+  std::string activeCamera;
   /// The look, the surroundings and the view as `original` gives them (as they stood once it was read
   /// or written): a value the same in both isn't written over, so one the file has that this app stood
   /// another in for (a tone map it doesn't draw, a sky) stays as the file had it. None: all of it is
@@ -185,8 +198,9 @@ struct SceneSave {
   /// the n-th record of that id), its visibility and transform written where they differ from the
   /// record's, a DAZ figure's morphs and pose where it says to write them (SceneProp::writesMorphs,
   /// writesPose); one the original hasn't is a new record of its id, kind, name, parent, visibility,
-  /// transform and model file (a figure's morphs and pose too). A record no prop is written over is
-  /// left out.
+  /// transform and model file (a figure's morphs and pose too, a light's light and a camera's lens). A
+  /// record's name, parent, kind, light and camera are written where they differ from it. A record no
+  /// prop is written over is left out.
   std::vector<SceneProp> props;
 };
 

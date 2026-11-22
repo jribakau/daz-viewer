@@ -32,6 +32,16 @@ bool drawn(const Scene& scene, const Prop& prop) {
   return true;
 }
 
+bool standsIn(const Scene& scene, uint32_t id, uint32_t ancestor) {
+  const Prop* at = scene.find(id);
+  for(size_t depth = 0; at && depth <= scene.props.size(); ++depth) {
+    if(at->id == ancestor)
+      return true;
+    at = at->parent == kNoParent ? nullptr : scene.find(at->parent);
+  }
+  return false;
+}
+
 std::shared_ptr<const Scene> withProp(const Scene& scene, const Prop& prop) {
   auto next = std::make_shared<Scene>(scene);
   for(Prop& p : next->props)

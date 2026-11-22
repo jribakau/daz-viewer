@@ -1,0 +1,428 @@
+// What is in the scene, edited through the session: props added, removed, copied, grouped, put in others,
+// renamed and aimed; a light's light and the light mix; File › New
+#include "engine/session/session.hpp"
+
+#include "engine/io/scene_file.hpp"
+
+#include <gtest/gtest.h>
+#include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
+
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <fstream>
+#include <mutex>
+
+using fv::session::Display;
+using fv::session::Session;
+using Json = nlohmann::ordered_json;
+
+namespace {
+
+using namespace std::chrono_literals;
+
+// What the loader and the display hand back for the UI thread, run when the test says
+class UiQueue {
+public:
+  Session::ToUi poster() {
+    return [this](std::function<void()> job) {
+      std::lock_guard lock(m_mutex);
+      m_jobs.push_back(std::move(job));
+      m_posted.notify_all();
+    };
+  }
+  bool runNext(std::chrono::milliseconds timeout = 10s) {
+    std::function<void()> job;
+    {
+      std::unique_lock lock(m_mutex);
+      if(!m_posted.wait_for(lock, timeout, [this] { return !m_jobs.empty(); }))
+        return false;
+      job = std::move(m_jobs.front());
+      m_jobs.pop_front();
+    }
+    job();
+    return true;
+  }
+
+private:
+  std::mutex                        m_mutex;
+  std::condition_variable           m_posted;
+  std::deque<std::function<void()>> m_jobs;
+};
+
+// The viewport, as the session sees it: the scenes it was asked to build and the stages it was sent
+struct FakeDisplay : Display {
+  struct Asked {
+    std::shared_ptr<const fv::scene::RenderScene> scene;
+    fv::scene::Bounds                             bounds;
+    std::function<void(Built)>                    done;
+  };
+  std::vector<Asked>            scenes;
+  std::vector<fv::scene::Stage> stages;
+
+  void setStage(const fv::scene::Stage& stage) override { stages.push_back(stage); }
+  void setFraming(const fv::scene::Framing&) override {}
+  void setScene(std::shared_ptr<const fv::scene::RenderScene> scene, const fv::scene::Bounds& bounds, std::function<void(Built)> done) override {
+    scenes.push_back({std::move(scene), bounds, std::move(done)});
+  }
+  void setEnvironmentImage(std::shared_ptr<const fv::scene::EnvironmentImage>, std::function<void(std::string)>) override {}
+};
+
+// a folder of the test's own: ctest runs each test in a process of its own, side by side
+std::filesystem::path folder() {
+  const std::filesystem::path path = std::filesystem::path(testing::TempDir()) / "fv_session_props"
+                                     / testing::UnitTest::GetInstance()->current_test_info()->name();
+  std::filesystem::create_directories(path);
+  return path;
+}
+
+std::filesystem::path writeText(const std::string& name, const std::string& text) {
+  std::ofstream(folder() / name, std::ios::binary) << text;
+  return folder() / name;
+}
+
+// One triangle, 2 m tall, standing on the floor at x 0 to 1; with an emissive material when `glowing`
+std::filesystem::path writeTriangle(bool glowing = false) {
+  const float positions[] = {0, 0, 0, 1, 0, 0, 0, 2, 0};
+  std::ofstream(folder() / "triangle.bin", std::ios::binary).write(reinterpret_cast<const char*>(positions), sizeof(positions));
+  const std::string material = glowing ? R"(, "materials": [{"emissiveFactor": [1, 1, 1]}])" : "";
+  const std::string uses     = glowing ? R"(, "material": 0)" : "";
+  return writeText(glowing ? "glowing.gltf" : "triangle.gltf",
+                   R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+  "nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0})"
+                       + uses + R"(}]}],
+  "buffers": [{"uri": "triangle.bin", "byteLength": 36}], "bufferViews": [{"buffer": 0, "byteLength": 36}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 2, 0]}])"
+                       + material + "}");
+}
+
+// Has the display build the version on its way and draw it
+void drawNext(FakeDisplay& display, UiQueue& ui) {
+  const size_t asked = display.scenes.size();
+  ASSERT_TRUE(ui.runNext());  // posed and placed: the display is asked to build it
+  ASSERT_EQ(display.scenes.size(), asked + 1);
+  display.scenes.back().done({.triangles = display.scenes.back().scene->placedTriangleCount()});
+  ASSERT_TRUE(ui.runNext());  // built and drawn
+}
+
+// A scene of a group 1 m along X holding the triangle 2 m along Z, and a lamp on its own
+std::filesystem::path writeRig() {
+  const std::string triangle = writeTriangle().generic_string();
+  return writeText("rig.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "group", "name": "Rig", "parent": null, "visible": true, "transform": {"t": [1, 0, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]}},
+    {"id": "p:2", "kind": "model", "name": "Tri", "parent": "p:1", "visible": true,
+     "transform": {"t": [0, 0, 2], "r": [0, 0, 0, 1], "s": [1, 1, 1]}, "source": {"path": ")"
+                                      + triangle + R"(", "rel": null, "format": "gltf"}},
+    {"id": "p:3", "kind": "light", "name": "Lamp", "parent": null, "visible": true,
+     "transform": {"t": [0, 3, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]}, "light": {"type": "point", "intensity": 6, "group": 1}}]})");
+}
+
+// Opens `path` and draws it
+void openAndDraw(Session& session, FakeDisplay& display, UiQueue& ui, const std::filesystem::path& path) {
+  session.open(path);
+  ASSERT_TRUE(ui.runNext());  // read: the document
+  drawNext(display, ui);
+}
+
+uint32_t idOf(const Session& session, const std::string& name) {
+  for(const fv::doc::Prop& prop : session.document().scene->props)
+    if(prop.name == name)
+      return prop.id;
+  return 0;
+}
+
+glm::vec3 worldPlace(const Session& session, uint32_t id) {
+  const fv::doc::Scene& scene = *session.document().scene;
+  return glm::vec3(fv::doc::toWorld(scene, *scene.find(id))[3]);
+}
+
+}  // namespace
+
+TEST(SessionProps, ACameraFromTheViewAndALightAreAddedAsUndoStepsAndSelected) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  openAndDraw(session, display, ui, writeTriangle());
+  const fv::scene::CameraView view = session.document().stage.view;
+
+  const uint32_t camera = session.addCamera();
+  const auto*    added  = session.document().scene->find(camera);
+  ASSERT_TRUE(added && added->camera);
+  EXPECT_EQ(added->kind, fv::doc::Prop::Kind::Camera);
+  EXPECT_EQ(added->kindName, "camera");
+  EXPECT_EQ(added->name, "Camera");
+  EXPECT_EQ(added->camera->lens, view.lens);
+  EXPECT_NEAR(added->camera->targetDistance, glm::distance(view.eye, view.target), 1e-4f);
+  EXPECT_NEAR(glm::distance(worldPlace(session, camera), view.eye), 0.0f, 1e-4f);
+  // looking down its -Z at what the view looks at
+  const glm::mat4 world = fv::doc::toWorld(*session.document().scene, *added);
+  EXPECT_NEAR(glm::distance(-glm::normalize(glm::vec3(world[2])), glm::normalize(view.target - view.eye)), 0.0f, 1e-4f);
+  EXPECT_EQ(session.selected(), camera);
+  EXPECT_EQ(session.history().undoLabel(), "Add Camera");
+  EXPECT_EQ(session.addCamera(), camera + 1);
+  EXPECT_EQ(session.document().scene->find(camera + 1)->name, "Camera 2");
+
+  const uint32_t spot = session.addLight(fv::scene::Light::Type::Spot);
+  const auto*    lamp = session.document().scene->find(spot);
+  ASSERT_TRUE(lamp && lamp->light && lamp->model);
+  EXPECT_EQ(lamp->name, "Spot light");
+  EXPECT_FLOAT_EQ(lamp->light->light.intensity, 20.0f);
+  // a metre and a half above what the view looks at, and a metre toward the eye
+  EXPECT_NEAR(glm::distance(worldPlace(session, spot), view.target + glm::vec3(0, 1.5f, 0) + glm::normalize(view.eye - view.target)),
+              0.0f, 1e-4f);
+  // drawn: its light where it stands, shining at the view's target
+  drawNext(display, ui);
+  const auto& lights = display.scenes.back().scene->lights;
+  ASSERT_EQ(lights.size(), 1u);
+  EXPECT_EQ(lights[0].light.type, fv::scene::Light::Type::Spot);
+  EXPECT_NEAR(glm::dot(lights[0].direction, glm::normalize(view.target - lights[0].position)), 1.0f, 1e-4f);
+  const uint32_t sun = session.addLight(fv::scene::Light::Type::Directional);
+  EXPECT_FLOAT_EQ(session.document().scene->find(sun)->light->light.intensity, 3.0f);
+
+  session.undo();
+  session.undo();
+  EXPECT_FALSE(session.document().scene->find(spot));
+}
+
+TEST(SessionProps, WhatStoodInARemovedPropStaysWhereItIsAndAnUndoBringsItBack) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t  rig = idOf(session, "Rig"), tri = idOf(session, "Tri");
+  const glm::vec3 at = worldPlace(session, tri);
+  EXPECT_EQ(at, glm::vec3(1, 0, 2));
+  const auto before = session.document().scene;
+
+  session.setSelected(rig);
+  session.removeProps({rig});
+  EXPECT_FALSE(session.document().scene->find(rig));
+  EXPECT_EQ(session.document().scene->find(tri)->parent, fv::doc::kNoParent);
+  EXPECT_NEAR(glm::distance(worldPlace(session, tri), at), 0.0f, 1e-5f);
+  EXPECT_EQ(session.selected(), 0u);  // it went with its prop
+  EXPECT_EQ(session.history().undoLabel(), "Remove Rig");
+  session.undo();
+  EXPECT_EQ(session.document().scene, before);
+
+  // several at once, one step
+  session.removeProps({rig, tri, idOf(session, "Lamp")});
+  EXPECT_TRUE(session.document().scene->props.empty());
+  EXPECT_EQ(session.history().undoLabel(), "Remove 3 props");
+}
+
+TEST(SessionProps, ACopySharesItsModelAndAGroupsHoldsCopiesOfWhatStandsInIt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t rig = idOf(session, "Rig"), tri = idOf(session, "Tri");
+  // the group and what stands in it chosen: the group copied once, its copy holding the triangle's
+  const std::vector<uint32_t> copies = session.duplicateProps({tri, rig});
+  ASSERT_EQ(copies.size(), 1u);
+  const fv::doc::Scene& scene = *session.document().scene;
+  ASSERT_EQ(scene.props.size(), 5u);
+  const fv::doc::Prop& rig2 = *scene.find(copies[0]);
+  EXPECT_EQ(rig2.name, "Rig 2");
+  EXPECT_TRUE(rig2.fileId.empty());  // a record of its own in the file
+  const fv::doc::Prop& tri2 = scene.props.back();
+  EXPECT_EQ(tri2.name, "Tri 2");
+  EXPECT_EQ(tri2.parent, rig2.id);
+  EXPECT_EQ(tri2.model, scene.find(tri)->model);
+  EXPECT_EQ(session.selected(), rig2.id);
+  EXPECT_EQ(session.history().undoLabel(), "Duplicate Rig");
+  // drawn twice where the first is
+  drawNext(display, ui);
+  EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 2u);
+}
+
+TEST(SessionProps, AGroupStandsUnderWhatItHoldsAndUngroupingLeavesItWhereItWas) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t tri = idOf(session, "Tri"), lamp = idOf(session, "Lamp");
+  // the triangle out of its group first, then a group of it: at its bottom middle as drawn
+  session.setParent({tri}, fv::doc::kNoParent);
+  EXPECT_EQ(session.history().undoLabel(), "Take Tri out to the world");
+  EXPECT_NEAR(glm::distance(worldPlace(session, tri), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
+  const uint32_t group = session.addGroup({tri, lamp});
+  EXPECT_EQ(session.history().undoLabel(), "Group 2 props");
+  EXPECT_EQ(session.document().scene->find(group)->name, "Group");
+  EXPECT_NEAR(glm::distance(worldPlace(session, group), glm::vec3(1.5f, 0.0f, 2.0f)), 0.0f, 1e-5f);
+  EXPECT_EQ(session.document().scene->find(tri)->parent, group);
+  EXPECT_NEAR(glm::distance(worldPlace(session, tri), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
+  EXPECT_NEAR(glm::distance(worldPlace(session, lamp), glm::vec3(0, 3, 0)), 0.0f, 1e-5f);
+  EXPECT_EQ(session.selected(), group);
+
+  session.ungroup(group);
+  EXPECT_FALSE(session.document().scene->find(group));
+  EXPECT_EQ(session.document().scene->find(tri)->parent, fv::doc::kNoParent);
+  EXPECT_NEAR(glm::distance(worldPlace(session, tri), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
+  EXPECT_EQ(session.history().undoLabel(), "Ungroup Group");
+}
+
+TEST(SessionProps, APropIsntPutInWhatStandsInItAndIsRenamedAndShownAsOneStep) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t rig = idOf(session, "Rig"), tri = idOf(session, "Tri"), lamp = idOf(session, "Lamp");
+  const auto     before = session.document().scene;
+  session.setParent({rig}, tri);  // a loop
+  session.setParent({rig}, rig);
+  EXPECT_EQ(session.document().scene, before);
+  session.setParent({lamp}, tri);
+  EXPECT_EQ(session.history().undoLabel(), "Put Lamp in Tri");
+  EXPECT_NEAR(glm::distance(worldPlace(session, lamp), glm::vec3(0, 3, 0)), 0.0f, 1e-5f);
+
+  session.renameProp(tri, "  Wedge ");
+  EXPECT_EQ(session.document().scene->find(tri)->name, "Wedge");
+  session.renameProp(tri, "   ");
+  EXPECT_EQ(session.document().scene->find(tri)->name, "Wedge");
+
+  session.setShown(std::vector<uint32_t>{rig, lamp}, false);
+  EXPECT_FALSE(session.document().scene->find(rig)->shown);
+  EXPECT_FALSE(session.document().scene->find(lamp)->shown);
+  EXPECT_EQ(session.history().undoLabel(), "Hide 2 props");
+}
+
+TEST(SessionProps, ALightAimedAndEditedIsMadeAgainItsDragOneStep) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t lamp = idOf(session, "Lamp"), tri = idOf(session, "Tri");
+  session.aimAt(lamp, tri);
+  EXPECT_EQ(session.history().undoLabel(), "Aim Lamp at Tri");
+  const glm::mat4 world = fv::doc::toWorld(*session.document().scene, *session.document().scene->find(lamp));
+  // its -Z at the triangle's middle, as drawn
+  const glm::vec3 middle(1.5f, 1.0f, 2.0f);
+  EXPECT_NEAR(glm::dot(-glm::normalize(glm::vec3(world[2])), glm::normalize(middle - glm::vec3(0, 3, 0))), 1.0f, 1e-5f);
+
+  fv::doc::PropLight light = *session.document().scene->find(lamp)->light;
+  EXPECT_EQ(light.group, 1);
+  for(float intensity : {10.0f, 12.0f, 14.0f}) {
+    light.light.intensity = intensity;
+    session.setLight(lamp, light);
+  }
+  EXPECT_FLOAT_EQ(session.document().scene->find(lamp)->model->lights[0].light.intensity, 14.0f);
+  session.undo();  // the drag
+  EXPECT_FLOAT_EQ(session.document().scene->find(lamp)->light->light.intensity, 6.0f);
+  session.undo();  // the aim
+  EXPECT_FALSE(session.history().canUndo());
+}
+
+TEST(SessionProps, TheLightMixScalesTheLampsByTheirGroupAndTheGlowAndIsDrawnAgain) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  session.addModel(writeTriangle(true));
+  ASSERT_TRUE(ui.runNext());  // read: an undo step
+  EXPECT_EQ(session.history().undoLabel(), "Add glowing.gltf");
+  drawNext(display, ui);
+  const auto glowOf = [&] {
+    for(const auto& material : display.scenes.back().scene->materials)
+      if(material.emits())
+        return material.emissive.x;
+    return 0.0f;
+  };
+  EXPECT_FLOAT_EQ(glowOf(), 1.0f);
+  EXPECT_FLOAT_EQ(display.scenes.back().scene->lights[0].light.intensity, 6.0f);
+
+  using Group                           = fv::scene::LightMix::Group;
+  fv::scene::Surroundings surroundings  = session.document().stage.surroundings;
+  surroundings.mix[Group::Lamps2].stops = 1.0f;  // the lamp's group
+  surroundings.mix[Group::Lamps].stops  = 3.0f;  // not its group
+  surroundings.mix[Group::Glow].tint    = glm::vec3(0.5f, 0.25f, 1.0f);
+  session.setSurroundings(surroundings);  // the scene drawn again with it
+  drawNext(display, ui);
+  EXPECT_FLOAT_EQ(display.scenes.back().scene->lights[0].light.intensity, 12.0f);
+  EXPECT_FLOAT_EQ(glowOf(), 0.5f);
+  // the sky and the sun are the renderer's: no scene drawn again for them
+  const size_t drawn              = display.scenes.size();
+  surroundings.mix[Group::Sun].on = false;
+  session.setSurroundings(surroundings);
+  EXPECT_FALSE(ui.runNext(100ms));
+  EXPECT_EQ(display.scenes.size(), drawn);
+  EXPECT_FALSE(display.stages.back().surroundings.mix[Group::Sun].on);
+}
+
+TEST(SessionProps, ASaveWritesTheLightsTheCamerasAndTheGroupsAsTheOldAppDid) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t     lamp  = idOf(session, "Lamp");
+  fv::doc::PropLight light = *session.document().scene->find(lamp)->light;
+  light.light.color        = glm::vec3(1.0f, 0.0f, 0.0f);
+  session.setLight(lamp, light);
+  session.renameProp(idOf(session, "Rig"), "Stand");
+  session.addCamera();
+  const std::filesystem::path path = folder() / "rig saved.fvscene";
+  ASSERT_EQ(session.save(path), "");
+  std::ifstream in(path, std::ios::binary);
+  const Json    file = Json::parse(in);
+  EXPECT_EQ(file["props"][0]["name"], "Stand");
+  EXPECT_EQ(file["props"][2]["light"]["color"], "#ff0000");
+  EXPECT_EQ(file["props"][2]["light"]["group"], 1);
+  EXPECT_EQ(file["props"][3]["kind"], "camera");
+  EXPECT_TRUE(file["props"][3]["camera"].contains("targetDistance"));
+
+  const fv::io::SceneFile again = fv::io::readSceneFile(path);
+  ASSERT_TRUE(again.ok()) << again.error;
+  ASSERT_EQ(again.props.size(), 4u);
+  EXPECT_EQ(again.props[2].light->color, glm::vec3(1, 0, 0));
+  EXPECT_EQ(again.props[3].camera->lens, session.document().stage.view.lens);
+}
+
+TEST(SessionProps, AnIsolatedPropAndWhatStandsInItAreDrawnAloneUntilItGoes) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t rig = idOf(session, "Rig"), lamp = idOf(session, "Lamp");
+  session.setIsolated({lamp});
+  EXPECT_FALSE(session.history().canUndo());  // not an edit
+  drawNext(display, ui);
+  EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 0u);
+  EXPECT_EQ(display.scenes.back().scene->lights.size(), 1u);
+  session.setIsolated({rig});  // the group, and the triangle in it
+  drawNext(display, ui);
+  EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 1u);
+  EXPECT_TRUE(display.scenes.back().scene->lights.empty());
+  // gone, everything is drawn again
+  session.removeProps({rig});
+  drawNext(display, ui);
+  EXPECT_TRUE(session.isolated().empty());
+  EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 1u);
+  EXPECT_EQ(display.scenes.back().scene->lights.size(), 1u);
+}
+
+TEST(SessionProps, ANewDocumentIsEmptyItsStageAtItsDefaults) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  openAndDraw(session, display, ui, writeRig());
+  fv::scene::Look look;
+  look.exposure = 3.0f;
+  session.setLook(look);
+  fv::scene::Lens lens;
+  lens.focalLengthMm = 85.0f;
+  session.setLens(lens);
+
+  session.newDocument();
+  EXPECT_TRUE(session.document().scene->props.empty());
+  EXPECT_FALSE(session.history().canUndo());
+  EXPECT_FALSE(session.modified());
+  EXPECT_TRUE(session.scenePath().empty());
+  EXPECT_EQ(session.document().stage.look, fv::scene::Look{});
+  EXPECT_EQ(session.document().stage.surroundings, fv::scene::Surroundings{});
+  EXPECT_EQ(session.document().stage.view.lens, fv::scene::Lens{});
+  // the empty stage drawn, and framed
+  drawNext(display, ui);
+  EXPECT_NEAR(session.document().stage.view.target.y, 0.9f, 1e-5f);
+}

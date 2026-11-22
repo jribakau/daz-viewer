@@ -914,8 +914,14 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
   // an image to light with: the studio's, or one loaded (none yet: dark, as Source::None)
   const bool            hasImage = env.source == Source::Studio || (env.source == Source::Image && m_image);
   const EnvironmentMap& image    = environmentMap();
-  const glm::vec3       plain    = env.source == Source::Plain ? env.plainColor : glm::vec3(0.0f);
-  const float           blur =
+  // the light mix's sky and sun (the scene's own lights and glow are mixed as it is flattened): an
+  // image's tint the shader takes from envColor, a plain colour's here
+  const scene::LightMix& mix     = m_stage.surroundings.mix;
+  const glm::vec3        sky     = mix[scene::LightMix::Group::Sky].gain();
+  const float            skyUp   = std::max({sky.x, sky.y, sky.z});
+  const glm::vec3        skyTint = skyUp > 0.0f ? sky / skyUp : glm::vec3(0.0f);
+  const glm::vec3 plain = env.source == Source::Plain ? env.plainColor * skyTint : hasImage ? skyTint : glm::vec3(0.0f);
+  const float     blur =
       env.background == Background::Blurred && hasImage ? environmentBlur(env.blur, image.width(), image.height()) : 0.0f;
   // the ground: at the scene's lowest point, fading out over `fade` scene radii about its centre; with
   // no scene, at 0 and endless, as the app's empty stage
@@ -938,7 +944,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .ground          = glm::vec4(height, centre.x, centre.z, fadeRadius),
       .groundColor     = glm::vec4(ground.color, hasGround ? 1.0f : 0.0f),
       .toSun           = glm::vec4(sun.direction(), oneMinusCos),
-      .sunIrradiance   = glm::vec4(sun.intensity * sun.color, sun.on ? 1.0f : 0.0f),
+      .sunIrradiance = glm::vec4(sun.intensity * sun.color * mix[scene::LightMix::Group::Sun].gain(), sun.on ? 1.0f : 0.0f),
       .prevEye         = glm::vec4(ray.eye, 1.0f),  // no motion, unless a DLSS frame says otherwise
       .prevForward     = glm::vec4(ray.forward, 0.0f),
       .prevRight       = glm::vec4(ray.right, 0.0f),
@@ -946,7 +952,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .parts           = hasScene ? m_scene->partTable() : 0,  // nothing is hit without one
       .materials       = hasScene ? m_scene->materials() : 0,
       .size            = glm::uvec2(extent.width, extent.height),
-      .envIntensity    = env.intensity,
+      .envIntensity    = env.intensity * skyUp,
       .envBlur         = blur,
       .groundRoughness = ground.roughness,
       .maxBounces      = m_settings.maxBounces,

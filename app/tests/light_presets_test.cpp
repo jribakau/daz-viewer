@@ -40,8 +40,35 @@ const LightPreset& named(const char* label) {
 }
 }  // namespace
 
-TEST(LightPresets, TheFirstIsHowTheLightStarts) {
-  EXPECT_TRUE(presets().front().lights(Surroundings{}));
+TEST(LightPresets, TheStudioIsHowTheLightStartsAndEachIsInAGroup) {
+  EXPECT_TRUE(named("Studio").lights(Surroundings{}));
+  for(const LightPreset& preset : presets())
+    EXPECT_TRUE(preset.group == "Outdoor" || preset.group == "Studio" || preset.group == "Checks") << preset.label.toStdString();
+  // in the old app's order of them
+  EXPECT_EQ(presets().front().group, "Outdoor");
+  EXPECT_EQ(presets().back().group, "Checks");
+}
+
+TEST(LightPresets, TheUsersOwnAreKeptAndReadBackAndOneOfTheSameNameReplaced) {
+  using fv::app::SavedLightPreset;
+  SavedLightPreset mine{.name = "Evening", .environment = named("Overcast").environment, .sun = named("Rembrandt").sun};
+  mine.environment.rotationDeg = 42.0f;
+  const SavedLightPreset other{.name = "Night", .environment = named("Moonlight").environment, .sun = named("Moonlight").sun};
+  const auto kept = fv::app::writeSavedPresets({mine, other});
+  EXPECT_EQ(fv::app::readSavedPresets(kept), (std::vector{mine, other}));
+  // one of the same name, in any case, goes in its place
+  SavedLightPreset again = mine;
+  again.name             = "evening";
+  again.sun.on           = false;
+  const auto replaced    = fv::app::withSaved({mine, other}, again);
+  ASSERT_EQ(replaced.size(), 2u);
+  EXPECT_FALSE(replaced[0].sun.on);
+  EXPECT_EQ(fv::app::withSaved({mine}, other).size(), 2u);
+  // what can't be read is left out
+  EXPECT_TRUE(fv::app::readSavedPresets("not json").empty());
+  EXPECT_EQ(fv::app::readSavedPresets(R"([{"name": " "}, {"name": "Bare"}])").size(), 1u);
+  // and a saved one is put on as a preset is
+  EXPECT_TRUE(mine.preset().lights(mine.preset().on({})));
 }
 
 TEST(LightPresets, OnePutOnIsTheOnlyOneThatLightsTheSceneAndTheGroundStays) {

@@ -132,7 +132,9 @@ TEST(SceneFile, OtherSourcesAndGroundsAreReadOrStoodInForWithANote) {
   EXPECT_EQ(plainLight.environment.backgroundColor, glm::vec3(0.0f));
   EXPECT_FALSE(plainLight.sun.on);
   EXPECT_EQ(plainLight.ground.mode, Ground::Mode::Off);
-  EXPECT_TRUE(hasNote(plain, "light mix"));
+  // the light mix is drawn: read, not noted
+  EXPECT_FLOAT_EQ(plainLight.mix[fv::scene::LightMix::Group::Lamps].stops, 1.0f);
+  EXPECT_FALSE(hasNote(plain, "light mix"));
 
   const auto sky = readSceneFile(writeFile("sky.fvscene", R"({"version": 3,
   "lighting": {"envSource": "sky", "sunColor": "fff4e6", "sunElevation": 120, "background": "stars",
