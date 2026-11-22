@@ -68,6 +68,11 @@ int main(int argc, char* argv[]) {
                                           "<file> on its first DAZ figure as the Library does (where it lands), then set a "
                                           "value of its first surface and undo it, each said in the log.",
                                           "file");
+  const QCommandLineOption wear("wear",
+                                "Once the scene opened is drawn, show the Wardrobe tab and put the DAZ content library's "
+                                "file at library path <file> (clothing, shoes, a hair) on its first DAZ figure as the "
+                                "Library does, then hide it, undo that, take it off and undo that, each said in the log.",
+                                "file");
   const QCommandLineOption library("library",
                                    "Show the Library, in an unattended run too (which hides it): it indexes the content "
                                    "library and draws its cards.");
@@ -101,7 +106,7 @@ int main(int argc, char* argv[]) {
                                          .arg(kSmokeTurntableFrames),
                                      "folder");
   parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial, pose,
-                     materialPreset, exportGlb, stats, grid, readout, turntable});
+                     materialPreset, wear, exportGlb, stats, grid, readout, turntable});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -191,6 +196,8 @@ int main(int argc, char* argv[]) {
       window.turntable().startWhenDrawn(parser.value(turntable), kSmokeTurntableFrames);
     if(parser.isSet(materialPreset))
       window.putMaterialPresetWhenDrawn(parser.value(materialPreset));
+    if(parser.isSet(wear))
+      window.wearWhenDrawn(parser.value(wear));
     for(const QString& file : parser.values(addDaz))
       window.addDazAsset(file);
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {

@@ -140,6 +140,7 @@ public:
       Open,         ///< a scene file opened, or a prop of it read
       ShapePreset,  ///< a shape preset put on a figure (applyShapePreset)
       PosePreset,   ///< a pose preset put on a figure (applyPosePreset)
+      Wardrobe,     ///< something put on a figure or taken off (putOn)
     };
     About       about = About::Open;  ///< what it is about
     std::string text;                 ///< what to say, a sentence
@@ -382,6 +383,27 @@ public:
   /// Whether prop `id`'s materials are being made again
   bool restyling(uint32_t id) const;
 
+  // ---- what a DAZ figure wears (session_wardrobe.cpp)
+  /// Puts the DAZ file at library path `file` (UTF-8: clothing, shoes, a hair, an accessory) on figure
+  /// `id` without reading the figure again (daz::wearItems: read on the restyler, fitted to its shape and
+  /// pose), then a new version, an undo step; what it wore of the same garment goes off with it. A file
+  /// it wears already is taken off instead (a second click took it off in the old app). What it did is
+  /// a notice; why it couldn't, an error.
+  void putOn(uint32_t id, const std::string& file);
+  /// Takes figure `id`'s items `keys` (daz::EditableFigure::Item::key) off, their own dials, colours and
+  /// surfaces' edits going with them: an undo step, made on the restyler
+  void takeOffItems(uint32_t id, std::vector<std::string> keys);
+  /// Shows or hides figure `id`'s items `keys`, which it keeps on: an undo step
+  void setItemsShown(uint32_t id, const std::vector<std::string>& keys, bool shown);
+  /// Puts the material preset `file` (a library path: a hair's colour, a garment's) on figure `id`'s items
+  /// `keys` as their colour, over each as it came; "" their own. Its materials are made again (restyle),
+  /// then an undo step.
+  void setItemColor(uint32_t id, std::vector<std::string> keys, std::string file);
+  /// The keys of the items of figure `id` the file at library path `file` put on; none when it wears none
+  std::vector<std::string> itemsFrom(uint32_t id, const std::string& file) const;
+  /// Whether something is being put on or taken off figure `id`
+  bool dressing(uint32_t id) const;
+
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
   std::vector<std::string> takeErrors() { return std::exchange(m_errors, {}); }
@@ -440,13 +462,16 @@ private:
   /// Reads, on the loader, each prop the document draws that wasn't read when it was opened
   void readUnread();
   /// Prop `id` is read: its model (and pose; its materials as its file has them; a DAZ figure's editable
-  /// figure and shape) into every version that has it without one
+  /// figure and shape, what it wears that its file hides and what it couldn't put on) into every
+  /// version that has it without one
   void takeModel(uint32_t                                   id,
                  std::shared_ptr<const scene::Model>        model,
                  scene::NodePose                            pose,
                  std::shared_ptr<const doc::PropMaterials>  materials,
-                 std::shared_ptr<const daz::EditableFigure> figure = {},
-                 std::shared_ptr<const daz::Shape>          shape  = {});
+                 std::shared_ptr<const daz::EditableFigure> figure      = {},
+                 std::shared_ptr<const daz::Shape>          shape       = {},
+                 std::vector<std::string>                   hiddenItems = {},
+                 std::vector<std::string>                   unworn      = {});
   /// Reshapes, on the shaper, each DAZ figure the document draws whose model is behind its dials,
   /// unless one is on its way already
   void reshapeStale();
@@ -603,11 +628,17 @@ private:
     std::weak_ptr<const daz::EditableFigure> figure;
     std::shared_ptr<daz::MaterialSource>     source;
   };
-  std::map<uint32_t, Source> m_materialSources;
-  std::deque<Restyle>        m_restyles;
-  bool                       m_restyleUnderWay = false;
+  std::map<uint32_t, std::vector<Source>> m_materialSources;  // each figure a prop has been (a wear makes another)
+  std::deque<Restyle>                     m_restyles;
+  bool                                    m_restyleUnderWay = false;
   // stops the restyles of a document left: once another is in its place, not when an open starts
   std::stop_source m_restyleStop;
+  // what is put on a figure or taken off (session_wardrobe.cpp), one at a time on the restyler
+  struct Dressing;
+  std::deque<std::shared_ptr<Dressing>> m_dressings;
+  bool                                  m_dressingUnderWay = false;
+  /// Makes the next wear or take-off asked for, unless one is under way
+  void startDressing();
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
   // their own, so a slider's drag doesn't wait behind one either; and a click's bone is looked for on

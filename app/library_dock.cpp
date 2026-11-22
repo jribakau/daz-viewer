@@ -45,7 +45,11 @@ QString textOf(const std::string& utf8) {
 
 // Whether a file of `kind` is put on a figure (a shape preset on the Morphs tab's, a pose on the Pose tab's)
 bool goesOnFigure(library::Kind kind) {
-  return kind == library::Kind::Shape || kind == library::Kind::Pose;
+  return kind == library::Kind::Shape || kind == library::Kind::Pose || kind == library::Kind::Wardrobe
+         || kind == library::Kind::Hair;
+}
+bool isWorn(library::Kind kind) {
+  return kind == library::Kind::Wardrobe || kind == library::Kind::Hair;
 }
 
 QString kindText(library::Kind kind) {
@@ -238,6 +242,11 @@ void LibraryDock::startIndex() {
   });
 }
 
+void LibraryDock::requestIndex() {
+  if(!m_started)
+    startIndex();
+}
+
 void LibraryDock::takeIndex(std::shared_ptr<const library::Index> index) {
   m_indexing = false;
   m_rescan->setEnabled(true);
@@ -250,6 +259,8 @@ void LibraryDock::takeIndex(std::shared_ptr<const library::Index> index) {
     m_product = found == index->products.end() ? library::kNoProduct : uint32_t(found - index->products.begin());
   }
   m_index = std::move(index);
+  if(m_indexListener)
+    m_indexListener(m_index);
   m_search->setPlaceholderText(tr("Search %L1 products, %L2 files").arg(m_index->products.size()).arg(m_index->files.size()));
   const library::Index::Stats& stats = m_index->stats;
   m_status->setToolTip(tr("Indexed in %1 s: %L2 folders, %L3 product manifests and %L4 files no manifest describes; %L5 and %L6 "
@@ -387,11 +398,15 @@ void LibraryDock::showSelection() {
   }
   const bool adds  = library::addsToScene(file.kind);
   const bool shape = goesOnFigure(file.kind);  // put on the selected figure
+  const bool off   = isWorn(file.kind) && m_worn && m_worn(file.path);
   m_add->setEnabled(adds || shape);
-  m_add->setText(shape ? tr("Put on figure") : tr("Add to scene"));
-  m_add->setToolTip(adds  ? tr("Add %1 to the scene, at its middle (or double-click it)").arg(textOf(file.name)) :
+  m_add->setText(off ? tr("Take off figure") : shape ? tr("Put on figure") : tr("Add to scene"));
+  m_add->setToolTip(adds ? tr("Add %1 to the scene, at its middle (or double-click it)").arg(textOf(file.name)) :
+                    off ? tr("Take %1 off the figure the Wardrobe tab dresses (or double-click it)").arg(textOf(file.name)) :
                     shape ? tr("Put %1 on the figure the %2 tab edits (or double-click it)")
-                                .arg(textOf(file.name), file.kind == library::Kind::Pose ? tr("Pose") : tr("Morphs")) :
+                                .arg(textOf(file.name), file.kind == library::Kind::Pose ? tr("Pose") :
+                                                        isWorn(file.kind)                ? tr("Wardrobe") :
+                                                                                           tr("Morphs")) :
                             tr("%1 goes on a figure: the Library can't put it on one yet").arg(textOf(file.name)));
 }
 
@@ -416,7 +431,9 @@ void LibraryDock::cardMenu(QListView* view, const QPoint& at) {
   } else {
     const library::File& file  = m_index->files[model->at(card.row())];
     const bool           shape = goesOnFigure(file.kind);
+    const bool           off   = isWorn(file.kind) && m_worn && m_worn(file.path);
     QAction*             adder = menu.addAction(putsOn(file.kind) ? tr("Put on") :
+                                                off               ? tr("Take off figure") :
                                                 shape             ? tr("Put on figure") :
                                                                     tr("Add to scene"),
                                                 this, [this] { addSelected(); });
@@ -446,9 +463,12 @@ void LibraryDock::addSelected() {
         tr("%1 is %2: it goes on a figure, which the Library can't do yet").arg(textOf(file.name), kindText(file.kind).toLower()));
     return;
   }
+  const bool off = isWorn(file.kind) && m_worn && m_worn(file.path);
   m_addToScene(file.path, file.kind);
-  m_status->setText(shape ? tr("Putting %1 on the figure...").arg(textOf(file.name)) :
+  m_status->setText(off   ? tr("Taking %1 off the figure...").arg(textOf(file.name)) :
+                    shape ? tr("Putting %1 on the figure...").arg(textOf(file.name)) :
                             tr("Adding %1 to the scene...").arg(textOf(file.name)));
+  showSelection();
 }
 
 }  // namespace fv::app

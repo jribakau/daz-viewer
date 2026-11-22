@@ -384,7 +384,8 @@ TEST(DazEditable, LeylaIsReshapedFastEnoughToFollowASlider) {
   const fv::io::SceneProp& prop = scene.props.front();
   AssetRequest request{.asset = prop.asset, .morphs = prop.morphs, .choices = prop.choices, .edits = prop.materials};
   for(const auto& worn : prop.worn)
-    request.worn.push_back({.asset = worn.asset, .color = worn.color});
+    request.worn.push_back(
+        {.asset = worn.asset, .color = worn.color.value_or(""), .key = worn.key, .label = worn.label, .id = worn.id});
   for(const auto& value : prop.pose)
     request.pose.push_back(
         {.bone = value.bone, .motion = fv::daz::Motion(value.kind), .axis = value.axis, .value = value.value});

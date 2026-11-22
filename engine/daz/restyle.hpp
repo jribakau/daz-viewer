@@ -113,6 +113,9 @@ public:
   /// Of `notes` (what a load or a restyle couldn't make), those it hasn't been given before, each
   /// remembered now: what a change brought, not what was so before it
   std::vector<std::string> unheard(std::span<const std::string> notes);
+  /// What a figure's materials are made from once it wears other things (`base` and `areas` its
+  /// surfaces and theirs now): the images this one and `also` hold, and the notes they were given, kept
+  std::shared_ptr<MaterialSource> with(std::vector<Surface> base, std::vector<double> areas, const MaterialSource* also = nullptr) const;
 
 private:
   std::vector<Surface>                                  m_base;
@@ -126,8 +129,8 @@ private:
 /// Each surface's key as its material's is: scene::nameKeys of their names
 std::vector<std::string> surfaceKeys(std::span<const Surface> surfaces);
 
-/// Lays a figure's choices over `surfaces`, which are as it came (MaterialSource::base): its presets in
-/// order, then the skin chosen on its skin and the eyes on its eyes (each first back to `surfaces`' own,
+/// Lays a figure's choices over `surfaces`, which are as it came (MaterialSource::base): each worn item's
+/// colour on that item's surfaces (Surface::worn), the item selected; its presets in order, then the skin chosen on its skin and the eyes on its eyes (each first back to `surfaces`' own,
 /// so nothing of what was chosen before stays; "" the character's own), the makeup on its skin, the
 /// presets laid over them, the tattoos shown on its skin, and each surface's shader preset and its
 /// options, whatever shader it is; then the maps `edits` (one a surface, or none) swap (isMapEdit).

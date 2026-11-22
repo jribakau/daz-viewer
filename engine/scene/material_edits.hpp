@@ -222,9 +222,10 @@ struct MaterialSet {
 };
 
 /// The material presets chosen for a DAZ figure from the content library, by library path, in the order
-/// they go on over its own (a scene file's materialPresets, skin, eyes, makeup, materialPresetsOver,
-/// tattoos and shaders): the presets, then the skin on its skin, the eyes on its eyes and the makeup on
-/// its skin, then those laid over them, the tattoos, and each surface's shader
+/// they go on over its own (a scene file's worn items' colours, materialPresets, skin, eyes, makeup,
+/// materialPresetsOver, tattoos and shaders): its worn items' colours, the presets, then the skin on its
+/// skin, the eyes on its eyes and the makeup on its skin, then those laid over them, the tattoos, and
+/// each surface's shader
 struct MaterialChoices {
   /// A layered image laid over the skin (a tattoo), shown or not, at an opacity (not drawn yet)
   struct Tattoo {
@@ -247,9 +248,14 @@ struct MaterialChoices {
   std::vector<std::string>   presetsOver;  ///< laid over the skin and eyes chosen (a lip colour), which stay chosen
   std::vector<Tattoo>        tattoos;      ///< bottom up
   std::vector<std::pair<std::string, Shader>> shaders;  ///< by the key of the material it is on (materialKeys)
+  /// The colour preset chosen for each worn item (a scene file's worn `color`), by the item's key
+  /// (daz::EditableFigure::Item::key): a library path laid over its surfaces as it came, before the
+  /// presets above; "" its own (the file's null). An item not listed is as it was worn.
+  std::vector<std::pair<std::string, std::string>> colors;
 
   bool empty() const {
-    return presets.empty() && !skin && !eyes && !makeup && presetsOver.empty() && tattoos.empty() && shaders.empty();
+    return presets.empty() && !skin && !eyes && !makeup && presetsOver.empty() && tattoos.empty() && shaders.empty()
+           && colors.empty();
   }
   bool operator==(const MaterialChoices&) const = default;
 };

@@ -28,7 +28,9 @@ qt_add_executable(figure_viewer WIN32
   thumbnails.cpp thumbnails.hpp
   turntable.cpp turntable.hpp
   viewport_overlays.cpp viewport_overlays.hpp
-  viewport_widget.cpp viewport_widget.hpp)
+  viewport_widget.cpp viewport_widget.hpp
+  wardrobe_list.cpp wardrobe_list.hpp
+  wardrobe_panel.cpp wardrobe_panel.hpp)
 fv_target_defaults(figure_viewer)
 target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_daz fv_io fv_library fv_render fv_session)
 
@@ -50,10 +52,11 @@ add_custom_command(TARGET figure_viewer POST_BUILD
 fv_test(app
   SOURCES tests/click_test.cpp tests/controls_test.cpp tests/library_images_test.cpp tests/light_presets_test.cpp tests/material_values_test.cpp
     tests/model_exporter_test.cpp tests/morph_list_test.cpp tests/pose_bones_test.cpp tests/pose_list_test.cpp tests/readout_text_test.cpp
+    tests/wardrobe_list_test.cpp
     click.hpp controls.cpp controls.hpp
     folders.cpp folders.hpp library_images.cpp library_images.hpp light_presets.cpp light_presets.hpp material_values.cpp material_values.hpp
     model_exporter.cpp model_exporter.hpp morph_list.cpp morph_list.hpp pose_bones.cpp pose_bones.hpp pose_list.cpp pose_list.hpp
-    readout_text.cpp readout_text.hpp
+    readout_text.cpp readout_text.hpp wardrobe_list.cpp wardrobe_list.hpp
   DEPS Qt6::Widgets fv_core fv_daz fv_doc fv_io fv_scene fv_session nvpro2::nvutils)
 if(TARGET fv_app_tests)
   target_include_directories(fv_app_tests PRIVATE "${CMAKE_SOURCE_DIR}")

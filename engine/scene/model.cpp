@@ -232,6 +232,7 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
   const float worldScale = std::cbrt(std::abs(glm::determinant(glm::mat3(toWorld))));
   into.vertices.resize(vertexBase + model.vertices.size());
   // strand hair that settles, posed into the world by its skin: its cage, posed, kept for the renderer
+  const auto hidden  = [&](size_t set) { return std::ranges::binary_search(options.hidden, uint32_t(set)); };
   const auto settles = [&](const ModelVertices& set) {
     return options.settleStrands && set.strands && set.skin && set.strands->settles();
   };
@@ -245,13 +246,13 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
     if(set.subdivision)
       out = refine(*set.subdivision, out.positions, set.detail.get(), set.skin ? worldScale : 1.0f);
     if(set.strands) {
-      if(settles(set))
+      if(settles(set) && !hidden(i))
         cages[i] = out.positions;
       out = expandStrands(*set.strands, out.positions);
     }
   });
   for(size_t i = 0; i < model.vertices.size(); ++i)
-    if(settles(model.vertices[i]))
+    if(settles(model.vertices[i]) && !hidden(i))
       into.settling.push_back(
           {.vertices = vertexBase + uint32_t(i), .strands = model.vertices[i].strands, .cage = std::move(cages[i])});
 
@@ -275,6 +276,8 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
   for(const Part& part : model.parts)
     into.parts.push_back({.vertices = vertexBase + part.vertices, .indices = part.indices, .material = materialBase + part.material});
   for(const NodePlacement& placement : model.placements) {
+    if(hidden(model.parts[placement.part].vertices))
+      continue;
     const bool skinned = model.vertices[model.parts[placement.part].vertices].skin.has_value();
     into.placements.push_back({.part      = partBase + placement.part,
                                .toWorld   = skinned ? glm::mat4(1.0f) : world[placement.node],

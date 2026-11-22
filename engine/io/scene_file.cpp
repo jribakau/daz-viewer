@@ -3,6 +3,7 @@
 #include "engine/core/mapped_file.hpp"
 #include "engine/io/pose_names.hpp"
 #include "engine/io/scene_materials.hpp"
+#include "engine/io/scene_worn.hpp"
 #include "engine/scene/color.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -544,16 +545,10 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
           out.notes.push_back(std::format("its model {} isn't found at {}", prop.name, path.empty() ? rel : path));
       }
     }
-    // what a figure wears: its items shown, each by its path in the library, with its colour; then
+    // what a figure wears, shown or not, each by its path in the library with its key and colour; then
     // the presets over it, as the app put them back on (fv_host_scene.cpp's restore)
     if(const Json* figure = member(record, "figure"); figure && prop.kind == Kind::Daz) {
-      if(const Json* worn = member(*figure, "worn"); worn && worn->is_array())
-        for(const Json& item : *worn) {
-          const Json* shown = member(item, "visible");
-          if(const std::string rel = stringOf(member(item, "rel"));
-             !rel.empty() && (!shown || !shown->is_boolean() || shown->get<bool>()))
-            prop.worn.push_back({.asset = rel, .color = stringOf(member(item, "color"))});
-        }
+      worn::read(record, prop);
       readPose(member(*figure, "pose"), prop, out.notes);
       if(const Json* morphs = member(*figure, "morphs"); morphs && morphs->is_object())
         for(const auto& [name, value] : morphs->items())
@@ -863,6 +858,7 @@ Json newRecord(const SceneProp& prop) {
   if(prop.kind == SceneProp::Kind::Daz && prop.writesPose && !prop.pose.empty())
     objectIn(record, "figure")["pose"] = poseJson(prop.pose);
   materials::write(prop, record);
+  worn::write(prop, record);
   return record;
 }
 
@@ -897,6 +893,7 @@ void writeProps(const std::vector<SceneProp>& props, Json& file) {
       figure["pose"] = poseJson(prop.pose, member(figure, "pose"));
     }
     materials::write(prop, record);
+    worn::write(prop, record);
     out.push_back(std::move(record));
   }
   file["props"] = std::move(out);

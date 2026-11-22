@@ -14,6 +14,7 @@
 #include "app/turntable.hpp"
 #include "app/viewport_overlays.hpp"
 #include "app/viewport_widget.hpp"
+#include "app/wardrobe_panel.hpp"
 #include "engine/daz/editable.hpp"
 #include "engine/daz/pose.hpp"
 #include "engine/io/pose_names.hpp"
@@ -109,6 +110,14 @@ MainWindow::MainWindow(render::Device& device)
       new MaterialPanel(*m_session, [this](const QString& text) { m_library->showMaterials(text); }, contentLibrary());
   m_morphsPanel = new MorphsPanel(*m_session);
   m_posePanel   = new PosePanel(*m_session);
+  // what a figure wears: put on from the Library; a surface's values in the Material tab
+  m_wardrobePanel = new WardrobePanel(
+      *m_session, contentLibrary(), [this] { showLibrary(); },
+      [this](uint32_t prop, uint32_t material) {
+        m_session->setSelected(prop);
+        m_sidebar->showTab("material");
+        m_materialPanel->pick(material);
+      });
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("morphs", tr("Morphs"),
                     tr("The selected DAZ figure's dials: its shape, its face, its expressions and the rest"), m_morphsPanel);
@@ -116,8 +125,17 @@ MainWindow::MainWindow(render::Device& device)
                     tr("The selected DAZ figure's bones: pick one in the list or on the figure, and turn it by its "
                        "sliders or the gizmo"),
                     m_posePanel);
-  // a click in the view picks a bone, and the gizmo is drawn, while the Pose tab shows
-  m_sidebar->setTabListener([this](const QString& tab) { m_posePanel->setShown(tab == "pose"); });
+  m_sidebar->addTab("wardrobe", tr("Wardrobe"),
+                    tr("What the DAZ figure wears: put on from the Library, shown or hidden, its colour, fit, maps, tiling "
+                       "and fabric"),
+                    m_wardrobePanel);
+  // a click in the view picks a bone, and the gizmo is drawn, while the Pose tab shows; the Wardrobe tab
+  // lists a row's colours from the Library's index, which is read once it shows
+  m_sidebar->setTabListener([this](const QString& tab) {
+    m_posePanel->setShown(tab == "pose");
+    if(tab == "wardrobe" && m_library)
+      m_library->requestIndex();
+  });
   m_sidebar->addTab("light", tr("Light"),
                     tr("What lights the scene: the environment, the sun, the background and ground"), m_lightPanel);
   m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
@@ -152,6 +170,12 @@ MainWindow::MainWindow(render::Device& device)
       updateStatus();
       return;
     }
+    // clothing, shoes and hair on it too: on, or off when it wears it already
+    if(kind == library::Kind::Wardrobe || kind == library::Kind::Hair) {
+      m_session->putOn(m_morphsPanel->figure() != 0 ? m_morphsPanel->figure() : m_wardrobePanel->figure(), file);
+      updateStatus();
+      return;
+    }
     // what a scene file names it: a figure a character, a set a set, anything else a DAZ prop
     addDazAsset(QString::fromStdString(file), kind == library::Kind::Figure ? "character" :
                                               kind == library::Kind::Set    ? "set" :
@@ -159,6 +183,12 @@ MainWindow::MainWindow(render::Device& device)
   });
   m_library->setLibrary(contentLibrary(), contentCache());
   m_library->setPutOn([this](const library::File& file) { return m_materialPanel->putOn(file.path, file.type); });
+  m_library->setWornCheck([this](const std::string& file) {
+    const uint32_t figure = m_morphsPanel->figure() != 0 ? m_morphsPanel->figure() : m_wardrobePanel->figure();
+    return !m_session->itemsFrom(figure, file).empty();
+  });
+  m_library->setIndexListener(
+      [this](std::shared_ptr<const library::Index> index) { m_wardrobePanel->setIndex(std::move(index)); });
   addDockWidget(Qt::LeftDockWidgetArea, m_library);
   resizeDocks({m_library}, {kLibraryWidth}, Qt::Horizontal);
   m_imageSaver    = new ImageSaver(*this, m_viewport->viewport());
@@ -271,6 +301,10 @@ void MainWindow::documentChanged() {
     m_morphsPanel->refresh();
   if(m_posePanel)
     m_posePanel->refresh();
+  if(m_wardrobePanel)
+    m_wardrobePanel->refresh();
+  if(m_library)
+    m_library->refreshSelection();  // Put on figure, or Take off once it is worn
 }
 
 bool MainWindow::save() {
@@ -402,6 +436,78 @@ void MainWindow::putMaterialPresetWhenDrawn(const QString& file) {
         LOGI("Material value: %s, undone\n", history.undoLabel().c_str());
         m_session->undo();
         break;
+      default:
+        timer->stop();
+        timer->deleteLater();
+    }
+  });
+  timer->start(kTimingPollMs);
+}
+
+void MainWindow::wearWhenDrawn(const QString& file) {
+  auto* timer = new QTimer(this);
+  auto  step  = std::make_shared<int>(0);
+  auto  keys  = std::make_shared<std::vector<std::string>>();
+  auto  since = std::make_shared<std::chrono::steady_clock::time_point>();
+  connect(timer, &QTimer::timeout, this, [this, timer, step, keys, since, file = file.toStdString()] {
+    const session::Session::SceneInfo& scene = m_session->sceneInfo();
+    if(scene.loading || scene.triangles == 0)
+      return;  // the scene, or what was put on or taken off, is still on its way
+    // after the run's dial and pose (--dial, --pose), set and drawn: they make steps of their own
+    if(m_dialWhenDrawn || m_poseWhenDrawn)
+      return;
+    const doc::Scene& document = *m_session->document().scene;
+    const auto figure = std::ranges::find_if(document.props, [](const doc::Prop& prop) { return prop.figure != nullptr; });
+    if(figure == document.props.end()) {
+      LOGE("Wardrobe: the scene has no DAZ figure to put %s on\n", file.c_str());
+      timer->stop();
+      return;
+    }
+    const uint32_t id = figure->id;
+    if(m_session->dressing(id) || m_session->restyling(id))
+      return;
+    const auto& history = m_session->history();
+    const auto  ms      = [&] {
+      return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - *since).count();
+    };
+    switch((*step)++) {
+      case 0:
+        m_session->setSelected(id);  // the Wardrobe tab shows it
+        m_sidebar->showTab("wardrobe");
+        *since = std::chrono::steady_clock::now();
+        m_session->putOn(id, file);
+        break;
+      case 1:
+        *keys = m_session->itemsFrom(id, file);
+        if(keys->empty()) {
+          LOGE("Wardrobe: %s didn't go on %s\n", file.c_str(), figure->name.c_str());
+          *step = -1;
+          break;
+        }
+        LOGI("Wardrobe: %s, %zu items, %zu vertex sets, %zu materials, put on and drawn in %.0f ms\n",
+             history.undoLabel().c_str(), keys->size(), figure->model->vertices.size(), figure->model->materials.size(), ms());
+        m_session->setItemsShown(id, *keys, false);
+        break;
+      case 2:
+        LOGI("Wardrobe: %s, %zu of its items hidden\n", history.undoLabel().c_str(), figure->hiddenItems.size());
+        m_session->undo();
+        break;
+      case 3:
+        if(!figure->hiddenItems.empty())
+          LOGE("Wardrobe: the hiding wasn't undone\n");
+        *since = std::chrono::steady_clock::now();
+        m_session->takeOffItems(id, *keys);
+        break;
+      case 4:
+        if(!m_session->itemsFrom(id, file).empty())
+          LOGE("Wardrobe: %s didn't come off\n", file.c_str());
+        LOGI("Wardrobe: %s, taken off and drawn in %.0f ms; undone\n", history.undoLabel().c_str(), ms());
+        m_session->undo();
+        break;
+      case 5:
+        if(m_session->itemsFrom(id, file).empty())
+          LOGE("Wardrobe: undoing the take-off didn't put %s back on\n", file.c_str());
+        [[fallthrough]];
       default:
         timer->stop();
         timer->deleteLater();
@@ -558,7 +664,7 @@ void MainWindow::updateStatus() {
     LOGI("Notice: %s\n", notice.text.c_str());
     statusBar()->showMessage(text, kNoticeMs);
     using About = session::Session::Notice::About;
-    if(notice.about == About::ShapePreset || notice.about == About::PosePreset)
+    if(notice.about == About::ShapePreset || notice.about == About::PosePreset || notice.about == About::Wardrobe)
       m_library->showNote(text);
   }
   for(const std::string& error : errors) {

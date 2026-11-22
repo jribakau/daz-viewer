@@ -1,0 +1,417 @@
+// The session's wardrobe: what a DAZ figure wears put on from the library and taken off without reading
+// the figure again (on the restyler, each landing as an undo step), shown or hidden, and in a colour of
+// its own; what a scene file says it wears, and what a save writes of it
+#include "engine/session/session.hpp"
+#include "engine/session/session_wardrobe.hpp"
+
+#include "engine/core/cancel.hpp"
+#include "engine/daz/figure.hpp"
+#include "engine/daz/restyle.hpp"
+#include "engine/daz/wardrobe.hpp"
+
+#include <nvutils/logger.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <format>
+#include <new>
+
+namespace fv::session {
+
+/// A wear or a take-off asked for, made on the restyler one at a time
+struct Session::Dressing {
+  enum class Kind : uint8_t { PutOn, TakeOff };
+  Kind                     kind = Kind::PutOn;
+  uint32_t                 prop = 0;
+  std::vector<std::string> files;      ///< what is put on, library paths
+  std::vector<std::string> keys;       ///< what is taken off
+  std::string              label;      ///< the step's name
+  uint64_t                 asked = 0;  ///< the history's mark as it was asked for: a drag begun since stays one step
+};
+
+namespace {
+// A library path as paths are told apart: forward slashes, no leading one, lower case
+std::string pathKey(std::string_view path) {
+  std::string key(path);
+  std::ranges::replace(key, '\\', '/');
+  key.erase(0, key.find_first_not_of('/'));
+  std::ranges::transform(key, key.begin(), [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
+  return key;
+}
+
+// A file's name, for a step and a notice: without its folders or extension
+std::string nameOf(const std::string& file) {
+  const std::filesystem::path path(std::u8string(file.begin(), file.end()));
+  const std::u8string         stem = path.stem().u8string();
+  return std::string(stem.begin(), stem.end());
+}
+
+// A path as a scene file names a library file: UTF-8, its folders split by '/'
+std::string libraryPathOf(const std::filesystem::path& path) {
+  const std::u8string text = path.generic_u8string();
+  return std::string(text.begin(), text.end());
+}
+
+// What `keys` name, for a step: an item's label, a file's for its pieces together, else how many
+std::string itemsNamed(const daz::EditableFigure& figure, std::span<const std::string> keys) {
+  std::vector<const daz::EditableFigure::Item*> items;
+  for(const std::string& key : keys)
+    if(const auto item = figure.itemOf(key))
+      items.push_back(&figure.items()[*item]);
+  if(items.empty())
+    return "nothing";
+  if(items.size() == 1)
+    return items.front()->label;
+  const bool oneFile =
+      std::ranges::all_of(items, [&](const auto* item) { return pathKey(item->asset) == pathKey(items.front()->asset); });
+  return oneFile && !items.front()->asset.empty() ? nameOf(items.front()->asset) : std::format("{} items", items.size());
+}
+
+// The colour chosen for item `key`: none as it was worn, "" its own, else a preset's library path
+std::optional<std::string> colorOf(const doc::Prop& prop, const std::string& key) {
+  if(!prop.materials)
+    return std::nullopt;
+  const auto& colors = prop.materials->choices.colors;
+  const auto  found  = std::ranges::find(colors, key, &std::pair<std::string, std::string>::first);
+  return found == colors.end() ? std::nullopt : std::optional(found->second);
+}
+
+const std::vector<std::pair<std::string, std::string>>& colorsOf(const doc::Prop& prop) {
+  static const std::vector<std::pair<std::string, std::string>> none;
+  return prop.materials ? prop.materials->choices.colors : none;
+}
+
+// The maps `edits` swap, which a figure's materials are made again for
+std::vector<scene::MaterialEdits> mapsOf(const std::vector<scene::MaterialEdits>& edits) {
+  std::vector<scene::MaterialEdits> out;
+  for(const scene::MaterialEdits& e : edits)
+    out.push_back(e.only(scene::mapEditKeys()));
+  return out;
+}
+bool swapsMaps(const std::vector<scene::MaterialEdits>& edits) {
+  return std::ranges::any_of(edits, [](const scene::MaterialEdits& e) { return !e.only(scene::mapEditKeys()).empty(); });
+}
+}  // namespace
+
+namespace detail {
+
+std::vector<uint32_t> hiddenSets(const doc::Prop& prop) {
+  std::vector<uint32_t> sets;
+  if(!prop.figure)
+    return sets;
+  for(const std::string& key : prop.hiddenItems)
+    if(const auto item = prop.figure->itemOf(key))
+      sets.insert(sets.end(), prop.figure->items()[*item].sets.begin(), prop.figure->items()[*item].sets.end());
+  std::ranges::sort(sets);
+  const auto [unique, tail] = std::ranges::unique(sets);
+  sets.erase(unique, tail);
+  return sets;
+}
+
+void takeWorn(const io::SceneProp& read, const daz::LoadedAsset& loaded, doc::Prop& prop) {
+  std::vector<uint8_t> matched(loaded.figure ? loaded.figure->items().size() : 0, 0);
+  for(const io::SceneProp::Worn& worn : read.worn) {
+    // its item: of its key, else of its file and label (a file from before keys), else its file's next
+    std::optional<uint32_t> found;
+    if(loaded.figure) {
+      const auto& items = loaded.figure->items();
+      if(!worn.key.empty())
+        found = loaded.figure->itemOf(worn.key);
+      for(uint32_t i = 0; i < items.size() && !found && worn.key.empty(); ++i)
+        if(!matched[i] && pathKey(items[i].asset) == pathKey(worn.asset) && (worn.label.empty() || items[i].label == worn.label))
+          found = i;
+    }
+    if(!found) {
+      prop.unworn.push_back(io::wornIdentity(worn));
+      continue;
+    }
+    matched[*found] = 1;
+    if(!worn.visible)
+      prop.hiddenItems.push_back(loaded.figure->items()[*found].key);
+  }
+}
+
+void saveWorn(const doc::Prop& prop, const doc::Prop* saved, io::SceneProp& out) {
+  if(!prop.figure)
+    return;  // not read (hidden when its file was opened): its record's stays
+  for(const daz::EditableFigure::Item& item : prop.figure->items()) {
+    if(item.asset.empty())
+      continue;  // the figure's own file's: it comes with it
+    out.worn.push_back({.asset   = item.asset,
+                        .label   = item.label,
+                        .key     = item.key,
+                        .id      = item.id,
+                        .visible = !std::ranges::contains(prop.hiddenItems, item.key),
+                        .color   = colorOf(prop, item.key)});
+  }
+  out.keptWorn   = prop.unworn;
+  out.writesWorn = !saved || saved->figure != prop.figure || saved->hiddenItems != prop.hiddenItems
+                   || colorsOf(*saved) != colorsOf(prop);
+}
+
+void moveMaterials(scene::MaterialChoices&                  choices,
+                   std::vector<scene::MaterialEdits>&       edits,
+                   std::span<const std::optional<uint32_t>> materialWas,
+                   std::span<const std::string>             before,
+                   std::span<const std::string>             after,
+                   std::span<const std::string>             takenOff) {
+  std::vector<scene::MaterialEdits> moved(materialWas.size());
+  for(size_t m = 0; m < materialWas.size(); ++m)
+    if(materialWas[m] && *materialWas[m] < edits.size())
+      moved[m] = edits[*materialWas[m]];
+  edits = std::move(moved);
+  // a shader by its material's key now (a "#n" after another of its name moves when one goes); one on a
+  // material taken off goes with it
+  std::vector<std::pair<std::string, scene::MaterialChoices::Shader>> shaders;
+  for(auto& [key, shader] : choices.shaders) {
+    const auto was = std::ranges::find(before, key);
+    if(was == before.end()) {
+      shaders.emplace_back(key, std::move(shader));  // of none it had: kept as it was
+      continue;
+    }
+    for(size_t m = 0; m < materialWas.size() && m < after.size(); ++m)
+      if(materialWas[m] == uint32_t(was - before.begin())) {
+        shaders.emplace_back(after[m], std::move(shader));
+        break;
+      }
+  }
+  choices.shaders = std::move(shaders);
+  std::erase_if(choices.colors, [&](const auto& color) { return std::ranges::contains(takenOff, color.first); });
+}
+
+}  // namespace detail
+
+void Session::putOn(uint32_t id, const std::string& file) {
+  const std::string name = nameOf(file);
+  const doc::Prop*  prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure) {
+    m_errors.push_back(std::format("{} goes on a DAZ figure: there is none to put it on; select one first", name));
+    return;
+  }
+  // worn already: a second click takes it off, as it did in the old app
+  if(std::vector<std::string> worn = itemsFrom(id, file); !worn.empty()) {
+    m_notices.push_back({.about = Notice::About::Wardrobe, .text = std::format("Taking {} off {}", name, prop->name)});
+    takeOffItems(id, std::move(worn));
+    return;
+  }
+  m_dressings.push_back(std::make_shared<Dressing>(Dressing{.kind  = Dressing::Kind::PutOn,
+                                                            .prop  = id,
+                                                            .files = {file},
+                                                            .label = std::format("Put {} on {}", name, prop->name),
+                                                            .asked = m_history.mark()}));
+  ++m_importsUnderWay;
+  m_info.loadingName = name;
+  updateLoading();
+  startDressing();
+  documentChanged();
+}
+
+void Session::takeOffItems(uint32_t id, std::vector<std::string> keys) {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure)
+    return;
+  std::erase_if(keys, [&](const std::string& key) { return !prop->figure->itemOf(key); });
+  if(keys.empty())
+    return;
+  m_dressings.push_back(std::make_shared<Dressing>(Dressing{.kind = Dressing::Kind::TakeOff,
+                                                            .prop = id,
+                                                            .keys = keys,
+                                                            .label = std::format("Take off {}", itemsNamed(*prop->figure, keys)),
+                                                            .asked = m_history.mark()}));
+  ++m_importsUnderWay;
+  updateLoading();
+  startDressing();
+  documentChanged();
+}
+
+void Session::setItemsShown(uint32_t id, const std::vector<std::string>& keys, bool shown) {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure)
+    return;
+  doc::Prop changed = *prop;
+  for(const std::string& key : keys) {
+    if(!prop->figure->itemOf(key))
+      continue;
+    if(shown)
+      std::erase(changed.hiddenItems, key);
+    else if(!std::ranges::contains(changed.hiddenItems, key))
+      changed.hiddenItems.push_back(key);
+  }
+  if(changed.hiddenItems == prop->hiddenItems)
+    return;
+  edit(doc::withProp(*m_doc.scene, changed), std::format("{} {}", shown ? "Show" : "Hide", itemsNamed(*prop->figure, keys)));
+}
+
+void Session::setItemColor(uint32_t id, std::vector<std::string> keys, std::string file) {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure)
+    return;
+  std::erase_if(keys, [&](const std::string& key) { return !prop->figure->itemOf(key); });
+  if(keys.empty())
+    return;
+  const std::string label =
+      std::format("Colour {}: {}", itemsNamed(*prop->figure, keys), file.empty() ? "as worn" : nameOf(file));
+  changeMaterials(
+      id,
+      [keys, file](scene::MaterialChoices& choices, std::vector<scene::MaterialEdits>&) {
+        for(const std::string& key : keys) {
+          const auto at = std::ranges::find(choices.colors, key, &std::pair<std::string, std::string>::first);
+          if(at != choices.colors.end())
+            at->second = file;
+          else
+            choices.colors.emplace_back(key, file);
+        }
+      },
+      label);
+}
+
+std::vector<std::string> Session::itemsFrom(uint32_t id, const std::string& file) const {
+  std::vector<std::string> keys;
+  const doc::Prop*         prop = m_doc.scene->find(id);
+  if(prop && prop->figure)
+    for(const daz::EditableFigure::Item& item : prop->figure->items())
+      if(!item.asset.empty() && pathKey(item.asset) == pathKey(file))
+        keys.push_back(item.key);
+  return keys;
+}
+
+bool Session::dressing(uint32_t id) const {
+  return std::ranges::any_of(m_dressings, [id](const auto& dressing) { return dressing->prop == id; });
+}
+
+void Session::startDressing() {
+  while(!m_dressingUnderWay && !m_dressings.empty()) {
+    const std::shared_ptr<Dressing> next   = m_dressings.front();
+    const doc::Prop*                prop   = m_doc.scene->find(next->prop);
+    auto                            source = prop && prop->model ? materialSource(*prop) : nullptr;
+    if(!prop || !prop->figure || !prop->shaping || !source || !m_daz) {
+      if(prop)
+        m_errors.push_back(std::format("{}: what it wears can't be changed: it wasn't read from the content library", prop->name));
+      m_dressings.pop_front();
+      --m_importsUnderWay;
+      updateLoading();
+      continue;
+    }
+    m_dressingUnderWay = true;
+    daz::Wearer            wearer{.figure    = prop->figure,
+                                  .model     = prop->model,
+                                  .shape     = prop->shape,
+                                  .materials = source,
+                                  .values    = *prop->shaping,
+                                  .asset     = libraryPathOf(prop->source)};
+    scene::MaterialChoices choices = prop->materials ? prop->materials->choices : scene::MaterialChoices{};
+    std::vector<scene::MaterialEdits> edits = prop->materials ? prop->materials->edits : std::vector<scene::MaterialEdits>{};
+    edits.resize(prop->model->materials.size());
+    // stopped only once its document is left for another, as a restyle is
+    m_restyler.post([this, next, wearer = std::move(wearer), choices = std::move(choices), edits = std::move(edits),
+                     daz = m_daz, stop = m_restyleStop.get_token()]() mutable {
+      std::shared_ptr<daz::Redressed>           made;
+      std::shared_ptr<const scene::Model>       model;
+      std::shared_ptr<const scene::MaterialSet> set;
+      std::string                               error;
+      try {
+        auto redressed = next->kind == Dressing::Kind::PutOn ? daz::wearItems(*daz, wearer, next->files, {.stop = stop}) :
+                                                               daz::takeOffItems(wearer, next->keys, *daz);
+        if(!redressed)
+          error = std::move(redressed.error());
+        else {
+          detail::moveMaterials(choices, edits, redressed->materialWas, scene::materialKeys(wearer.model->materials),
+                                scene::materialKeys(redressed->model.materials), redressed->takenOff);
+          // its presets chosen, or maps swapped: its materials made again, those put on with them
+          if(!choices.empty() || swapsMaps(edits)) {
+            daz::Restyled styled = daz::restyle(*daz, *redressed->materials, choices, edits, stop);
+            set                  = std::make_shared<const scene::MaterialSet>(std::move(styled.materials));
+            redressed->notes.insert(redressed->notes.end(), styled.unheard.begin(), styled.unheard.end());
+          }
+          model                              = std::make_shared<const scene::Model>(std::move(redressed->model));
+          made                               = std::make_shared<daz::Redressed>(std::move(*redressed));
+          const daz::Redressed::Steps& steps = made->steps;
+          if(next->kind == Dressing::Kind::PutOn)
+            LOGI(
+                "Session: %s in %.0f ms: read in %.0f ms, subdivided, its hair drawn and its images decoded in %.0f ms, merged "
+                "in %.0f ms, fitted in %.0f ms\n",
+                next->label.c_str(), made->ms, steps.read, steps.drawn, steps.merged, steps.fitted);
+          else
+            LOGI("Session: %s in %.0f ms\n", next->label.c_str(), made->ms);
+          for(const std::string& note : made->notes)
+            LOGW("Session: %s: %s\n", next->label.c_str(), note.c_str());
+        }
+      } catch(const core::Cancelled&) {
+        made.reset();  // its document was left
+      } catch(const std::bad_alloc&) {
+        error = "there isn't the memory for it";
+      } catch(const std::exception& e) {
+        error = e.what();
+      }
+      m_toUi([this, next, figure = wearer.figure, made, model, set, choices = std::move(choices), edits = std::move(edits), error] {
+        m_dressingUnderWay = false;
+        m_dressings.pop_front();
+        --m_importsUnderWay;
+        if(!error.empty()) {
+          LOGW("Session: %s: %s\n", next->label.c_str(), error.c_str());
+          m_errors.push_back(std::format("{}: {}", next->label, error));
+        }
+        // made for the figure the prop has, it is its; made for one it had before (another wear landed,
+        // an undo), made again for the one it has
+        const doc::Prop* prop = m_doc.scene->find(next->prop);
+        if(made && prop && prop->figure && prop->figure != figure)
+          m_dressings.push_front(next), ++m_importsUnderWay;
+        else if(made && prop && prop->model) {
+          // a version's prop with it on: its materials moved as they were made, its own dials, colours
+          // and hiding of what it took off gone
+          const auto with = [&](const doc::Prop& was) -> std::optional<doc::Prop> {
+            if(was.figure != figure || !was.model)
+              return std::nullopt;
+            scene::MaterialChoices wasChoices = was.materials ? was.materials->choices : scene::MaterialChoices{};
+            std::vector<scene::MaterialEdits> wasEdits =
+                was.materials ? was.materials->edits : std::vector<scene::MaterialEdits>{};
+            wasEdits.resize(was.model->materials.size());
+            detail::moveMaterials(wasChoices, wasEdits, made->materialWas, scene::materialKeys(was.model->materials),
+                                  scene::materialKeys(model->materials), made->takenOff);
+            if(!(wasChoices == choices) || (set ? mapsOf(wasEdits) != mapsOf(edits) : swapsMaps(wasEdits)))
+              return std::nullopt;  // its presets or maps changed since: its materials aren't these
+            doc::Prop on = was;
+            on.figure    = made->figure;
+            on.model     = model;
+            if(made->pose)
+              on.pose = *made->pose;
+            on.shape = made->shape;
+            on.materials = doc::madeMaterials(*model, std::move(wasChoices), set, std::move(wasEdits),
+                                              was.materials ? was.materials->kept : decltype(doc::PropMaterials::kept){});
+            for(const std::string& key : made->takenOff) {
+              std::erase(on.hiddenItems, key);
+              if(on.shaping) {
+                auto values = std::make_shared<daz::ShapeValues>(*on.shaping);
+                std::erase_if(values->dials,
+                              [&](const auto& dial) { return dial.first.ends_with(std::format("@{}", key)); });
+                on.shaping = std::move(values);
+              }
+            }
+            return on;
+          };
+          if(const std::optional<doc::Prop> on = with(*prop)) {
+            keepMaterialSource(next->prop, model, made->figure, made->materials);
+            const std::string said = made->takenOff.empty() || next->kind == Dressing::Kind::TakeOff ?
+                                         next->label :
+                                         std::format("{}, in place of {}", next->label,
+                                                     made->takenOff.size() == 1 ? "what it wore of it" : "the same garment");
+            m_notices.push_back({.about = Notice::About::Wardrobe, .text = said});
+            editLanded(doc::withProp(*m_doc.scene, *on), next->label, next->asked,
+                       [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+                         const doc::Prop* was = version->find(next->prop);
+                         const auto       put = was ? with(*was) : std::nullopt;
+                         return put ? doc::withProp(*version, *put) : nullptr;
+                       });
+          } else
+            m_dressings.push_front(next), ++m_importsUnderWay;  // its materials changed meanwhile: made again
+        }
+        updateLoading();
+        startDressing();
+        documentChanged();
+      });
+    });
+  }
+}
+
+}  // namespace fv::session

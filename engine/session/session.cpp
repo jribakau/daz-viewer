@@ -10,6 +10,7 @@
 #include "engine/io/scene_file.hpp"
 #include "engine/session/pose_gizmo.hpp"
 #include "engine/session/session_materials.hpp"
+#include "engine/session/session_wardrobe.hpp"
 
 #include <nvutils/logger.hpp>
 
@@ -87,8 +88,11 @@ std::shared_ptr<const scene::Model> lightModel(const std::string& name, const sc
 // What the DAZ loader is asked for a scene file's DAZ asset: it, what it wears, its presets, its pose and its dials
 daz::AssetRequest requestOf(const io::SceneProp& prop) {
   daz::AssetRequest request{.asset = prop.asset, .morphs = prop.morphs, .choices = prop.choices, .edits = prop.materials};
+  // every item it wears, a hidden one too (hidden once it is on: the Material tab's "#n" keys count it,
+  // as the old app's did), each under its key and number, in its colour
   for(const io::SceneProp::Worn& worn : prop.worn)
-    request.worn.push_back({.asset = worn.asset, .color = worn.color});
+    request.worn.push_back(
+        {.asset = worn.asset, .color = worn.color.value_or(std::string()), .key = worn.key, .label = worn.label, .id = worn.id});
   // the file's kinds of motion are the DAZ channels', in the same order
   using Kind = io::SceneProp::PoseValue::Kind;
   static_assert(int(Kind::Rotation) == int(daz::Motion::Rotation) && int(Kind::Translation) == int(daz::Motion::Translation)
@@ -115,6 +119,8 @@ struct Read {
   std::shared_ptr<daz::MaterialSource>       source;  // what a DAZ asset's materials are made from
   std::shared_ptr<const daz::EditableFigure> figure;
   std::shared_ptr<const daz::Shape>          shape;
+  std::vector<std::string>                   hiddenItems;  // what a figure wears that its file hides
+  std::vector<std::string>                   unworn;       // and what it couldn't put on
   std::string                                problem;
   std::string                                notice;
 };
@@ -143,7 +149,8 @@ bool drawnAlike(const doc::Scene& a, const doc::Scene& b) {
   for(size_t i = 0; i < a.props.size(); ++i) {
     const doc::Prop &p = a.props[i], &q = b.props[i];
     if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || !(p.placement == q.placement) || p.model != q.model
-       || p.pose != q.pose || p.settleHair != q.settleHair || doc::drawnMaterials(p) != doc::drawnMaterials(q))
+       || p.pose != q.pose || p.settleHair != q.settleHair || doc::drawnMaterials(p) != doc::drawnMaterials(q)
+       || p.hiddenItems != q.hiddenItems)
       return false;
   }
   return true;
@@ -157,7 +164,7 @@ bool onTheWay(const doc::Scene& a, const doc::Scene& b) {
     return false;
   for(size_t i = 0; i < a.props.size(); ++i) {
     const doc::Prop &p = a.props[i], &q = b.props[i];
-    if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || p.settleHair != q.settleHair)
+    if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || p.settleHair != q.settleHair || p.hiddenItems != q.hiddenItems)
       return false;
     if(p.model != q.model && !(p.figure && p.figure == q.figure))
       return false;
@@ -170,8 +177,13 @@ bool onTheWay(const doc::Scene& a, const doc::Scene& b) {
 Read takeAsset(std::expected<daz::LoadedAsset, std::string>& loaded, const io::SceneProp& prop, const std::string& fileName) {
   if(!loaded)
     return {.problem = std::format("{}: {}", fileName, loaded.error())};
-  auto                                      model     = std::make_shared<const scene::Model>(std::move(loaded->model));
-  std::shared_ptr<const doc::PropMaterials> materials = detail::fileMaterials(*model, prop, loaded->notes);
+  auto model = std::make_shared<const scene::Model>(std::move(loaded->model));
+  // its materials as the file has them, its items' colours among its choices
+  io::SceneProp colored                               = prop;
+  colored.choices.colors                              = loaded->colors;
+  std::shared_ptr<const doc::PropMaterials> materials = detail::fileMaterials(*model, colored, loaded->notes);
+  doc::Prop                                 worn;
+  detail::takeWorn(prop, *loaded, worn);
   for(const std::string& note : loaded->notes)
     LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
   // the old app's notice; they stay in its dials, and a save writes them back
@@ -183,13 +195,15 @@ Read takeAsset(std::expected<daz::LoadedAsset, std::string>& loaded, const io::S
       "Session: %s: read in %.0f ms, subdivided and its hair drawn in %.0f ms, shaped and fitted in %.0f ms; its images "
       "decoded beside them in %.0f ms, %.0f ms longer\n",
       prop.name.c_str(), steps.read, steps.drawn, steps.shaped, steps.images, steps.waited);
-  return {.model     = std::move(model),
-          .pose      = std::move(loaded->pose),
-          .materials = std::move(materials),
-          .source    = std::move(loaded->materials),
-          .figure    = std::move(loaded->figure),
-          .shape     = std::move(loaded->shape),
-          .notice    = std::move(notice)};
+  return {.model       = std::move(model),
+          .pose        = std::move(loaded->pose),
+          .materials   = std::move(materials),
+          .source      = std::move(loaded->materials),
+          .figure      = std::move(loaded->figure),
+          .shape       = std::move(loaded->shape),
+          .hiddenItems = std::move(worn.hiddenItems),
+          .unworn      = std::move(worn.unworn),
+          .notice      = std::move(notice)};
 }
 
 // A model file's materials as `prop` of a scene file has them, what it edits that isn't there logged
@@ -461,9 +475,11 @@ void Session::startDraw() {
     const auto started   = Clock::now();
     auto       flattened = std::make_shared<scene::RenderScene>();
     for(const doc::Prop& prop : version->props)
-      if(prop.model && doc::drawn(*version, prop))
+      if(prop.model && doc::drawn(*version, prop)) {
+        const std::vector<uint32_t> hidden = detail::hiddenSets(prop);  // what it wears that it hides
         scene::flatten(*prop.model, prop.pose, doc::toWorld(*version, prop), *flattened,
-                       {.settleStrands = prop.settleHair, .prop = prop.id, .materials = doc::drawnMaterials(prop)});
+                       {.settleStrands = prop.settleHair, .prop = prop.id, .materials = doc::drawnMaterials(prop), .hidden = hidden});
+      }
     const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
     const double        flattenMs = msSince(started);
     m_toUi([this, version, flattened, bounds, flattenMs, since, jumps] {
@@ -590,7 +606,7 @@ void Session::readUnread() {
         if(read.source)
           keepMaterialSource(id, read.model, read.figure, std::move(read.source));
         takeModel(id, std::move(read.model), std::move(read.pose), std::move(read.materials), std::move(read.figure),
-                  std::move(read.shape));
+                  std::move(read.shape), std::move(read.hiddenItems), std::move(read.unworn));
       });
     });
   }
@@ -601,7 +617,9 @@ void Session::takeModel(uint32_t                                   id,
                         scene::NodePose                            pose,
                         std::shared_ptr<const doc::PropMaterials>  materials,
                         std::shared_ptr<const daz::EditableFigure> figure,
-                        std::shared_ptr<const daz::Shape>          shape) {
+                        std::shared_ptr<const daz::Shape>          shape,
+                        std::vector<std::string>                   hiddenItems,
+                        std::vector<std::string>                   unworn) {
   doc::Prop figured;  // its figure's, the same in every version
   takeFigure(figured, std::move(figure), std::move(shape));
   // each version once, so the versions that were one (the saved one and a step back) stay one
@@ -613,14 +631,16 @@ void Session::takeModel(uint32_t                                   id,
     if(!added)
       return at->second;
     if(const doc::Prop* prop = version->find(id); prop && !prop->model) {
-      doc::Prop with = *prop;
-      with.model     = model;
-      with.pose      = pose;
-      with.materials = materials;
-      with.figure    = figured.figure;
-      with.shaping   = figured.shaping;
-      with.shape     = figured.shape;
-      at->second     = doc::withProp(*version, with);
+      doc::Prop with   = *prop;
+      with.model       = model;
+      with.pose        = pose;
+      with.materials   = materials;
+      with.figure      = figured.figure;
+      with.shaping     = figured.shaping;
+      with.shape       = figured.shape;
+      with.hiddenItems = hiddenItems;
+      with.unworn      = unworn;
+      at->second       = doc::withProp(*version, with);
     }
     return at->second;
   };
@@ -728,10 +748,12 @@ void Session::openSceneFile(const std::filesystem::path& path) {
           problems.push_back(std::move(loaded.problem));
         if(!loaded.notice.empty())
           notices.push_back(std::move(loaded.notice));
-        out.model     = std::move(loaded.model);
-        out.pose      = std::move(loaded.pose);
-        out.materials = std::move(loaded.materials);
-        sources[i]    = std::move(loaded.source);
+        out.model       = std::move(loaded.model);
+        out.pose        = std::move(loaded.pose);
+        out.materials   = std::move(loaded.materials);
+        out.hiddenItems = std::move(loaded.hiddenItems);
+        out.unworn      = std::move(loaded.unworn);
+        sources[i]      = std::move(loaded.source);
         takeFigure(out, std::move(loaded.figure), std::move(loaded.shape));
       } else if(prop.kind == io::SceneProp::Kind::Model) {
         if(prop.file.empty()) {
@@ -924,6 +946,7 @@ std::string Session::save(const std::filesystem::path& path) {
                       .file      = prop.kind == doc::Prop::Kind::Daz ? std::filesystem::path() : prop.source,
                       .asset     = prop.kind == doc::Prop::Kind::Daz ? libraryPathOf(prop.source) : std::string()});
     detail::saveMaterials(prop, saved);
+    detail::saveWorn(prop, m_saved->find(prop.id), saved);
     // a figure's dials as the old app saved them, those off where its file stands them, and those it
     // hasn't as they came (a product not installed here); its bones' channels the scene or a shape
     // preset set, as its pose. Each over the record's only where it changed since it was opened or saved.
@@ -1074,33 +1097,64 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
       for(daz::PoseValue& value : preset->pose)
         if(value.bone.empty())
           value.bone = figure->rootBone();
-      // its dials as the figure names them, its values for the figure's own bone on its root, its bones'
-      // channels the figure poses within their limits (the old app's applyPosePreset): on `shaping`,
-      // what of it the figure has counted
+      // its dials as the figure names them (one it hasn't, the first worn item's own of that name:
+      // a hair's style), its values for the figure's own bone on its root, its bones' channels the
+      // figure poses within their limits (the old app's applyPosePreset); a worn item's dial by its
+      // node, and the worn items it shows or hides (a geograft's Apply and Remove): on `shaping` and
+      // `hidden`, what of it the figure has counted
       struct Put {
         std::shared_ptr<daz::ShapeValues> values;
+        std::vector<std::string>          hidden;
         size_t                            matched = 0, missed = 0;
       };
-      const auto put = [&](const daz::ShapeValues& shaping) {
-        Put out{.values = std::make_shared<daz::ShapeValues>(shaping)};
+      // the worn item a node's name or label is
+      const auto itemNamed = [&](const std::string& node) -> std::optional<uint32_t> {
+        for(uint32_t i = 0; i < figure->items().size(); ++i)
+          if(figure->items()[i].node == node || figure->items()[i].label == node)
+            return i;
+        return std::nullopt;
+      };
+      const auto setDial = [&](Put& out, const std::string& dial, float value) {
+        ++out.matched;
+        if(figure->loadedValue(dial) == value)
+          out.values->dials.erase(dial);
+        else
+          out.values->dials[dial] = value;
+      };
+      const auto put = [&](const daz::ShapeValues& shaping, const std::vector<std::string>& hidden) {
+        Put out{.values = std::make_shared<daz::ShapeValues>(shaping), .hidden = hidden};
         for(const auto& [modifier, value] : preset->dials) {
-          const std::string dial = figure->nameOf(modifier);
-          if(dial.empty()) {
+          std::string dial = figure->nameOf(modifier);
+          for(size_t i = 0; i < figure->items().size() && dial.empty(); ++i)
+            dial = figure->nameOf(std::format("{}@{}", modifier, figure->items()[i].key));
+          if(dial.empty())
             ++out.missed;
-            continue;
-          }
-          ++out.matched;
-          if(figure->loadedValue(dial) == value)
-            out.values->dials.erase(dial);
           else
-            out.values->dials[dial] = value;
+            setDial(out, dial, value);
         }
+        for(const daz::ShapePreset::NodeDial& nodeDial : preset->nodeDials) {
+          const auto        item = itemNamed(nodeDial.node);
+          const std::string dial =
+              item ? figure->nameOf(std::format("{}@{}", nodeDial.modifier, figure->items()[*item].key)) : std::string();
+          if(dial.empty())
+            ++out.missed;
+          else
+            setDial(out, dial, nodeDial.value);
+        }
+        for(const auto& [node, shown] : preset->shown)
+          if(const auto item = itemNamed(node)) {
+            const std::string& key = figure->items()[*item].key;
+            std::erase(out.hidden, key);
+            if(!shown)
+              out.hidden.push_back(key);
+            ++out.matched;
+          }
         const daz::PoseApplied posed = daz::applyPose(*out.values, figure->poseRig(), preset->pose);
         out.matched += posed.applied;
         out.missed += posed.skipped;
         return out;
       };
-      Put          now     = put(*prop->shaping);
+      Put          now     = put(*prop->shaping, prop->hiddenItems);
       const size_t matched = now.matched, missed = preset->unread + now.missed;
       // said as the old app said it
       const std::string at = preset->animated ? " at its last frame" : "";
@@ -1110,21 +1164,23 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
                        std::format("Applied {} to {}{}", name, prop->name, at);
       LOGI("Session: %s\n", said.c_str());
       m_notices.push_back({.about = about, .text = std::move(said)});
-      if(*now.values == *prop->shaping)
+      if(*now.values == *prop->shaping && now.hidden == prop->hiddenItems)
         return;
-      doc::Prop next = *prop;
-      next.shaping   = std::move(now.values);
+      doc::Prop next   = *prop;
+      next.shaping     = std::move(now.values);
+      next.hiddenItems = std::move(now.hidden);
       // a drag begun since it was asked for stays one step, this one beneath it: put on the version before it
       editLanded(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, next.name), asked,
                  [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
                    const doc::Prop* was = version->find(id);
                    if(!was || was->figure != figure || !was->shaping)
                      return nullptr;
-                   Put on = put(*was->shaping);
-                   if(*on.values == *was->shaping)
+                   Put on = put(*was->shaping, was->hiddenItems);
+                   if(*on.values == *was->shaping && on.hidden == was->hiddenItems)
                      return nullptr;
-                   doc::Prop with = *was;
-                   with.shaping   = std::move(on.values);
+                   doc::Prop with   = *was;
+                   with.shaping     = std::move(on.values);
+                   with.hiddenItems = std::move(on.hidden);
                    return doc::withProp(*version, with);
                  });
     });

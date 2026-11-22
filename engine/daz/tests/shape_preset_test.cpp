@@ -39,7 +39,13 @@ TEST(DazShapePreset, ItsDialsAndBonesAreItsAnimationsLastKeys) {
             (fv::daz::PoseValue{.bone = "", .motion = fv::daz::Motion::Scale, .axis = fv::daz::kGeneralAxis, .value = 1.05f}));
   EXPECT_EQ(preset->pose[2],
             (fv::daz::PoseValue{.bone = "r_thigh", .motion = fv::daz::Motion::Rotation, .axis = 2, .value = -4.0f}));
-  EXPECT_EQ(preset->unread, 1u);  // the hair's dial: not the figure's own
+  // the hair's dial and the head's hiding: a worn item's to set, a node's to show or hide
+  EXPECT_EQ(preset->unread, 0u);
+  ASSERT_EQ(preset->nodeDials.size(), 1u);
+  EXPECT_EQ(preset->nodeDials[0].node, "Hair");
+  EXPECT_EQ(preset->nodeDials[0].modifier, "Longer");
+  EXPECT_EQ(preset->nodeDials[0].value, 1.0f);
+  EXPECT_EQ(preset->shown, (std::vector<std::pair<std::string, bool>>{{"head", false}}));
 
   write("Presets/Empty.duf", R"({"asset_info": {"type": "preset_shape"}, "scene": {}})");
   EXPECT_FALSE(fv::daz::readShapePreset(store, "Presets/Empty.duf"));

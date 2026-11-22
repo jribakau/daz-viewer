@@ -228,6 +228,20 @@ std::vector<std::string> MaterialSource::unheard(std::span<const std::string> no
   return out;
 }
 
+std::shared_ptr<MaterialSource> MaterialSource::with(std::vector<Surface> base, std::vector<double> areas, const MaterialSource* also) const {
+  auto out = std::make_shared<MaterialSource>(std::move(base), std::move(areas), m_maxTextureSize);
+  for(const MaterialSource* from : {this, also}) {
+    if(!from)
+      continue;
+    std::lock_guard lock(from->m_mutex);
+    for(const auto& [key, image] : from->m_images)
+      if(!image.expired())
+        out->m_images.insert_or_assign(key, image);
+    out->m_heard.insert(from->m_heard.begin(), from->m_heard.end());
+  }
+  return out;
+}
+
 size_t MaterialSource::imageCount() const {
   std::lock_guard lock(m_mutex);
   return size_t(std::ranges::count_if(m_images, [](const auto& kept) { return !kept.second.expired(); }));
@@ -284,6 +298,35 @@ std::vector<std::string> applyChoices(AssetStore&                           stor
           (*setBy)[i].clear();
       }
     };
+    // each worn item's colour on its surfaces as it came, the item selected, before the rest
+    for(const auto& [key, rel] : choices.colors) {
+      if(rel.empty())
+        continue;  // its own
+      std::vector<size_t> on;
+      for(size_t i = 0; i < own.size(); ++i)
+        if(own[i].worn == key)
+          on.push_back(i);
+      if(on.empty()) {
+        notes.push_back(std::format("its worn item {} isn't there for its colour {}", key, rel));
+        continue;
+      }
+      const auto preset = store.file(libraryPathOf(rel));
+      if(!preset) {
+        notes.push_back(preset.error());
+        continue;
+      }
+      std::vector<Surface> some;
+      for(const size_t i : on)
+        some.push_back(surfaces[i]);
+      const PresetResult result = applyPreset(store, **preset, some, some.front().item);
+      for(size_t k = 0; k < on.size(); ++k)
+        surfaces[on[k]] = std::move(some[k]);
+      if(setBy)
+        for(const size_t k : result.surfaces)
+          (*setBy)[on[k]] = rel;
+      if(result.changed == 0)
+        notes.push_back(std::format("the colour {} is for none of its item's surfaces", rel));
+    }
     for(const std::string& preset : choices.presets)
       put(preset, all, false);
     if(choices.skin) {

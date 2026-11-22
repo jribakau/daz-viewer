@@ -61,13 +61,27 @@ struct SceneProp {
   std::filesystem::path file;                       ///< a model's file, where it was found; empty when it wasn't
   std::string           asset;  ///< a DAZ asset's path in the content library, UTF-8 ("People/Genesis 9/…/Leyla 9.duf")
 
-  /// An item a DAZ figure wears: its library path, and the material preset chosen for it (empty for its own)
+  /// An item a DAZ figure wears (the file's `figure.worn`, as the old app wrote it): its file's path in
+  /// the library, its node's label, the key its own dials' names carry ("Loosen Neck@w3": "w3", its
+  /// file's first piece; "w3.1" its second) and its number ("i:N" to the old app), whether it shows, and
+  /// the colour preset chosen for it
   struct Worn {
-    std::string asset;
-    std::string color;
-    bool        operator==(const Worn&) const = default;
+    std::string                asset;
+    std::string                label;
+    std::string                key;          ///< empty in a file from before keys
+    int64_t                    id      = 0;  ///< 0 in a file from before ids
+    bool                       visible = true;
+    std::optional<std::string> color;  ///< a library path; "" (the file's null) its own; none: as it was worn
+    bool                       operator==(const Worn&) const = default;
   };
-  std::vector<Worn> worn;  ///< what a DAZ figure wears and shows, in the file's order
+  std::vector<Worn> worn;  ///< what a DAZ figure wears, shown or not, in the file's order
+  /// For a save: its `worn` is written (each entry over the record's of its key, else of its file and
+  /// label, so what this app doesn't read of one stays: its cloth, how tight, its fit); otherwise the
+  /// record's stays as it is
+  bool writesWorn = false;
+  /// For a save that writes `worn`: the record's entries to keep as they are after those (the items a
+  /// figure couldn't put on, a product not installed here), each by wornIdentity()
+  std::vector<std::string> keptWorn;
   /// The material presets chosen for a DAZ figure (the file's `materialPresets`, `skin`, `eyes`,
   /// `makeup`, `materialPresetsOver`, `tattoos` and `shaders`)
   scene::MaterialChoices choices;
@@ -116,6 +130,10 @@ struct SceneProp {
   };
   std::optional<Camera> camera;  ///< none for a prop that isn't a camera
 };
+
+/// What tells a scene file's worn item from the others (SceneProp::keptWorn): its key, else its file
+/// (lower case, forward slashes) and its label
+std::string wornIdentity(const SceneProp::Worn& worn);
 
 /// A scene file whole, as it was read or written, kept so a save writes over it and keeps what this app
 /// doesn't read (writeSceneFile)

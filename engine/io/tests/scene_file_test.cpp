@@ -381,7 +381,10 @@ TEST(SceneFile, ItsPropsStandWhereTheirParentsPutThemAndSayWhereTheyComeFrom) {
   EXPECT_EQ(figure.name, "Luxe Jet !Complete");
   EXPECT_EQ(figure.asset, "People/Genesis 9/Characters/Leyla 9.duf");
   using Worn = fv::io::SceneProp::Worn;
-  EXPECT_EQ(figure.worn, (std::vector<Worn>{{"data/Eyes.duf", ""}, {"data/Hair.duf", "data/Hair Black.duf"}}));  // the hidden hat left off
+  // what it wears, the hidden hat too (put on and hidden, as the old app did), each with its number
+  EXPECT_EQ(figure.worn, (std::vector<Worn>{{.asset = "data/Eyes.duf", .id = 1},
+                                            {.asset = "data/Hat.duf", .id = 2, .visible = false},
+                                            {.asset = "data/Hair.duf", .id = 3, .color = "data/Hair Black.duf"}}));
   // the presets chosen: the list, the skin and the eyes, and the makeup its own (null)
   EXPECT_EQ(figure.choices.presets, (std::vector<std::string>{"data/Makeup.duf"}));
   EXPECT_EQ(figure.choices.skin, "data/Skin.duf");

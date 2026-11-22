@@ -178,9 +178,10 @@ void Session::keepMaterialSource(uint32_t                                       
                                  const std::shared_ptr<const daz::EditableFigure>& figure,
                                  std::shared_ptr<daz::MaterialSource>              source) {
   // what no version reads any more: neither the model it was read as nor, a figure's, what reshapes it
-  std::erase_if(m_materialSources,
-                [](const auto& kept) { return kept.second.model.expired() && kept.second.figure.expired(); });
-  m_materialSources[id] = {.model = model, .figure = figure, .source = std::move(source)};
+  for(auto& [prop, sources] : m_materialSources)
+    std::erase_if(sources, [](const Source& kept) { return kept.model.expired() && kept.figure.expired(); });
+  std::erase_if(m_materialSources, [](const auto& kept) { return kept.second.empty(); });
+  m_materialSources[id].push_back({.model = model, .figure = figure, .source = std::move(source)});
 }
 
 void Session::pruneMaterialSources() {
@@ -193,9 +194,9 @@ std::shared_ptr<daz::MaterialSource> Session::materialSource(const doc::Prop& pr
   if(found == m_materialSources.end() || !prop.model)
     return nullptr;
   // the model it was read as, or one its figure reshaped since: the same materials on other geometry
-  const Source& kept = found->second;
-  if(kept.model.lock() == prop.model || (prop.figure && kept.figure.lock() == prop.figure))
-    return kept.source;
+  for(const Source& kept : found->second)
+    if(kept.model.lock() == prop.model || (prop.figure && kept.figure.lock() == prop.figure))
+      return kept.source;
   return nullptr;
 }
 

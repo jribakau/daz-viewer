@@ -194,6 +194,11 @@ public:
     return *spine().emplace_back(std::make_shared<T>(T{std::forward<Args>(args)...}));
   }
   void pop_back() { spine().pop_back(); }
+  /// Item `i` out, those after it moved down a place, every other copy keeping its own
+  void erase(size_t i) {
+    Spine& all = spine();
+    all.erase(all.begin() + std::ptrdiff_t(i));
+  }
   void reserve(size_t count) { spine().reserve(count); }
   void resize(size_t count) {
     Spine&       all = spine();

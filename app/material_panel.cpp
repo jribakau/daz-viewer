@@ -1059,6 +1059,13 @@ void MaterialPanel::swapMap(std::string_view key) {
   });
 }
 
+void MaterialPanel::pick(uint32_t material) {
+  refresh();  // the prop selected, before its surface
+  m_material = material;
+  m_group    = false;
+  refresh();
+}
+
 QString MaterialPanel::putOn(const std::string& file, const std::string& type) {
   const doc::Prop* prop = m_session.document().scene->find(m_session.selected());
   if(!prop || prop->kind != doc::Prop::Kind::Daz || !prop->model)

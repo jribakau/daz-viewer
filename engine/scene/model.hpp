@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,9 @@ struct FlattenOptions {
   /// Its materials as the document has them (doc::PropMaterials: edited, or made again with other
   /// presets), in place of its own, with the images they read; none: its own
   const MaterialSet* materials = nullptr;
+  /// Its vertex sets not drawn (a worn item hidden), in order: their parts aren't placed, nor do their
+  /// strands settle
+  std::span<const uint32_t> hidden;
 };
 
 /// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it

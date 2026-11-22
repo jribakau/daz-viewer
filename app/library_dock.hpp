@@ -49,6 +49,17 @@ public:
   /// What puts a material preset on what is selected (the Material tab's): what it did, for the status
   using PutOn = std::function<QString(const library::File& file)>;
   void setPutOn(PutOn putOn) { m_putOn = std::move(putOn); }
+  /// What says whether the figure clothing goes on wears the file at library path `file` already: then
+  /// putting it on takes it off, as a second click did in the old app
+  void setWornCheck(std::function<bool(const std::string& file)> worn) { m_worn = std::move(worn); }
+  /// What to call with the index each time one is made (the Wardrobe tab's colours)
+  void setIndexListener(std::function<void(std::shared_ptr<const library::Index>)> listener) {
+    m_indexListener = std::move(listener);
+  }
+  /// Indexes the content library if it hasn't yet, whether it shows or not
+  void requestIndex();
+  /// Says again what the selected card's button does: what the figure wears changed (Put on, Take off)
+  void refreshSelection() { showSelection(); }
   /// Shows the Library on its material presets, searched for `text`
   void showMaterials(const QString& text);
 
@@ -80,15 +91,17 @@ private:
   void       showProductPicture();
   QListView* makeGrid(CardModel* model);
 
-  AddToScene                            m_addToScene;
-  PutOn                                 m_putOn;
-  std::vector<std::filesystem::path>    m_roots;
-  std::filesystem::path                 m_cacheFolder;
-  std::shared_ptr<const library::Index> m_index;
-  library::KindSet                      m_kinds    = library::kAllKinds;
-  uint32_t                              m_product  = library::kNoProduct;  // the product whose page shows
-  bool                                  m_started  = false;                // indexed, or on its way
-  bool                                  m_indexing = false;
+  AddToScene                                                 m_addToScene;
+  PutOn                                                      m_putOn;
+  std::function<bool(const std::string&)>                    m_worn;
+  std::function<void(std::shared_ptr<const library::Index>)> m_indexListener;
+  std::vector<std::filesystem::path>                         m_roots;
+  std::filesystem::path                                      m_cacheFolder;
+  std::shared_ptr<const library::Index>                      m_index;
+  library::KindSet                                           m_kinds = library::kAllKinds;
+  uint32_t    m_product  = library::kNoProduct;  // the product whose page shows
+  bool        m_started  = false;                // indexed, or on its way
+  bool        m_indexing = false;
   std::string m_gridShows;  // what the grid was last filled with: unchanged, it keeps its place
 
   Thumbnails*      m_thumbnails   = nullptr;  // a child

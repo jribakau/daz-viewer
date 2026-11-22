@@ -163,6 +163,30 @@ from two workers without losing each other: a reshape makes the geometry alone (
 figure as well as the model it was read as (`Session::materialSource`); a version whose drawn materials changed is never
 drawn alike (`drawnAlike`).
 
+What a figure wears is its `EditableFigure`'s items (`EditableFigure::Item`: each node of a worn file that hangs from
+none of that file's others, keyed `w<n>` for the n-th file and `.<k>` for its k-th piece as the old app keyed them, with
+its share of the model: vertex sets, parts, materials, lights; its surfaces know its key, `daz::Surface::worn`). An item's
+own dials (a garment's Loosen Neck, a hair's style: `EditableFigure::itemDials`, its Morphs folder's dials that aren't
+copies of the body's) are named `<stem>@<key>` in the prop's shaping, as `figure.morphs` names them. The Library's
+wardrobe and hair go on through `Session::putOn` (a file worn already comes off), on the restyler: `daz::wearItems`
+(`daz/wardrobe.*`, in `figure.cpp` for its builder) reads only the item's files against the figure's rig, merges it into
+the model and makes a new figure of the same body (`EditableFigure(store, body, parts)`: the body's index, deltas read,
+formulas and fitting surface shared, `EditableFigure::Body`), then reshapes with the shape before so only the item is
+fitted; the same garment (a node definition in common) comes off first. `takeOffItems` takes an item's sets, parts,
+materials and lights out (its bones and skins stay), nothing reshaped. Each lands as an undo step on the version it was
+made for (else it is made again), the Material tab's edits moved with their materials and the prop's
+`MaterialSource` one more of its list. A hidden item is the prop's `hiddenItems` (flatten leaves its sets unplaced:
+`FlattenOptions::hidden`); a colour is `MaterialChoices::colors` (laid over the item as it came, before the presets).
+A scene file's `figure.worn` (`io/scene_worn.*`) is read whole, hidden items too (put on and hidden, so the "#n" material
+keys count them as the old app did), and written over the entries it was read from, what this app doesn't read of one
+kept (its cloth, tight, fit), those it couldn't put on (`Prop::unworn`) kept as they were. A pose preset's node
+visibility (a geograft's Apply and Remove) and a worn item's dial by its node go through `applyPosePreset`. The Wardrobe
+tab (`app/wardrobe_panel.*`, its shelves `app/wardrobe_list.*`) lists them under Hair, Clothing, Props and Body for the
+figure the Morphs tab edits, with a row's colours (its product's material presets from the Library's index), tint, fit
+dials, parts, and its surfaces' maps, tiling and fabric (`scene/fabric.*`: the old app's fabrics.rs weaves, made in
+memory for the tiles; the fabric isn't drawn yet). `--wear <library path>` puts one on a smoke run's first figure, hides
+it, takes it off and undoes each.
+
 File › Export glTF (`app/model_exporter.*`) writes the scene, or the selected prop and what stands in it (at the
 origin), as a .glb (`io/gltf_export.*`, round-tripped through `io::importGltf` in its tests) from the document's
 version the dialog showed, on a thread of its own: each prop placed under a node of its own, a hidden one hidden

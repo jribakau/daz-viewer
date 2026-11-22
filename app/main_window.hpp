@@ -31,6 +31,7 @@ class MaterialPanel;
 class ModelExporter;
 class MorphsPanel;
 class PosePanel;
+class WardrobePanel;
 class RenderPanel;
 class ScenePanel;
 class Sidebar;
@@ -96,6 +97,10 @@ public:
   /// first surface, undoes it, and says in the log what each did: what the Material tab does, for an
   /// unattended run (--material-preset)
   void putMaterialPresetWhenDrawn(const QString& file);
+  /// Once the scene opened is drawn, shows the Wardrobe tab and puts the DAZ file at library path `file`
+  /// (clothing, a hair) on its first DAZ figure as the Library does, then hides it, undoes that, takes it
+  /// off and undoes that, and says in the log what each did, for an unattended run (--wear)
+  void wearWhenDrawn(const QString& file);
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -151,11 +156,12 @@ private:
   bool                                         m_reportedFailure = false;  // the viewport's failure() has been shown
   QTimer                                       m_timingTimer;              // timeEditOnceDrawn's
   int                                          m_timingStep = 0;
-  std::optional<glm::vec2>                     m_pickWhenDrawn;          // pickWhenDrawn's, until it is picked
-  std::optional<std::pair<std::string, float>> m_dialWhenDrawn;          // setDialWhenDrawn's, until it is drawn
-  bool                                         m_dialSet     = false;    // and set
-  MorphsPanel*                                 m_morphsPanel = nullptr;  // m_sidebar's
-  PosePanel*                                   m_posePanel   = nullptr;  // m_sidebar's
+  std::optional<glm::vec2>                     m_pickWhenDrawn;            // pickWhenDrawn's, until it is picked
+  std::optional<std::pair<std::string, float>> m_dialWhenDrawn;            // setDialWhenDrawn's, until it is drawn
+  bool                                         m_dialSet       = false;    // and set
+  MorphsPanel*                                 m_morphsPanel   = nullptr;  // m_sidebar's
+  PosePanel*                                   m_posePanel     = nullptr;  // m_sidebar's
+  WardrobePanel*                               m_wardrobePanel = nullptr;  // m_sidebar's
   // setPoseWhenDrawn's: the bone, the channel's kind and axis, and the value, until it is drawn
   struct PoseWhenDrawn {
     std::string bone, kind, axis;

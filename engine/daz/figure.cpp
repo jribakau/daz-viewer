@@ -15,6 +15,7 @@
 #include "engine/daz/restyle.hpp"
 #include "engine/daz/subdivide.hpp"
 #include "engine/daz/surfaces.hpp"
+#include "engine/daz/wardrobe.hpp"
 #include "engine/io/ies_profile.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/scene/color.hpp"
@@ -26,6 +27,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -35,6 +37,7 @@
 #include <numeric>
 #include <optional>
 #include <unordered_map>
+#include <set>
 #include <span>
 #include <thread>
 
@@ -100,6 +103,8 @@ constexpr size_t kMostNodeDepth = 256;
 constexpr size_t kPolygonHead  = 2;
 constexpr size_t kPolylineHead = 2;
 constexpr size_t kTriangle     = 3;
+// a mesh that follows the figure but is of no item of it (a figure of the asset's own beside it)
+constexpr uint32_t kNoItem = std::numeric_limits<uint32_t>::max();
 
 // A DSON array of strings
 std::vector<std::string> stringsOf(std::optional<Element> array) {
@@ -343,6 +348,18 @@ std::string pathKey(std::string_view path) {
   return key;
 }
 
+// The number of the file a worn item's key names ("w3.2": 3); 0 for none
+int numberOfKey(std::string_view key) {
+  int number = 0;
+  if(key.size() > 1 && key[0] == 'w')
+    std::from_chars(key.data() + 1, key.data() + key.size(), number);
+  return number;
+}
+// The key of a file's `piece`, its first's being `base` ("w3": "w3", "w3.1", ...)
+std::string keyOfPiece(const std::string& base, uint32_t piece) {
+  return piece == 0 ? base : std::format("{}.{}", base, piece);
+}
+
 // An add-on a character's post-load script loads (Genesis 9's eyes), and the material presets it puts
 // on it, as library paths
 struct Addon {
@@ -437,8 +454,11 @@ public:
   }
 
   /// The .duf at `file`, the next item: each of its nodes' geometries, with the materials its scene
-  /// gives them
-  std::string addDuf(const std::string& file) {
+  /// gives them; of a file put on the figure, only the pieces `only` lists, where it lists them (each
+  /// of its nodes that hangs from none of its others is a piece, in the order they are placed)
+  std::string addDuf(const std::string& file, std::optional<std::set<uint32_t>> only = std::nullopt) {
+    m_onlyPieces   = std::move(only);
+    m_pieces       = 0;
     const auto duf = m_store.file(file);
     if(!duf)
       return duf.error();
@@ -453,23 +473,123 @@ public:
         materials.push_back(material);
     if(const auto held = member(*scene, "nodes"); !held || held->get_array().get(nodes) != simdjson::SUCCESS)
       return std::format("{} has no nodes", file);
-    // the dials the asset's scene sets (a character's shape), by the id their files give them
-    simdjson::dom::array modifiers;
-    if(const auto held = member(*scene, "modifiers"); m_items == 0 && held && held->get_array().get(modifiers) == simdjson::SUCCESS)
+    // the dials the asset's scene sets (a character's shape; an item's style), by the id their files
+    // give them
+    simdjson::dom::array                       modifiers;
+    std::vector<std::pair<std::string, float>> dials;
+    if(const auto held = member(*scene, "modifiers"); held && held->get_array().get(modifiers) == simdjson::SUCCESS)
       for(const Element modifier : modifiers)
         if(const auto channel = member(modifier, "channel")) {
           const std::string_view url = textOf(modifier, "url");
-          m_dials.emplace_back(decodeUri(url.substr(url.find('#') + 1)),
-                               float(numberOf(*channel, "current_value", numberOf(*channel, "value"))));
+          dials.emplace_back(decodeUri(url.substr(url.find('#') + 1)),
+                             float(numberOf(*channel, "current_value", numberOf(*channel, "value"))));
         }
+    if(m_items == 0)
+      m_dials = dials;
     // its nodes by id, so each is placed after its parent
     std::unordered_map<std::string, Element> byId;
     for(const Element node : nodes)
       byId.try_emplace(std::string(textOf(node, "id")), node);
+    const size_t itemsBefore = m_worn.size();
     for(const Element node : nodes)
       placeNode(**duf, node, byId, materials);
+    for(size_t i = itemsBefore; i < m_worn.size(); ++i)
+      m_worn[i].own = dials;
+    m_fileOf.push_back(file);
     ++m_items;
     return {};
+  }
+
+  /// Reads what is put on `figure` from here on, as a load reads what a figure wears: its rig, its root
+  /// and its Morphs folder the figure's, `filesRead` files read before (each file now an item's), and
+  /// its model's nodes as they stand, after which the bones an item brings of its own are added.
+  /// The model it builds holds only what is put on, its nodes but the figure's (wearItems merges it).
+  void wearOn(const EditableFigure& figure, const scene::Model& model, uint32_t filesRead) {
+    m_rig         = figure.rig();
+    m_rigSource   = &m_wearer;
+    m_rigRoot     = figure.parts().root;
+    m_morphFolder = figure.parts().morphFolder;
+    m_items       = filesRead;
+    m_fileOf.assign(filesRead, std::string());
+    out.model.name  = model.name;
+    out.model.nodes = model.nodes;
+  }
+  /// What a wear read (wearOn): the meshes that follow the figure, the bones its items brought of their
+  /// own, and the rig with them
+  std::vector<EditableFigure::WornMesh> takeFollowers() {
+    std::vector<EditableFigure::WornMesh> worn;
+    for(Follower& follower : m_followers)
+      worn.push_back({.set         = follower.set,
+                      .mesh        = std::move(follower.mesh),
+                      .uvs         = std::move(follower.uvs),
+                      .groups      = follower.groups,
+                      .strongest   = std::move(follower.strongest),
+                      .rigidity    = std::move(follower.rigidity),
+                      .morphFolder = std::move(follower.morphFolder),
+                      .geometry    = std::move(follower.geometry),
+                      .item        = std::move(follower.item),
+                      .owner       = follower.owner});
+    m_followers.clear();
+    return worn;
+  }
+  const Skeleton&              rig() const { return m_rig; }
+  const std::vector<uint32_t>& itemBones() const { return m_itemBones; }
+  const std::vector<double>&   areas() const { return m_areas; }
+
+  /// Its worn items finished: those that came to nothing (no geometry, no light) left out, the rest
+  /// each with the library path of the file it came from (none for the asset's own) and a key: the
+  /// request's for its piece of its file, else its node's id (of the asset's own), else the next
+  /// "w<n>" (".<k>" after it for a file's k-th piece) of none in `taken` (what the figure wears
+  /// already) or the request; and each of their surfaces knowing its item's key
+  void finishItems(std::span<const WornItem> request, std::vector<std::string> taken, int64_t lastId = 0) {
+    int wears = 0;  // the last file's number a key has
+    for(const WornItem& asked : request) {
+      wears  = std::max(wears, numberOfKey(asked.key));
+      lastId = std::max(lastId, asked.id);
+    }
+    for(const std::string& key : taken)
+      wears = std::max(wears, numberOfKey(key));
+    std::vector<uint32_t>             kept(m_worn.size(), kNoItem);
+    std::vector<EditableFigure::Item> items;
+    std::map<uint32_t, std::string>   baseOf;  // each file's key
+    for(size_t i = 0; i < m_worn.size(); ++i) {
+      EditableFigure::Item& item = m_worn[i];
+      if(item.sets.empty() && item.lights.empty())
+        continue;
+      const uint32_t piece = m_pieceOf[i];
+      if(item.file > 0) {
+        item.asset = m_fileOf[item.file];
+        std::string key;
+        // the request's: its key for this piece, else (a file from before keys) its number by its label
+        for(const WornItem& asked : request)
+          if(pathKey(asked.asset) == pathKey(item.asset)
+             && (asked.key.empty() ? asked.label == item.label : uint32_t(pieceOfKey(asked.key)) == piece)) {
+            key     = asked.key;
+            item.id = asked.id;
+          }
+        if(key.empty() || std::ranges::contains(taken, key)) {
+          auto base = baseOf.find(item.file);
+          if(base == baseOf.end() || std::ranges::contains(taken, keyOfPiece(base->second, piece)))
+            base = baseOf.insert_or_assign(item.file, std::format("w{}", ++wears)).first;
+          key = keyOfPiece(base->second, piece);
+        } else
+          baseOf.try_emplace(item.file, key.substr(0, key.find('.')));
+        item.key = std::move(key);
+      } else
+        // the asset's own: by its node's id, as the old app named them, once
+        for(int again = 1; std::ranges::contains(taken, item.key); ++again)
+          item.key = std::format("{}.{}", m_worn[i].node, again);
+      taken.push_back(item.key);
+      if(item.id <= 0)
+        item.id = ++lastId;
+      for(const uint32_t surface : item.materials)
+        m_surfaces[surface].worn = item.key;
+      kept[i] = uint32_t(items.size());
+      items.push_back(std::move(item));
+    }
+    m_worn = std::move(items);
+    for(Follower& follower : m_followers)
+      follower.owner = follower.owner < kept.size() ? kept[follower.owner] : kNoItem;
   }
 
   /// Its shape and pose, through the figure kept to be shaped again (EditableFigure): the files'
@@ -501,7 +621,9 @@ public:
                             .rigidity    = std::move(follower.rigidity),
                             .morphFolder = std::move(follower.morphFolder),
                             .geometry    = std::move(follower.geometry),
-                            .item        = std::move(follower.item)});
+                            .item        = std::move(follower.item),
+                            .owner       = follower.owner});
+    parts.items = m_worn;
     m_shaped.clear();
     m_followers.clear();
     const auto figure = std::make_shared<const EditableFigure>(m_store, std::move(parts));
@@ -752,6 +874,13 @@ public:
 
   /// How many files have been read: the next one's item
   uint32_t items() const { return m_items; }
+  /// What the files put on the figure, once finished (finishItems)
+  const std::vector<EditableFigure::Item>& wornItems() const { return m_worn; }
+  /// The library path of the file read as `item` (Surface::item); empty for one read before a wear
+  const std::string& fileOf(uint32_t item) const {
+    static const std::string none;
+    return item < m_fileOf.size() ? m_fileOf[item] : none;
+  }
   /// Whether a node of that name came in with `item`
   bool hasNode(uint32_t item, std::string_view node) const {
     return std::ranges::any_of(m_surfaces, [&](const Surface& s) { return s.item == item && s.node == node; });
@@ -837,10 +966,12 @@ public:
   /// first (an 8K map takes 2 s on a thread alone: begun last, it would hold the load up). Its helpers'
   /// work is late, as nothing but the end of the load waits on it; and it reads nothing else of the
   /// builder's, so it runs beside the meshes' subdividing and shaping.
+  /// Those held already (holdImages) aren't.
   std::vector<DecodedImage> decodeImages() const {
     std::vector<DecodedImage> images;
     for(const PendingTexture& texture : m_textures)
-      if(std::ranges::none_of(images, [&](const DecodedImage& d) { return d.key == texture.key; }))
+      if(!m_held.contains(texture.key)
+         && std::ranges::none_of(images, [&](const DecodedImage& d) { return d.key == texture.key; }))
         images.push_back({.key = texture.key});
     // a file's size stands for its decoding's work; a layered image's layers' aren't known, so it goes first
     const auto sizeOf = [&](const std::string& path) {
@@ -867,11 +998,24 @@ public:
     return images;
   }
 
+  /// The images the materials read that `source` holds decoded already (a figure's something is put
+  /// on): decodeImages leaves them, and takeImages takes them as they are
+  void holdImages(const MaterialSource& source) {
+    for(const PendingTexture& texture : m_textures)
+      if(auto image = source.image(texture.key))
+        m_held.emplace(texture.key, std::move(image));
+  }
+
   /// Adds the images decodeImages() decoded to the model, and points the materials' textures at them;
   /// what its materials are made again from keeps them too (MaterialSource)
   void takeImages(std::vector<DecodedImage> decoded) {
     auto source = std::make_shared<MaterialSource>(std::move(m_base), std::move(m_areas), m_options.maxTextureSize);
     std::map<ImageKey, uint32_t> slot;
+    for(const auto& [key, image] : m_held) {
+      slot.emplace(key, uint32_t(out.model.images.size()));
+      out.model.images.push_back(image);
+      source->keep(key, image);
+    }
     for(DecodedImage& d : decoded) {
       if(!d.image) {
         out.notes.push_back(d.image.error());
@@ -942,6 +1086,28 @@ private:
     const std::string      name(textOf(node, "name", id));
     const std::string      label(textOf(node, "label", name));  // as DAZ Studio's Scene pane names it
 
+    // the worn item it is of: its parent's; a node of a file put on the figure that hangs from none of
+    // that file's (or one of the figure's own file that conforms to it) is an item of its own
+    std::optional<uint32_t> item;
+    if(m_skipped.contains(parentKey))
+      return skip(key);  // of a piece not put on
+    if(const auto parentItem = m_itemOfNode.find(parentKey); !parentKey.empty() && parentItem != m_itemOfNode.end())
+      item = parentItem->second;
+    else if(m_items > 0 || member(node, "conform_target")) {
+      // the file's next piece, unless the request leaves it off (a hair's cap taken off before)
+      const uint32_t piece = m_pieces++;
+      if(m_items > 0 && m_onlyPieces && !m_onlyPieces->contains(piece))
+        return skip(key);
+      m_worn.push_back({.label = label, .node = name, .key = id, .file = m_items});
+      m_pieceOf.push_back(piece);
+      item = uint32_t(m_worn.size() - 1);
+    }
+    if(item) {
+      m_itemOfNode[key] = *item;
+      if(definition && type != kBoneType)
+        m_worn[*item].sources.push_back(std::format("{}#{}", definition->file->name(), ref->id));
+    }
+
     std::optional<uint32_t>         bone;
     std::shared_ptr<const Skeleton> skeleton;
     std::string                     figureKey;
@@ -977,9 +1143,11 @@ private:
       // a light shines down its node's -Z; one that isn't drawn is counted by why
       if(type == kLightType) {
         const Element sources[] = {definition->entry, node};
-        if(auto light = readLight(sources, [this](std::string_view file) { return lightProfile(file); }))
+        if(auto light = readLight(sources, [this](std::string_view file) { return lightProfile(file); })) {
+          if(item)
+            m_worn[*item].lights.push_back(uint32_t(out.model.lights.size()));
           out.model.lights.push_back({.light = *light, .node = *bone + 1});
-        else
+        } else
           ++m_unlit[light.error()];
       }
     }
@@ -990,7 +1158,7 @@ private:
     simdjson::dom::array geometries;
     if(const auto held = member(node, "geometries"); held && held->get_array().get(geometries) == simdjson::SUCCESS)
       for(const Element geometry : geometries)
-        addGeometry(duf, geometry, materials, id, name, label, skeleton.get(), figureKey, bone);
+        addGeometry(duf, geometry, materials, id, name, label, skeleton.get(), figureKey, bone, item);
     return bone;
   }
 
@@ -1146,7 +1314,8 @@ private:
                    const std::string&       label,
                    const Skeleton*          skeleton,
                    const std::string&       figureKey,
-                   std::optional<uint32_t>  placedAt) {
+                   std::optional<uint32_t>  placedAt,
+                   std::optional<uint32_t>  item) {
     const std::string instanceId(textOf(instance, "id"));
     const auto        ref = parseRef(textOf(instance, "url"), duf.name());
     if(!ref)
@@ -1243,10 +1412,14 @@ private:
       return note(std::format("{}: geometry {} has no polygons in its material groups", duf.name(), instanceId));
     const auto set = uint32_t(out.model.vertices.size());
     out.model.vertices.push_back(std::move(vertices));
+    if(item)
+      m_worn[*item].sets.push_back(set);
     // a figure's mesh: the rig's own, which its dials shape, or one that follows it, fitted to its shape
     if(weights) {
       const uint32_t root = placedAt.value_or(m_rigRoot);
       std::vector<uint32_t> strongest = addSkin(*weights, *skeleton, figureKey, root, positionOf, out.model.vertices.back());
+      if(item)
+        m_worn[*item].skins.push_back(*out.model.vertices.back().skin);
       std::string key = std::format("{}#{}", definition->file->name(), ref->id);
       if(skeleton == m_rigSource) {
         // the body's skin, by rig bone: what its body sliders are made from
@@ -1269,7 +1442,8 @@ private:
                                .rigidity    = readRigidity(definition->entry, geometry->mesh.positions.size()),
                                .morphFolder = std::string(folder.begin(), folder.end()),
                                .geometry    = std::move(key),
-                               .item        = label});
+                               .item        = label,
+                               .owner       = item.value_or(kNoItem)});
       }
     }
     std::vector<std::optional<uint32_t>> partOf(groups.size());
@@ -1279,6 +1453,10 @@ private:
       const uint32_t part         = uint32_t(out.model.parts.size());
       const uint32_t surface      = surfaceFor(duf, materialOf[g], geometry->groups[g], node);
       m_surfaces[surface].strands = stranded;
+      if(item) {
+        m_worn[*item].parts.push_back(part);
+        m_worn[*item].materials.push_back(surface);
+      }
       out.model.parts.push_back({.vertices = set, .indices = std::move(groups[g]), .material = surface});
       out.model.placements.push_back({.part = part, .node = rigid ? *placedAt + 1 : 0});
       partOf[g] = part;
@@ -1322,8 +1500,9 @@ private:
   // the model's skeleton (a model node a bone, after its root): the first figure's, its bones first, then
   // the bones of what it wears that it hasn't; and each file's own, read once
   Skeleton              m_rig;
-  const Skeleton*       m_rigSource = nullptr;  // the first figure's, of m_skeletons
-  uint32_t              m_rigRoot   = 0;        // its root's bone
+  const Skeleton*       m_rigSource = nullptr;  // the first figure's, of m_skeletons; m_wearer's in a wear
+  Skeleton              m_wearer;               // what m_rigSource is while putting things on a figure
+  uint32_t              m_rigRoot = 0;          // its root's bone
   std::vector<uint32_t> m_itemBones;            // what its items add of their own (a skirt's)
   // the scene's nodes' bones (none for one that has none), and the figure each bone node is of, by the
   // item and the node's id ("0:hip"); each figure's bones, by its node's key and the bone's id
@@ -1351,8 +1530,27 @@ private:
     std::optional<Rigidity> rigidity;
     std::string             morphFolder;  // where its own copies of the body's dials would be
     std::string             geometry;
-    std::string             item;  // its node's label ("Genesis 9 Eyes"), else its name
+    std::string             item;             // its node's label ("Genesis 9 Eyes"), else its name
+    uint32_t                owner = kNoItem;  // its worn item (m_worn)
   };
+  // what it wears, each node of a file put on it that hangs from none of that file's, and what of the
+  // model is its; and the item each placed node is of, by its key
+  std::vector<EditableFigure::Item>         m_worn;
+  std::vector<uint32_t>                     m_pieceOf;  // each item's place among its file's pieces
+  std::unordered_map<std::string, uint32_t> m_itemOfNode;
+  std::vector<std::string>                  m_fileOf;  // each file read's library path, in order
+  // the pieces of the file being read: how many so far, and those put on (none: all of them); the
+  // nodes of those left off, by key
+  uint32_t                          m_pieces = 0;
+  std::optional<std::set<uint32_t>> m_onlyPieces;
+  std::set<std::string>             m_skipped;
+
+  // A node of a piece not put on, left out with every node under it
+  std::optional<uint32_t> skip(const std::string& key) {
+    m_skipped.insert(key);
+    m_sceneBone[key] = std::nullopt;
+    return std::nullopt;
+  }
   std::string                                          m_morphFolder;
   std::vector<std::pair<std::string, float>>           m_dials;
   std::vector<Shaped>                                  m_shaped;
@@ -1375,14 +1573,15 @@ private:
     std::vector<std::optional<uint32_t>> partOf;
     std::vector<GroupHair>               hair;  ///< each material group's
   };
-  std::vector<Stranding>                        m_stranding;
-  uint32_t                                      m_items = 0;  // files read
-  std::vector<Surface>                          m_surfaces;   // a part's material is its index here
-  std::vector<PendingTexture>                   m_textures;
-  std::vector<std::pair<uint32_t, EmittedFlux>> m_fluxes;  // the emitters whose light is a flux, by material
-  std::vector<Surface>                          m_base;  // the surfaces as the asset came, before the request's presets
-  std::vector<double>                           m_areas;  // each material's area at rest, its flux's (0 for the rest)
-  std::map<std::string, size_t>                 m_unlit;  // the lights left out, by why
+  std::vector<Stranding>                                  m_stranding;
+  uint32_t                                                m_items = 0;  // files read
+  std::vector<Surface>                                    m_surfaces;   // a part's material is its index here
+  std::vector<PendingTexture>                             m_textures;
+  std::map<ImageKey, std::shared_ptr<const scene::Image>> m_held;    // decoded before, by holdImages
+  std::vector<std::pair<uint32_t, EmittedFlux>>           m_fluxes;  // the emitters whose light is a flux, by material
+  std::vector<Surface>          m_base;   // the surfaces as the asset came, before the request's presets
+  std::vector<double>           m_areas;  // each material's area at rest, its flux's (0 for the rest)
+  std::map<std::string, size_t> m_unlit;  // the lights left out, by why
 
   // The photometric web at library path `file` (a light's Light Profile), read once for the store; none
   // where it can't be, which the notes say (its light then shines evenly)
@@ -1435,18 +1634,28 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
   builder.readAhead(dufs);
   if(std::string error = builder.addDuf(asset); !error.empty())
     return std::unexpected(std::move(error));
-  // a file of several items (an outfit, a hair and its parts) is listed once an item: it is read once
+  // a file of several items (an outfit, a hair and its parts) is listed once an item: it is read once,
+  // and where each of its items has a key, those pieces of it alone are put on (one taken off stays off)
   std::map<std::string, uint32_t> itemOf = {{pathKey(asset), 0}};
   for(const WornItem& worn : request.worn) {
     const std::string key = pathKey(worn.asset);
     if(itemOf.contains(key))
       continue;
+    std::optional<std::set<uint32_t>> pieces = std::set<uint32_t>();
+    for(const WornItem& same : request.worn)
+      if(pathKey(same.asset) == key) {
+        if(same.key.empty())
+          pieces.reset();
+        if(pieces)
+          pieces->insert(uint32_t(pieceOfKey(same.key)));
+      }
     const uint32_t item = builder.items();
-    if(std::string error = builder.addDuf(worn.asset); !error.empty())
+    if(std::string error = builder.addDuf(worn.asset, std::move(pieces)); !error.empty())
       builder.out.notes.push_back(std::move(error));
     else
       itemOf.emplace(key, item);
   }
+  builder.finishItems(request.worn, {});
 
   // what the character's script puts on its add-ons: a brow style's own materials, then its own
   for(uint32_t item = 1; item < builder.items(); ++item)
@@ -1458,19 +1667,22 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
       if(const auto worn = itemOf.find(pathKey(addon.file)); worn != itemOf.end())
         for(const std::string& preset : addon.presets)
           builder.addPreset(preset, worn->second);
-  // each item's colour, once however often its file is listed
-  std::vector<std::pair<uint32_t, std::string>> colored;
-  for(const WornItem& worn : request.worn)
-    if(const auto item = itemOf.find(pathKey(worn.asset)); item != itemOf.end() && !worn.color.empty()) {
-      if(std::ranges::contains(colored, std::pair(item->second, worn.color)))
-        continue;
-      colored.emplace_back(item->second, worn.color);
-      builder.addPreset(worn.color, item->second);
-    }
   // as it came, which its materials are made again from; then the scene's presets and choices over it
   std::vector<Surface> base = builder.surfaces();
   for(const std::string& preset : request.presets)
     builder.addPreset(preset, 0);
+  // each item's colour, a choice of its item's (by its key, by its piece's label where it has none, else
+  // each item of its file), once
+  scene::MaterialChoices choices = request.choices;
+  for(const WornItem& worn : request.worn)
+    for(const EditableFigure::Item& item : builder.wornItems())
+      if(!worn.color.empty()
+         && (worn.key.empty() ? pathKey(item.asset) == pathKey(worn.asset) && (worn.label.empty() || worn.label == item.label) :
+                                item.key == worn.key)
+         && !std::ranges::contains(choices.colors, item.key, &std::pair<std::string, std::string>::first)) {
+        choices.colors.emplace_back(item.key, worn.color);
+        builder.out.colors.emplace_back(item.key, worn.color);
+      }
   std::vector<scene::MaterialEdits> edits;  // the maps a scene file's edits swap, by material
   if(!request.edits.empty()) {
     const std::vector<std::string> keys = surfaceKeys(builder.surfaces());
@@ -1480,7 +1692,7 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
         edits[size_t(at - keys.begin())] = edited;
   }
   std::vector<std::string> setBy;  // each surface's preset that set it last, for the Material tab
-  for(std::string& note : applyChoices(store, builder.surfaces(), request.choices, edits, &setBy))
+  for(std::string& note : applyChoices(store, builder.surfaces(), choices, edits, &setBy))
     builder.out.notes.push_back(std::move(note));
   step(&LoadedAsset::Steps::read);
   core::throwIfStopped(options.stop);
@@ -1522,6 +1734,207 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
   if(std::string problem = builder.out.model.firstProblem(); !problem.empty())
     return std::unexpected(std::format("{}: {}", asset, problem));
   return std::move(builder.out);
+}
+
+}  // namespace fv::daz
+
+namespace fv::daz {
+
+namespace {
+// Each texture of `material` reading an image of its model's past `base` (one put on, whose images are
+// put after the figure's)
+void imagesAfter(scene::Material& material, uint32_t base) {
+  for(scene::TextureRef* texture : material.textures())
+    if(texture->image)
+      *texture->image += base;
+}
+}  // namespace
+
+std::expected<Redressed, std::string> wearItems(AssetStore&                  store,
+                                                const Wearer&                wearer,
+                                                std::span<const std::string> items,
+                                                const LoadOptions&           options) {
+  const auto              started = std::chrono::steady_clock::now();
+  const AssetStore::InUse inUse(store);
+  const EditableFigure&   figure = *wearer.figure;
+  Redressed::Steps        stepTimes;
+  const MaterialSource&   source = *wearer.materials;
+  // each file an item of its own, after every file the figure was read from
+  uint32_t filesRead = 1;
+  for(const Surface& surface : source.base())
+    filesRead = std::max(filesRead, surface.item + 1);
+  LoadOptions wearing = options;
+  wearing.subdivision = figure.subdivision();
+  Builder builder(store, wearing);
+  builder.wearOn(figure, *wearer.model, filesRead);
+  std::vector<std::string> files;
+  for(const std::string& file : items)
+    if(std::ranges::none_of(files, [&](const std::string& f) { return pathKey(f) == pathKey(file); }))
+      files.push_back(file);
+  auto       stepped = started;  // each step's time, ended as the next begins
+  const auto step    = [&](double Redressed::Steps::* into) {
+    const auto now = std::chrono::steady_clock::now();
+    stepTimes.*into += std::chrono::duration<double, std::milli>(now - stepped).count();
+    stepped = now;
+  };
+  builder.readAhead(files);
+  std::vector<std::string> failed;
+  for(const std::string& file : files)
+    if(std::string error = builder.addDuf(file); !error.empty())
+      failed.push_back(std::move(error));
+  std::vector<std::string> taken;
+  int64_t                  lastId = 0;
+  for(const EditableFigure::Item& item : figure.items()) {
+    taken.push_back(item.key);
+    lastId = std::max(lastId, item.id);
+  }
+  std::vector<WornItem> asked;
+  for(const std::string& file : files)
+    asked.push_back({.asset = file});
+  builder.finishItems(asked, taken, lastId);
+  if(builder.wornItems().empty())
+    return std::unexpected(!failed.empty() ?
+                               failed.front() :
+                               std::format("{} has nothing to wear", files.empty() ? std::string() : files.front()));
+  core::throwIfStopped(wearing.stop);
+
+  // what the figure's script puts on its add-ons, and a brow style's own materials
+  for(uint32_t item = filesRead; item < builder.items(); ++item)
+    for(const std::string_view brows : {kCardBrows, kFiberBrows})
+      if(builder.hasNode(item, brows))
+        builder.addPreset(std::format("{}{} MAT.duf", kBrowMaterials, brows == kCardBrows ? "Card Eyebrows" : "Fiber Eyebrows"), item);
+  if(!wearer.asset.empty())
+    if(const auto duf = store.file(wearer.asset))
+      for(const Addon& addon : addonsOf(**duf))
+        for(uint32_t item = filesRead; item < builder.items(); ++item)
+          if(pathKey(builder.fileOf(item)) == pathKey(addon.file))
+            for(const std::string& preset : addon.presets)
+              builder.addPreset(preset, item);
+  std::vector<Surface> base = builder.surfaces();
+  builder.lowerSurfaces(base);
+  builder.holdImages(source);
+  std::vector<Builder::DecodedImage> images;
+  std::exception_ptr                 decodeError;
+  std::jthread                       decoding([&] {
+    core::lowerThisThreadsPriority();
+    try {
+      images = builder.decodeImages();
+    } catch(...) {
+      decodeError = std::current_exception();
+    }
+  });
+  step(&Redressed::Steps::read);
+  builder.subdivideAll();
+  builder.makeRibbons();
+  builder.spreadFluxes();
+  decoding.join();
+  if(decodeError)
+    std::rethrow_exception(decodeError);
+  core::throwIfStopped(wearing.stop);
+  builder.takeImages(std::move(images));
+  step(&Redressed::Steps::drawn);
+
+  // what it takes off: what the figure wore of the same garment
+  std::vector<std::string> sources;
+  for(const EditableFigure::Item& item : builder.wornItems())
+    sources.insert(sources.end(), item.sources.begin(), item.sources.end());
+  const std::vector<uint32_t> replaced = sameGarment(figure, sources);
+  TakenOut                    left     = takeOut(figure, *wearer.model, source, replaced);
+  Redressed                   out;
+  for(const uint32_t item : replaced)
+    out.takenOff.push_back(figure.items()[item].key);
+
+  // what it brought, after what the figure has: its vertex sets, skins, parts, placements, materials,
+  // images and lights each numbered on, its bones after the figure's (the builder's nodes are the
+  // figure's, then those of the bones they brought)
+  scene::Model&       model = left.model;
+  const scene::Model& added = builder.out.model;
+  const auto          sets = uint32_t(model.vertices.size()), skins = uint32_t(model.skins.size()),
+                      parts = uint32_t(model.parts.size()), materials = uint32_t(model.materials.size()),
+                      imageBase = uint32_t(model.images.size()), lights = uint32_t(model.lights.size());
+  model.nodes = added.nodes;
+  for(const scene::Skin& skin : added.skins)
+    model.skins.push_back(skin);
+  for(size_t v = 0; v < added.vertices.size(); ++v) {
+    scene::ModelVertices set = added.vertices[v];
+    if(set.skin)
+      *set.skin += skins;
+    model.vertices.push_back(std::move(set));
+  }
+  std::vector<scene::Part>& allParts = model.parts.edit();
+  for(scene::Part part : added.parts.items()) {
+    part.vertices += sets;
+    part.material += materials;
+    allParts.push_back(std::move(part));
+  }
+  for(const scene::NodePlacement& placement : added.placements)
+    model.placements.push_back({.part = placement.part + parts, .node = placement.node});
+  for(scene::Material material : added.materials) {
+    imagesAfter(material, imageBase);
+    model.materials.push_back(std::move(material));
+  }
+  model.images.insert(model.images.end(), added.images.begin(), added.images.end());
+  model.surfaces.insert(model.surfaces.end(), added.surfaces.begin(), added.surfaces.end());
+  model.lights.insert(model.lights.end(), added.lights.begin(), added.lights.end());
+  out.materialWas = std::move(left.materialWas);
+  out.materialWas.resize(model.materials.size());
+
+  // the figure's parts with them: their meshes to fit, their items, the bones they brought
+  EditableFigure::Parts& dressed  = left.parts;
+  const auto             itemBase = uint32_t(dressed.items.size());
+  for(EditableFigure::WornMesh& worn : builder.takeFollowers()) {
+    worn.set += sets;
+    if(worn.owner != kNoItem)
+      worn.owner += itemBase;
+    dressed.worn.push_back(std::move(worn));
+  }
+  const auto movedOn = [](std::vector<uint32_t>& places, uint32_t by) {
+    for(uint32_t& place : places)
+      place += by;
+  };
+  for(EditableFigure::Item item : builder.wornItems()) {
+    movedOn(item.sets, sets);
+    movedOn(item.skins, skins);
+    movedOn(item.parts, parts);
+    movedOn(item.materials, materials);
+    movedOn(item.lights, lights);
+    out.put.push_back(item.key);
+    dressed.items.push_back(std::move(item));
+  }
+  dressed.rig = builder.rig();
+  dressed.itemBones.insert(dressed.itemBones.end(), builder.itemBones().begin(), builder.itemBones().end());
+  std::vector<double> areas = std::move(left.areas);
+  for(size_t m = 0; m < added.materials.size(); ++m)
+    areas.push_back(builder.out.materials->area(m));
+  // its surfaces as they came, each knowing its item's key (finishItems gave the builder's theirs)
+  std::vector<Surface> dressedBase = std::move(left.base);
+  for(size_t m = 0; m < base.size(); ++m) {
+    base[m].worn = builder.surfaces()[m].worn;
+    dressedBase.push_back(std::move(base[m]));
+  }
+  out.materials = source.with(std::move(dressedBase), std::move(areas), builder.out.materials.get());
+  out.figure    = std::make_shared<const EditableFigure>(store, figure, std::move(dressed));
+
+  // fitted to the figure's shape and pose: what it had made comes out the same, shared; what was put
+  // on is past the meshes the shape knows, so it is fitted whatever moved
+  std::vector<std::optional<uint32_t>> wornWas = std::move(left.wornWas);
+  wornWas.resize(out.figure->parts().worn.size());
+  const std::shared_ptr<Shape> made = wearer.shape ? reshelved(*wearer.shape, wornWas) : nullptr;
+  step(&Redressed::Steps::merged);
+  Reshaped shaped = out.figure->reshape(store, wearer.values, model, made.get(), wearing.stop);
+  step(&Redressed::Steps::fitted);
+  out.model = std::move(shaped.model);
+  out.pose  = std::move(shaped.pose);
+  out.shape = std::move(shaped.shape);
+  out.notes = std::move(builder.out.notes);
+  out.notes.insert(out.notes.end(), failed.begin(), failed.end());
+  out.notes.insert(out.notes.end(), shaped.notes.begin(), shaped.notes.end());
+  out.materials->unheard(out.notes);  // said by the wear: a restyle doesn't tell them again
+  if(std::string problem = out.model.firstProblem(); !problem.empty())
+    return std::unexpected(std::format("{}: {}", files.front(), problem));
+  out.ms    = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  out.steps = stepTimes;
+  return out;
 }
 
 }  // namespace fv::daz

@@ -48,6 +48,8 @@ public:
   /// (a layered image a tattoo where it reaches the skin)
   /// @return what happened, for the Library's status
   QString putOn(const std::string& file, const std::string& type);
+  /// Picks the selected prop's material `material` to show, as a click on it would (the Wardrobe tab's)
+  void pick(uint32_t material);
 
 private:
   /// What a value row's control reads and sets

@@ -61,6 +61,11 @@ struct Prop {
   /// What the user made of its materials (the Material tab's edits, a DAZ figure's presets chosen),
   /// shared by every version that has it; none: its model's own
   std::shared_ptr<const PropMaterials> materials;
+  /// The keys of what a DAZ figure wears that it keeps on but doesn't draw (daz::EditableFigure::Item::key)
+  std::vector<std::string> hiddenItems;
+  /// A scene file's worn items a DAZ figure couldn't put on (a product not installed here), each by
+  /// io::wornIdentity: kept for a save to write back as they were
+  std::vector<std::string> unworn;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an

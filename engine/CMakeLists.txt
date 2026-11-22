@@ -21,6 +21,7 @@ fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
     scene/color.cpp scene/color.hpp
+    scene/fabric.cpp scene/fabric.hpp
     scene/gizmo.cpp scene/gizmo.hpp
     scene/surroundings.cpp scene/surroundings.hpp
     scene/look.hpp
@@ -38,7 +39,7 @@ fv_module(scene
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
-  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/gizmo_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
+  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/fabric_test.cpp scene/tests/gizmo_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
   DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
@@ -53,10 +54,11 @@ fv_module(io
     io/pose_names.hpp
     io/scene_file.cpp io/scene_file.hpp
     io/scene_materials.cpp io/scene_materials.hpp
+    io/scene_worn.cpp io/scene_worn.hpp
     io/tiff.cpp io/tiff.hpp
   DEPS fv_scene
   PRIVATE_DEPS fv_core fastgltf fastgltf::simdjson nlohmann_json nvpro2::nvimageformats stb zlibstatic)
-fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/tiff_test.cpp
+fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/scene_worn_test.cpp io/tests/tiff_test.cpp
   DEPS fv_io nlohmann_json nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
@@ -149,13 +151,14 @@ fv_module(daz
     daz/shape_preset.cpp daz/shape_preset.hpp
     daz/subdivide.cpp daz/subdivide.hpp
     daz/surfaces.cpp daz/surfaces.hpp
+    daz/wardrobe.cpp daz/wardrobe.hpp
   DEPS fastgltf::simdjson fv_scene
   PRIVATE_DEPS fv_core fv_io zlibstatic)
 fv_test(daz
   SOURCES daz/tests/dson_test.cpp daz/tests/disk_cache_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
     daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp daz/tests/editable_test.cpp daz/tests/shape_preset_test.cpp daz/tests/pose_test.cpp
-    daz/tests/restyle_test.cpp daz/tests/surfaces_test.cpp daz/tests/script_preset_test.cpp
+    daz/tests/restyle_test.cpp daz/tests/surfaces_test.cpp daz/tests/script_preset_test.cpp daz/tests/wardrobe_test.cpp
   DEPS fv_daz fv_io zlibstatic)
 
 # The content library as the Library browses it: its products (DAZ's install manifests) and the files a
@@ -186,7 +189,8 @@ fv_module(session
     session/pose_gizmo.cpp session/pose_gizmo.hpp
     session/session.cpp session/session.hpp session/session_pose.cpp
     session/session_materials.cpp session/session_materials.hpp
+    session/session_wardrobe.cpp session/session_wardrobe.hpp
     session/view_presets.cpp session/view_presets.hpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/view_presets_test.cpp DEPS fv_session fv_io fv_daz)
+fv_test(session SOURCES session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/view_presets_test.cpp session/tests/wardrobe_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)

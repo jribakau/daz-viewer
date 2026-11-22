@@ -17,8 +17,19 @@ struct ShapePreset {
   /// Its bones' channels ("name://@selection/l_thigh:?rotation/x/value"); a bone of none is the
   /// figure's own, its root ("name://@selection:?scale/general/value")
   std::vector<PoseValue> pose;
-  size_t                 unread = 0;  ///< values for what isn't the figure's own (a worn item's), or of a url not read
+  size_t                 unread   = 0;      ///< values for what isn't the figure's own, or of a url not read
   bool                   animated = false;  ///< its keys run over time (an animation's): its last key is what it sets
+  /// Nodes it shows or hides (a geograft's Apply and Remove presets: what it wears, by its node's name or
+  /// label), in order
+  std::vector<std::pair<std::string, bool>> shown;
+  /// A dial of another node's (a worn item's: a hair's style, "name://<node>#<modifier>:?value"), by the
+  /// node's name or label and the dial's modifier id
+  struct NodeDial {
+    std::string node;
+    std::string modifier;
+    float       value = 0.0f;
+  };
+  std::vector<NodeDial> nodeDials;
 };
 
 /// Reads the shape or pose preset at library path `file`
