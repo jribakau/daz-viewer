@@ -133,6 +133,40 @@ TEST_F(ControlsTest, AWholeNumberIsTypedAndItsLeastReadsAsItsName) {
   EXPECT_EQ(value, 144);
 }
 
+TEST_F(ControlsTest, ANumberWithAGapStepsAcrossItAndTakesNothingTypedIntoIt) {
+  // the Render tab's HDR paper white: Windows' at 0, else 80 to 500 nits
+  const Count count{.min = 0, .max = 500, .step = 10, .unit = QStringLiteral("nits"), .minText = QStringLiteral("Windows'"), .least = 80};
+  int value = 0;
+  controls.number(
+      form, "Paper white", {}, count, [&] { return value; },
+      [&](int v) {
+        value = v;
+        controls.refresh();
+      });
+  controls.refresh();
+  auto* box = only<QAbstractSpinBox>();
+  EXPECT_EQ(box->text(), "Windows'");
+  // the arrows: from Windows' straight to 80 and back, then by tens above it
+  box->stepUp();
+  EXPECT_EQ(value, 80);
+  box->stepUp();
+  EXPECT_EQ(value, 90);
+  box->stepDown();
+  box->stepDown();
+  EXPECT_EQ(value, 0);
+  EXPECT_EQ(box->text(), "Windows'");
+  // a value typed into the gap isn't taken: the box goes back to what it held
+  typeInto(box, "120");
+  EXPECT_EQ(value, 120);
+  typeInto(box, "50");
+  EXPECT_EQ(value, 120);
+  EXPECT_EQ(box->text(), "120");
+  // a step down from just above the least stops at it
+  typeInto(box, "85");
+  box->stepDown();
+  EXPECT_EQ(value, 80);
+}
+
 TEST_F(ControlsTest, ABoxClickedIntoSelectsItsNumber) {
   double value = 40.0;
   controls.slider(

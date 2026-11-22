@@ -25,9 +25,6 @@ public:
   const render::RenderSettings& settings() const { return m_settings; }
   /// The defaults from now on, kept nowhere: an unattended run's numbers don't hang on what was last chosen
   void useDefaults();
-  /// Whether the viewport's display is in HDR (render::Viewport::Stats::hdrDisplay): its HDR settings
-  /// apply there alone
-  void setHdrDisplay(bool hdr);
 
 private:
   /// One of a setting's choices: its value, its name in the saved settings, and its label
@@ -72,10 +69,9 @@ private:
   render::RenderSettings                             m_settings;
   std::function<void(const render::RenderSettings&)> m_onChange;
   Controls                                           m_controls;
-  std::vector<std::function<void(QSettings&)>>       m_load;                // each setting's, into m_settings
-  std::vector<std::function<void(QSettings&)>>       m_save;                // each setting's, from m_settings
-  bool                                               m_keep       = true;   // saved as they change
-  bool                                               m_hdrDisplay = false;  // setHdrDisplay's
+  std::vector<std::function<void(QSettings&)>>       m_load;         // each setting's, into m_settings
+  std::vector<std::function<void(QSettings&)>>       m_save;         // each setting's, from m_settings
+  bool                                               m_keep = true;  // saved as they change
 };
 
 }  // namespace fv::app

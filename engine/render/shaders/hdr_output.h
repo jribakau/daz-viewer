@@ -20,11 +20,14 @@
 namespace fv::render::shaderio {
 #endif
 
-/// Khronos PBR Neutral's start of compression (0.8 less the reflection it takes off), below which it is
-/// the identity; and how fast a compressed colour goes white (the specification's)
-static const float kHdrNeutralKnee         = 0.76F;
-static const float kHdrNeutralDesaturation = 0.15F;
-static const float kHdrNeutralReflection   = 0.04F;
+/// Khronos PBR Neutral's constants (the specification's, github.com/KhronosGroup/ToneMapping, PBR_Neutral),
+/// for SDR (display.h.slang's tonemapNeutral) and HDR alike: the reflection a shiny dielectric adds over its
+/// base colour facing the eye, which the curve takes off again so a base colour comes out as it is; the
+/// brightest channel past which highlights are compressed, 0.8 in before that is taken off; and how fast a
+/// compressed colour goes white (nvpro_core2's highlightDesaturation makes it a handle, which isn't read here)
+static const float kNeutralReflection   = 0.04F;
+static const float kNeutralCompressFrom = 0.8F - kNeutralReflection;
+static const float kNeutralDesaturation = 0.15F;
 /// Where ACES's SDR result starts to be opened: half of SDR white, as it compresses all the way up
 static const float kHdrAcesKnee = 0.5F;
 
@@ -39,21 +42,23 @@ inline float hdrOpenShoulder(float s, float knee, float peak) {
   return peak - D * D * w / (d * d + (D - d) * w);
 }
 
-/// Khronos PBR Neutral compressing toward `peak` instead of SDR white: the identity up to its start of
-/// compression, less its reflection, as in SDR (display.h.slang's tonemapNeutral at a peak of 1)
+/// Khronos PBR Neutral compressing toward `peak` instead of SDR white, as its reference gives it at a peak
+/// of 1 (pbrNeutral.glsl; display.h.slang's tonemapNeutral is this at 1): a colour whose brightest channel
+/// is under kNeutralCompressFrom comes out as it went in, less the reflection (less of it under twice the
+/// reflection, so black stays black); a brighter one has that channel brought under `peak` with its hue
+/// kept, then eased to white the more it was compressed
 inline float3 hdrNeutral(float3 color, float peak) {
   color              = max(color, float3(0.0F, 0.0F, 0.0F));
   const float lowest = min(color.x, min(color.y, color.z));
-  const float offset = lowest < 2.0F * kHdrNeutralReflection ? lowest - lowest * lowest / (4.0F * kHdrNeutralReflection) :
-                                                               kHdrNeutralReflection;
+  const float offset = lowest < 2.0F * kNeutralReflection ? lowest - lowest * lowest / (4.0F * kNeutralReflection) : kNeutralReflection;
   color           = color - float3(offset, offset, offset);
   const float top = max(color.x, max(color.y, color.z));
-  if(top < kHdrNeutralKnee)
+  if(top < kNeutralCompressFrom)
     return color;
-  const float d       = peak - kHdrNeutralKnee;
-  const float newPeak = peak - d * d / (top + d - kHdrNeutralKnee);
+  const float d       = peak - kNeutralCompressFrom;
+  const float newPeak = peak - d * d / (top + d - kNeutralCompressFrom);
   color               = color * (newPeak / top);
-  const float toWhite = 1.0F - 1.0F / (kHdrNeutralDesaturation * (top - newPeak) + 1.0F);
+  const float toWhite = 1.0F - 1.0F / (kNeutralDesaturation * (top - newPeak) + 1.0F);
   return lerp(color, float3(newPeak, newPeak, newPeak), toWhite);
 }
 

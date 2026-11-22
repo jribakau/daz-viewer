@@ -84,11 +84,12 @@ struct RenderSettings {
   bool     vsync      = true;  ///< frames at the display's refresh; off, as fast as they are drawn
   uint32_t frameLimit = 0;     ///< frames a second at most (core::FramePacer's range); 0: no limit
   /// On a display Windows shows in HDR, the picture in HDR: its highlights above SDR white, up to the
-  /// display's peak (the old app's hdrDisplay). Off, SDR, as on any display; saved images are SDR either way
-  bool      hdrDisplay    = false;
-  HdrSignal hdrSignal     = HdrSignal::ScRgb;
-  uint32_t  hdrPaperWhite = 0;  ///< nits SDR white is shown at; 0: Windows' SDR content brightness
-  uint32_t  hdrPeak       = 0;  ///< nits the display's highlights reach; 0: as the display reports it
+  /// display's peak (the old app's hdrDisplay, on as it was there). Off, SDR, as on any display; on, SDR
+  /// still on a display that isn't in HDR; saved images are SDR either way
+  bool      hdrDisplay    = true;
+  HdrSignal hdrSignal     = HdrSignal::ScRgb;  ///< how the HDR display is sent the picture
+  uint32_t  hdrPaperWhite = 0;                 ///< nits SDR white is shown at; 0: Windows' SDR content brightness
+  uint32_t  hdrPeak       = 0;                 ///< nits the display's highlights reach; 0: as the display reports it
   // for measuring
   bool shadowRoulette = true;   ///< a light sample's shadow ray only as often as it can matter
   bool keepDrawing    = false;  ///< moving frames on a view that stands, so its frame rate reads

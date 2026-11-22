@@ -135,6 +135,9 @@ public:
   DisplayMode displayDrawn() const;
   /// Whether `mode` can be drawn on this GPU: Time takes the device's clock (Device::shaderClock)
   bool canDisplay(DisplayMode mode) const;
+  /// What keeps the mode set from being drawn as it says, as the last frame recorded found it: Time's
+  /// pipeline being made or failed, Samples' map not drawn and why
+  DisplayNote displayNote() const { return m_displayNote; }
   /// Display › Time's newest reading, once: the breakdown of a frame's time by what its pixels met; none new
   std::optional<PixelTimeReading> takePixelTimes() { return std::exchange(m_pixelTimeReading, std::nullopt); }
   /// Writes the picture for an HDR display as `output` says from the next frame on; none: SDR alone
@@ -239,6 +242,11 @@ private:
   const PathTracePass& stillPass() const;
   /// The develop pass's light and view for the mode drawn: the Samples map's moments, where they are
   void displayInputs(DevelopPass::Inputs& in) const;
+  /// Whether this frame's develop pass draws Display › Samples' map: a still whose denoiser takes its
+  /// moments, not the moving view's frame
+  bool samplesMapped() const;
+  /// The note on the mode set for this frame, the view `moving` or not (displayNoteOf)
+  DisplayNote noteOf(bool moving) const;
 
   // A scene or an environment image replaced while frames up to `lastFrame` may still read it
   struct Retired {
@@ -336,19 +344,28 @@ private:
   DisplayMode   m_display = DisplayMode::Shaded;  ///< as setDisplay was given it
   PathTracePass m_pathTraceTime;                  ///< Display › Time's still
   /// its pipeline, made on a thread of its own the first time Time is asked for: what went wrong
-  std::future<std::string>        m_timeStarting;
-  bool                            m_timeStarted = false;    ///< m_timeStarting came back empty
-  PixelTimeSums                   m_pixelTimeSums;          ///< Time's sums, read back
-  float                           m_pixelTimeScale = 0.0f;  ///< from the newest reading (PathFrame::pixelTimeScale)
-  std::optional<PixelTimeReading> m_pixelTimeReading;       ///< the newest, until taken
+  std::future<std::string> m_timeStarting;
+  bool                     m_timeStarted = false;  ///< m_timeStarting came back empty
+  bool                     m_timeFailed  = false;  ///< it came back with an error: asked for again, it is tried again
+  DisplayNote              m_displayNote = DisplayNote::None;  ///< displayNote()'s, the last frame's
+  PixelTimeSums            m_pixelTimeSums;                    ///< Time's sums, read back
+  float                    m_pixelTimeScale = 0.0f;            ///< from the newest reading (PathFrame::pixelTimeScale)
+  std::optional<PixelTimeReading> m_pixelTimeReading;          ///< the newest, until taken
   // HDR display output
   HdrPass                  m_hdr;
   std::optional<HdrOutput> m_hdrOutput;         ///< as setHdrOutput was given it
   bool                     m_hdrMade  = false;  ///< this frame's develop wrote the HDR picture
   bool                     m_hdrShown = false;  ///< recordOutput() gave it
-  /// The frames since the viewport last rested that traced nothing (no sample, not the network's), by
-  /// what kept the picture from settling: its denoise to come, a hand-off, the view's hold, the rest
-  std::array<uint32_t, 4> m_untraced{};
+  /// What kept a frame that traced nothing (no sample, not the network's) from letting the picture settle
+  enum class Untraced : uint8_t {
+    Denoise,  ///< the still's last denoise was still to come
+    Handoff,  ///< the picture still blended from the network's last frame
+    Holding,  ///< the view changed a moment ago (kDlssHold)
+    Rest,     ///< anything else
+    Count,
+  };
+  /// The frames since the viewport last rested that traced nothing, by what kept the picture from settling
+  std::array<uint32_t, size_t(Untraced::Count)> m_untraced{};
 };
 
 }  // namespace fv::render

@@ -120,9 +120,10 @@ TEST(HdrOutput, TheSwapchainFormatIsTheSignalsWhereOfferedElseTheOthers) {
   EXPECT_FALSE(hdrSignalOf(VK_COLOR_SPACE_SRGB_NONLINEAR_KHR));
 }
 
-TEST(HdrOutput, SdrIsTheDefaultAndTheLevelsKeepTheirRanges) {
+TEST(HdrOutput, HdrIsOnByDefaultAndTheLevelsKeepTheirRanges) {
+  // on, as the old app's hdrDisplay: a display in HDR shows its highlights from the first run
   const RenderSettings defaults;
-  EXPECT_FALSE(defaults.hdrDisplay);
+  EXPECT_TRUE(defaults.hdrDisplay);
   EXPECT_EQ(defaults.hdrPaperWhite, 0u);
   RenderSettings s;
   s.hdrPaperWhite         = 20;
@@ -138,7 +139,7 @@ TEST(HdrOutput, SdrIsTheDefaultAndTheLevelsKeepTheirRanges) {
   EXPECT_EQ(s.sanitized().hdrPaperWhite, 0u);
   EXPECT_EQ(s.sanitized().hdrPeak, 0u);
   // HDR is the display's: no still starts over for it
-  RenderSettings hdr = defaults;
-  hdr.hdrDisplay     = true;
-  EXPECT_FALSE(RenderSettings::restartsStill(defaults, hdr));
+  RenderSettings sdr = defaults;
+  sdr.hdrDisplay     = false;
+  EXPECT_FALSE(RenderSettings::restartsStill(defaults, sdr));
 }

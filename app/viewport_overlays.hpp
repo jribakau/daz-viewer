@@ -49,10 +49,13 @@ public:
   /// Puts it at `rect` of the viewport `viewport` (in its coordinates), shown when `shown`
   void placeOver(const QWidget& viewport, const QRect& rect, bool shown);
 
-  /// How the panels look (the old app's glass cards), for one of another file's
+  /// How the panels look (the old app's glass cards: its CSS's margin, the readout card's padding)
   static constexpr int kMargin = 10;  ///< px between a panel and the viewport's edge
   static constexpr int kPadX   = 10;  ///< px inside a panel, across
   static constexpr int kPadY   = 7;   ///< and down
+  /// How often the panels read the viewport, ms: the stats, a reading that refines, Display › Time's
+  /// breakdown (the old frame graph's poll)
+  static constexpr int kPollMs = 250;
   /// The panels' monospaced text at `px` pixels, and a line of it's height
   static QFont textFont(int px);
   static int   textLine(int px);
@@ -190,6 +193,9 @@ public:
   void setUnattended(bool unattended);
   /// What the stats panel says now, a line each
   QStringList statsLines() const;
+  /// Where the stats panel is over the viewport, in its coordinates, while it shows; empty while it
+  /// doesn't: what the Display legend keeps clear of
+  QRect statsArea() const;
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;

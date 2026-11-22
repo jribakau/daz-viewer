@@ -56,5 +56,31 @@ bool showsLight(DisplayMode mode);
 bool keepsStill(DisplayMode from, DisplayMode to);
 /// The samples a still takes in the mode, of the settings' `stillSamples`
 uint32_t stillSamplesIn(DisplayMode mode, uint32_t stillSamples);
+/// Whether the mode's rays take the look's exposure, so a new exposure or tone map starts its still over:
+/// Wire's lines, as bright before the tone map at any exposure (PathFrame::wireScale), and the background of
+/// a view that checks the scene, developed as the picture's (PathFrame::flatExposure)
+bool tracesExposure(DisplayMode mode);
+
+/// What keeps the mode set from being drawn as it says, for its legend to tell (Renderer::displayNote)
+enum class DisplayNote : uint8_t {
+  None,             ///< drawn as it says
+  TimeStarting,     ///< Time's pipeline is being made: the picture is shaded meanwhile
+  TimeFailed,       ///< Time's pipeline couldn't be made (the log says why): shaded; asking for Time again tries again
+  SamplesMoving,    ///< Samples while the view moves: the picture, until the still takes over
+  SamplesStarting,  ///< Samples while the still's denoiser starts (NGX's first moments): the picture meanwhile
+  SamplesOff,       ///< Samples with no still denoiser running (off, no Ray Reconstruction, failed at this size)
+};
+
+/// How the renderer stands this frame as far as the mode set goes: what displayNoteOf reads
+struct DisplayState {
+  DisplayMode set              = DisplayMode::Shaded;  ///< the mode asked for (Renderer::setDisplay)
+  bool        timeStarted      = false;                ///< Time's pipeline is made
+  bool        timeFailed       = false;                ///< it couldn't be, the last time it was asked for
+  bool        samplesMapped    = false;  ///< the develop pass drew the Samples map, from the still denoiser's moments
+  bool        moving           = false;  ///< the view moves, or did a moment ago: the moving view's frames
+  bool        denoiserStarting = false;  ///< the still's denoiser is on and hasn't started yet, NGX or its pipelines
+};
+/// What the legend of the mode set is to say of how it is drawn
+DisplayNote displayNoteOf(const DisplayState& state);
 
 }  // namespace fv::render

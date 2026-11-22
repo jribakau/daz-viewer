@@ -66,7 +66,7 @@ set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/sh
   render/shaders/gizmo.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang render/shaders/path_trace_time.slang
   render/shaders/selection.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
 set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/camera_ray.h render/shaders/contribution_roulette.h render/shaders/cpp_hlsl.h render/shaders/cutout_cell.h
-  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/display_modes.h render/shaders/gizmo.h render/shaders/grid.h render/shaders/ground.h render/shaders/hdr_output.h render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
+  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/display_modes.h render/shaders/gizmo.h render/shaders/grid.h render/shaders/ground.h render/shaders/hdr_output.h render/shaders/local_exposure.h render/shaders/mid_grey.h render/shaders/selection.h render/shaders/shader_io.h
   render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/surface_read.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"

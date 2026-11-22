@@ -22,8 +22,8 @@ struct DisplayHdr {
 /// How bright the HDR display shows the picture: SDR white, where the SDR picture's white goes, so its
 /// midtones match the panels about it, and the display's peak, which the highlights rise toward
 struct HdrLevels {
-  float whiteNits = 0.0f;
-  float peakNits  = 0.0f;  ///< at least whiteNits
+  float whiteNits = 0.0f;  ///< nits the SDR picture's white is shown at (the paper white)
+  float peakNits  = 0.0f;  ///< nits the display's highlights reach, at least whiteNits
 
   /// The peak in SDR whites, at least 1: what the develop pass raises the picture's highlights toward
   float peak() const { return whiteNits > 0.0f && peakNits > whiteNits ? peakNits / whiteNits : 1.0f; }

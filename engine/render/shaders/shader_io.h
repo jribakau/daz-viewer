@@ -180,7 +180,9 @@ struct PathFrame {
   FV_ADDRESS(uint32_t) pixelTimes;
   uint32_t pixelTimeSlots;  ///< the slots pixelTimes has room for
   float    wireScale;       ///< kDisplayWire: what its lines' colour is scaled by, one over the tone map's exposure
-  uint32_t pad0;
+  /// A view that checks the scene: the look's exposure its background is developed at where the camera's ray
+  /// meets nothing (Neutral's curve, whose midtones are ACES's at its own scale)
+  float    flatExposure;
   uint32_t pad1;
 };
 

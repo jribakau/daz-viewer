@@ -368,6 +368,7 @@ Viewport::Stats Viewport::stats() const {
           .inputSamples       = m_statInputSamples.load(std::memory_order_relaxed),
           .waiting            = rest == Rest::Waiting,
           .display            = m_statDisplay.load(std::memory_order_relaxed),
+          .displayNote        = m_statDisplayNote.load(std::memory_order_relaxed),
           .hdrDisplay         = hdrDisplay,
           .hdr                = hdr.has_value(),
           .hdrSignal          = hdr ? hdr->signal : RenderSettings::HdrSignal::ScRgb,
@@ -521,6 +522,7 @@ void Viewport::run(std::stop_token stop) {
     m_statStillDenoisedFrom.store(m_renderer.stillDenoisedFrom(), std::memory_order_relaxed);
     m_imagesToCome.store(m_renderer.imagesToCome(m_extent), std::memory_order_relaxed);
     m_statDisplay.store(m_renderer.displayDrawn(), std::memory_order_relaxed);
+    m_statDisplayNote.store(m_renderer.displayNote(), std::memory_order_relaxed);
     if(const std::optional<PixelTimeReading> reading = m_renderer.takePixelTimes()) {
       std::vector<PixelTimeShare> shares = reading->shares(kPixelTimeParts);
       std::lock_guard             lock(m_statMutex);

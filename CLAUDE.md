@@ -220,19 +220,29 @@ behind; the Pose tab's gizmo is drawn after it), off in a smoke run unless `--gr
 show them in a smoke run and log what they say.
 
 View › Display (`app/display_menu.*`; `render::DisplayMode`, `render/display_mode.*`) draws the old Display menu's modes, kept
-in the settings: Clay (one material on every surface a ray meets), Wire (the camera's triangles' edges mixed into the
-light, red at any exposure: `PathFrame::wireScale`, and into the guides' albedo so a denoiser keeps them), Exposure (the
-develop pass's false colour), and the views that check the scene (Normals, Material, Object, Density, Facing, Time), whose
-camera hit is a colour (`shaders/display_modes.h`, the old renderer's debug colours, C++ and Slang) that the develop
-pass shows as it is (`kDevelopFlat`): no moving network or denoiser, a still of `kFlatStillSamples`, a linear capture
-taking them unexposed. Object's colour is a prop's node's (`GpuPart::node`, `entryNodes`). Time is a fourth path tracer
-variant (`path_trace_time.slang`, made on a thread the first time it is asked for, on a GPU with VK_KHR_shader_clock's
-device clock: `Device::shaderClock`): each pixel's sample timed against the last frame's average, summed by what its
-camera ray met into a ring of host-visible buffers read back without waiting (`render/pixel_times.*`), the legend's
-breakdown by prop. Samples maps how many samples each pixel needs before its noise settles under Keep detail's threshold,
-from the still denoiser's moments (there is no adaptive stop to map). A saved image shows the mode, as the old app's did;
-the legend is an overlay panel in the viewport's corner (never saved), and the stats overlay names the mode. HDR display
-output (Render tab › Display › HDR, off by default; the old renderer's HdrOutput): on a display Windows shows in HDR
+in the settings: Clay (one material on every surface a ray meets; an emitter lights it as it lights the picture, but
+the camera sees it as clay), Wire (the camera's triangles' edges mixed into the light, red at any exposure:
+`PathFrame::wireScale`, and into the guides' albedo so a denoiser keeps them), Exposure (the develop pass's false
+colour), and the views that check the scene (Normals, Material, Object, Density, Facing, Time), whose camera hit is a
+colour (`shaders/display_modes.h`, the old renderer's debug colours, C++ and Slang) that the develop pass shows as it is
+(`kDevelopFlat`): no moving network or denoiser, a still of `kFlatStillSamples`, a linear capture taking them unexposed;
+where the ray misses, the background as the picture shows it, through the look's exposure and Neutral's curve
+(`PathFrame::flatExposure`). A mode whose rays take the exposure is traced again for a new one (`tracesExposure`).
+Object's colour is a prop's node's (`GpuPart::node`, `entryNodes`). Time is a fourth path tracer
+variant (`path_trace_time.slang`, made on a thread the first time it is asked for, and again when asked for after it
+failed, on a GPU with VK_KHR_shader_clock's device clock: `Device::shaderClock`): each pixel's sample timed against the
+last frame's average, summed by what its camera ray met into a ring of host-visible buffers read back without waiting
+(`render/pixel_times.*`), the legend's breakdown by prop. Samples maps how many samples each pixel needs before its noise
+settles under Keep detail's threshold, from the still denoiser's moments (there is no adaptive stop to map). A saved
+image shows the mode, as the old app's did; the legend (its content `app/display_legend.*`) is an overlay panel in the
+viewport's corner, never saved, that names every mode but Shaded, says on hover what each part stands for, folds to its
+title at a click (kept in the settings) and goes above the stats panel where the two would meet; why Time or Samples
+isn't drawn as it says (being made, failed, no still denoiser running) it reads from `Viewport::Stats::displayNote`
+(`displayNoteOf`). The stats overlay names the mode too. Mid grey is one value for the shaders and the scene
+(`shaders/mid_grey.h`, `scene::kMidGrey`), and Khronos PBR Neutral one curve for SDR and HDR (`hdr_output.h`'s
+`hdrNeutral`, display.h.slang's `tonemapNeutral` at a peak of 1). HDR display
+output (Render tab › Display › HDR, on by default as the old app's, and set ahead of a display in HDR as on one; the old
+renderer's HdrOutput): on a display Windows shows in HDR
 (`render/display_hdr.*`: DXGI's output, the display configuration's SDR white level; looked at once a second), the
 swapchain is made scRGB or HDR10 (`Viewport::checkDisplay`, VK_EXT_swapchain_colorspace), the develop pass writes the
 picture a second time with its highlights raised toward the peak (`shaders/hdr_output.h`'s gain), and `render/hdr_pass.*`

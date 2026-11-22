@@ -58,6 +58,36 @@ private:
   QAbstractSpinBox* m_box;
 };
 
+// A whole number's box whose values skip from its minimum to `least` (Count::least): its arrows step
+// between the two, and a value typed between them isn't taken (the box goes back to what it held)
+class GappedSpinBox final : public QSpinBox {
+public:
+  explicit GappedSpinBox(int least)
+      : m_least(least) {}
+  void stepBy(int steps) override {
+    const int at = value();
+    if(steps > 0 && at < m_least)
+      setValue(m_least);  // up from the minimum: the least value past it
+    else if(steps < 0 && at <= m_least)
+      setValue(minimum());  // down from the least: the minimum
+    else
+      setValue(std::clamp(at + steps * singleStep(), m_least, maximum()));  // a step down from above it stops at it
+    selectAll();                                                            // as QSpinBox's own step leaves it
+  }
+
+protected:
+  QValidator::State validate(QString& text, int& pos) const override {
+    const QValidator::State state = QSpinBox::validate(text, pos);
+    if(state != QValidator::Acceptable || text == specialValueText())
+      return state;
+    const int typed = valueFromText(text);
+    return typed > minimum() && typed < m_least ? QValidator::Intermediate : state;
+  }
+
+private:
+  int m_least;
+};
+
 // `box` as a number is typed into it: taken whole (on Enter, or when it is left), selected as it is
 // clicked into, with its `unit` beside it rather than in it
 QWidget* numberBox(QAbstractSpinBox* box, const QString& unit) {
@@ -132,7 +162,7 @@ void Controls::number(QFormLayout*             form,
                       std::function<int()>     get,
                       std::function<void(int)> set,
                       std::function<bool()>    enabled) {
-  auto* box = new QSpinBox;
+  auto* box = count.least > count.min ? new GappedSpinBox(count.least) : new QSpinBox;
   box->setRange(count.min, count.max);
   box->setSingleStep(count.step);
   box->setSpecialValueText(count.minText);

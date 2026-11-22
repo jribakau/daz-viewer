@@ -32,7 +32,12 @@ void Viewport::setDisplay(DisplayMode mode) {
     std::lock_guard lock(m_statMutex);
     m_pixelTimes.clear();  // the breakdown starts anew with the mode
   }
-  post([this, mode] { m_renderer.setDisplay(mode); });
+  post([this, mode] {
+    m_renderer.setDisplay(mode);
+    // said at once: a viewport at rest draws no frame until Time's pipeline comes
+    m_statDisplay.store(m_renderer.displayDrawn(), std::memory_order_relaxed);
+    m_statDisplayNote.store(m_renderer.displayNote(), std::memory_order_relaxed);
+  });
 }
 
 std::vector<PixelTimeShare> Viewport::pixelTimes() const {

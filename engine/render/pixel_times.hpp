@@ -28,10 +28,10 @@ enum class PixelTimeKind : uint8_t {
 /// the frame's average sample (2: twice as slow)
 struct PixelTimeShare {
   PixelTimeKind kind    = PixelTimeKind::Rest;
-  uint32_t      prop    = 0;  ///< Prop: the document's (GpuPart::prop)
-  double        share   = 0.0;
-  double        cost    = 0.0;
-  uint64_t      samples = 0;
+  uint32_t      prop    = 0;    ///< Prop: the document's (GpuPart::prop)
+  double        share   = 0.0;  ///< of the frame's time, 0 to 1
+  double        cost    = 0.0;  ///< its samples' average time over the frame's average sample's
+  uint64_t      samples = 0;    ///< the samples it sums: its pixels' this frame
 
   bool operator==(const PixelTimeShare&) const = default;
 };

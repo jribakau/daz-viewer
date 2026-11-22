@@ -25,17 +25,20 @@ const Count kFrameLimitCount{.min     = 0,
                              .step    = 10,
                              .unit    = QStringLiteral("fps"),
                              .minText = QObject::tr("Off")};
-// HDR's paper white and peak, nits: 0 is Windows' and the display's own, the arrows ten and a hundred apart
+// HDR's paper white and peak, nits: 0 is Windows' and the display's own, then their ranges, the arrows ten
+// and a hundred apart and stepping from 0 straight to the least and back
 const Count kPaperWhiteCount{.min     = 0,
                              .max     = int(RenderSettings::kMaxPaperWhite),
                              .step    = 10,
                              .unit    = QStringLiteral("nits"),
-                             .minText = QObject::tr("Windows'")};
+                             .minText = QObject::tr("Windows'"),
+                             .least   = int(RenderSettings::kMinPaperWhite)};
 const Count kHdrPeakCount{.min     = 0,
                           .max     = int(RenderSettings::kMaxHdrPeak),
                           .step    = 100,
                           .unit    = QStringLiteral("nits"),
-                          .minText = QObject::tr("Display's")};
+                          .minText = QObject::tr("Display's"),
+                          .least   = int(RenderSettings::kMinHdrPeak)};
 }  // namespace
 
 RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QWidget* parent)
@@ -148,12 +151,14 @@ RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QW
                    "done; Off, or 10 to 1000. The still finishes as soon as without it: each frame traces as many "
                    "more samples as its longer time fits. With vsync, a limit above the display's refresh does "
                    "nothing."));
-  const auto hdrOn = [this] { return m_hdrDisplay && m_settings.hdrDisplay; };
+  // set ahead of a display in HDR as on one: they take effect once Windows shows it in HDR
+  const auto hdrOn = [this] { return m_settings.hdrDisplay; };
   addSwitch(display, "hdrDisplay", tr("HDR"),
             tr("On a display Windows shows in HDR (Settings › Display › Use HDR), the picture's highlights brighter "
                "than white, up to the display's peak, as the tone map squeezed them under white; the rest as in SDR, at "
-               "the paper white. Saved images are SDR either way. Offered on a display in HDR."),
-            &RenderSettings::hdrDisplay, [this] { return m_hdrDisplay; });
+               "the paper white. Saved images are SDR either way. Takes effect only while the display is in HDR "
+               "mode; the performance stats say when it does."),
+            &RenderSettings::hdrDisplay);
   using Signal = RenderSettings::HdrSignal;
   addChoice<Signal>(display, "hdrSignal", tr("HDR signal"),
                     tr("How the display is sent the picture: scRGB, half floats Windows maps to the display (the old "
@@ -201,11 +206,6 @@ void RenderPanel::useDefaults() {
   m_keep     = false;
   m_settings = {};
   refresh();
-}
-
-void RenderPanel::setHdrDisplay(bool hdr) {
-  if(std::exchange(m_hdrDisplay, hdr) != hdr)
-    refresh();
 }
 
 void RenderPanel::addNits(QFormLayout*   form,

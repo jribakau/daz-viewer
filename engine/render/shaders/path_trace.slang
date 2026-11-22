@@ -40,6 +40,7 @@
 #include "cutout_cell.h"
 #include "contribution_roulette.h"
 #include "ground.h"
+#include "hdr_output.h"  // hdrNeutral: a check's background
 #include "shader_io.h"
 #include "shadow_ray.h"
 #include "woven_opacity.h"
@@ -1169,8 +1170,9 @@ Guide guideBehind(PathFrame frame, Hit open, float3 direction, Guide film, inout
 // --- View › Display's modes (display_modes.h)
 
 // Display › Clay's material in place of the surface's own: a dielectric of glTF's reflection, half
-// rough, its normal maps' relief and what it gives off kept (the old renderer's eClay took the light off
-// an emitter its light samples still found)
+// rough, its normal maps' relief kept. What it gives off is kept too, so an emitter lights the clay as it
+// lights the picture; only the camera sees it as clay (tracePath), as the old renderer's eClay showed it,
+// whose light samples still found the emitter it had taken the light off
 void clayOver(inout Hit hit)
 {
   hit.baseColor          = kClayBaseColor;
@@ -1188,6 +1190,14 @@ void clayOver(inout Hit hit)
 bool drawsFlat(PathFrame frame)
 {
   return frame.display >= kDisplayNormals && frame.display != kDisplayTime;
+}
+
+// What a view that checks the scene shows where the camera's ray meets nothing: the background the picture
+// shows there, developed at the look's exposure through Neutral's curve (its white balance and grade
+// aside), so the view keeps its place in the scene (the old renderer showed the sky's own light, clipped)
+float3 flatBackground(PathFrame frame, float3 direction)
+{
+  return toSrgb(saturate(hdrNeutral(background(frame, direction) * frame.flatExposure, 1.0)));
 }
 
 // The colour of a view that checks the scene where the camera's ray met `hit`, seen along `toEye`: a
@@ -1275,7 +1285,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
         if(!guided)
           guide = skyGuide(ray.Direction);
         if(drawsFlat(frame))
-          return kFlatSkyColor;
+          return flatBackground(frame, ray.Direction);
         return background(frame, ray.Direction);  // the camera's backplate, through any film crossed
       }
       // what the BSDF's sample saw, weighed against the light samples that could have found it
@@ -1346,8 +1356,9 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
 #endif
 
     // what the surface gives off toward the ray's origin: whole seen from the camera or past a
-    // mirror's bounce, else weighed against the light sample that could have found it
-    if(maxChannel(hit.emission) > 0.0)
+    // mirror's bounce, else weighed against the light sample that could have found it; Clay's camera
+    // sees an emitter as clay, its light on the rest
+    if(maxChannel(hit.emission) > 0.0 && !(depth == 0 && frame.display == kDisplayClay))
     {
       const float weight = depth == 0 || lastPdf == DIRAC || hit.emitterPdf <= 0.0 ? 1.0 : powerHeuristic(lastPdf, hit.emitterPdf);
       addLight(frame, sample, throughput * hit.emission * weight, indirect);
@@ -1603,7 +1614,7 @@ void main(uint3 id: SV_DispatchThreadID)
   const float    scale    = frame.pixelTimeScale > 0.0 ? frame.pixelTimeScale : kPixelTimeFirstScale;
   g_light[id.xy]          = float4(pixelTimeColor(meanTime * scale), meanTime);
   if(frame.pixelTimes != nullptr)
-    addPixelTime(frame.pixelTimes, g_timeSlot, uint(min(ticks >> kPixelTimeUnitShift, uint64_t(0x7FFFFFFFu))));
+    addPixelTime(frame.pixelTimes, g_timeSlot, uint(min(ticks >> kPixelTimeUnitShift, uint64_t(kPixelTimeMostUnits))));
 #else
   g_light[id.xy] = float4((mean * float(n) + sample) / float(n + 1), 1.0);
 #endif

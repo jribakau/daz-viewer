@@ -74,4 +74,26 @@ uint32_t stillSamplesIn(DisplayMode mode, uint32_t stillSamples) {
   return showsLight(mode) ? stillSamples : std::min(stillSamples, kFlatStillSamples);
 }
 
+bool tracesExposure(DisplayMode mode) {
+  // Time's misses are timed as its hits are: a colour of their time, not the background's
+  return pathView(mode) == shaderio::kDisplayWire || (!showsLight(mode) && mode != DisplayMode::Time);
+}
+
+DisplayNote displayNoteOf(const DisplayState& state) {
+  switch(state.set) {
+    case DisplayMode::Time:
+      if(state.timeStarted)
+        return DisplayNote::None;
+      return state.timeFailed ? DisplayNote::TimeFailed : DisplayNote::TimeStarting;
+    case DisplayMode::Samples:
+      if(state.samplesMapped)
+        return DisplayNote::None;
+      if(state.moving)
+        return DisplayNote::SamplesMoving;
+      return state.denoiserStarting ? DisplayNote::SamplesStarting : DisplayNote::SamplesOff;
+    default:
+      return DisplayNote::None;
+  }
+}
+
 }  // namespace fv::render

@@ -3,6 +3,7 @@
 #include "engine/render/shaders/display_modes.h"
 #include "engine/render/shaders/shader_io.h"
 #include "engine/render/still_pace.hpp"
+#include "engine/scene/photometry.hpp"
 #include "engine/scene/scene.hpp"
 
 #include <gtest/gtest.h>
@@ -60,6 +61,32 @@ TEST(DisplayMode, OnlyAModeWhoseRaysDrawOtherwiseStartsTheStillOver) {
   EXPECT_EQ(developView(DisplayMode::Density), io::kDevelopFlat);
 }
 
+TEST(DisplayMode, TheModesWhoseRaysTakeTheExposureAreTracedAgainForANewOne) {
+  // Wire's lines are traced at the exposure they're developed at, and a check's background with it
+  EXPECT_TRUE(tracesExposure(DisplayMode::Wire));
+  for(const DisplayMode mode :
+      {DisplayMode::Normals, DisplayMode::Material, DisplayMode::Object, DisplayMode::Density, DisplayMode::Facing})
+    EXPECT_TRUE(tracesExposure(mode)) << displayKey(mode);
+  // the picture's light is developed through it, and Time's misses are timed, not the background
+  for(const DisplayMode mode :
+      {DisplayMode::Shaded, DisplayMode::Clay, DisplayMode::Exposure, DisplayMode::Samples, DisplayMode::Time})
+    EXPECT_FALSE(tracesExposure(mode)) << displayKey(mode);
+}
+
+TEST(DisplayMode, TheNoteSaysWhyTimeOrSamplesIsntDrawnAsItSays) {
+  // Time: made, being made, or failed (asked for again, being made again)
+  EXPECT_EQ(displayNoteOf({.set = DisplayMode::Time}), DisplayNote::TimeStarting);
+  EXPECT_EQ(displayNoteOf({.set = DisplayMode::Time, .timeFailed = true}), DisplayNote::TimeFailed);
+  EXPECT_EQ(displayNoteOf({.set = DisplayMode::Time, .timeStarted = true}), DisplayNote::None);
+  // Samples: the map, the moving view's picture, the denoiser starting, or none running
+  EXPECT_EQ(displayNoteOf({.set = DisplayMode::Samples, .samplesMapped = true}), DisplayNote::None);
+  EXPECT_EQ(displayNoteOf({.set = DisplayMode::Samples, .moving = true, .denoiserStarting = true}), DisplayNote::SamplesMoving);
+  EXPECT_EQ(displayNoteOf({.set = DisplayMode::Samples, .denoiserStarting = true}), DisplayNote::SamplesStarting);
+  EXPECT_EQ(displayNoteOf({.set = DisplayMode::Samples}), DisplayNote::SamplesOff);
+  // the rest are drawn as they say, whatever else is so
+  EXPECT_EQ(displayNoteOf({.set = DisplayMode::Clay, .timeFailed = true, .denoiserStarting = true}), DisplayNote::None);
+}
+
 TEST(DisplayMode, AStillOfDisplayValuesTakesFewerSamples) {
   EXPECT_EQ(stillSamplesIn(DisplayMode::Shaded, 500), 500u);
   EXPECT_EQ(stillSamplesIn(DisplayMode::Clay, 500), 500u);
@@ -78,6 +105,13 @@ TEST(DisplayColors, IdsOneApartAreFarApartInHueAndNoneIsBlack) {
   EXPECT_EQ(io::objectId(7, 2), io::objectId(7, 2));
   EXPECT_EQ(io::objectId(7, 3), io::objectId(7, 2) + 1);
   EXPECT_NE(io::objectId(8, 0), io::objectId(7, 1));
+}
+
+TEST(DisplayColors, ExposuresMidGreyIsTheScenesOwn) {
+  // one value for the bands, local exposure's curve and the scene's photometry (shaders/mid_grey.h)
+  EXPECT_EQ(io::kMidGrey, float(fv::scene::kMidGrey));
+  EXPECT_DOUBLE_EQ(fv::scene::kMidGrey, 0.18);
+  EXPECT_EQ(io::exposureBand(io::kMidGrey), io::kFalseColorBands / 2);
 }
 
 TEST(DisplayColors, ViridisRunsFromItsVioletToItsYellow) {

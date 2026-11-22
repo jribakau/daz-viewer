@@ -167,8 +167,9 @@ MainWindow::MainWindow(render::Device& device)
     return m_viewport->height() > 0 ? float(m_viewport->width()) / float(m_viewport->height()) : 1.0f;
   });
   m_overlays      = new ViewportOverlays(*this, *m_viewport, *m_session, device);
-  m_displayMenu = new DisplayMenu(*this, *m_viewport, *m_session, device, [this] { return m_renderPanel->settings(); });
-  m_turntable   = new Turntable(*this, *m_session, m_viewport->viewport());
+  m_displayMenu =
+      new DisplayMenu(*this, *m_viewport, *m_session, device, *m_overlays, [this] { return m_renderPanel->settings(); });
+  m_turntable = new Turntable(*this, *m_session, m_viewport->viewport());
   buildMenus();
   documentChanged();
 
@@ -601,8 +602,7 @@ void MainWindow::updateStatus() {
 
   const render::Viewport::Stats stats = m_viewport->viewport().stats();
   const QString                 gpu   = QString::fromStdString(m_device.gpuName());
-  m_renderPanel->setHdrDisplay(stats.hdrDisplay);  // its HDR applies on a display in HDR alone
-  QString frameText;
+  QString                       frameText;
   if(!m_viewport->viewport().running())
     frameText = gpu;
   else if(stats.width == 0)

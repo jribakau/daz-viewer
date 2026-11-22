@@ -7,8 +7,11 @@
 #define FV_DISPLAY_MODES_H
 
 #ifdef __cplusplus
+#include "engine/render/shaders/mid_grey.h"
 #include "engine/render/shaders/cpp_hlsl.h"
 namespace fv::render::shaderio {
+#else
+#include "mid_grey.h"
 #endif
 
 /// A value's size, whatever its sign (HLSL's abs, which C++'s headers bring in apart)
@@ -18,12 +21,16 @@ inline float absOf(float x) {
 
 // --- Clay: one neutral material on every surface the rays meet, lit as the picture is (the old
 // renderer's eClay: its base colour, a dielectric of glTF's reflection, half rough)
+
+/// Clay's base colour, linear: a warm light grey (the old renderer's)
 static const float3 kClayBaseColor = float3(0.8F, 0.75F, 0.7F);
 static const float  kClayRoughness = 0.5F;  ///< perceptual: the old renderer's GGX alpha of 0.25
 
 // --- Wire: the edges of the triangles the camera's rays meet, over the picture in red (the old
 // renderer's WIREFRAME: nvshaders' WIREFRAME_THIN, its line and its soft edge in pixels, mixed into the
 // light toward kWireColor before the exposure, which PathFrame::wireScale takes back out)
+
+/// Wire's lines' colour as the picture shows them, whatever the exposure (the old renderer's red)
 static const float3 kWireColor     = float3(0.9F, 0.0F, 0.0F);
 static const float  kWireThickness = 0.3F;  ///< pixels across the edge, its two sides together
 static const float  kWireSmoothing = 2.0F;  ///< the soft edge, in thicknesses
@@ -50,22 +57,31 @@ inline float3 wireDeltas(float3 sides, float twiceArea, float footprint) {
 
 /// What isn't a material or a prop's part (the ground): grey, as nothing has
 static const float3 kNothingColor = float3(0.35F, 0.35F, 0.35F);
-/// Where the camera's ray meets nothing: a dark grey, apart from the ground and every id's colour (the
-/// old renderer showed the sky's own light, clipped, as the tone map was off)
-static const float3 kFlatSkyColor = float3(0.12F, 0.12F, 0.12F);
+
+/// idColor's: ids are taken modulo this before their hue is stepped, so the step's product keeps a
+/// float's precision (2^16 ids; past them the colours repeat)
+static const uint kIdHueWrap = 65536U;
+/// The golden ratio's fraction (0.618...): the hue's step from one id to the next, round the circle
+static const float kIdHueStep = 0.6180339887F;
+/// The three brightnesses ids take in turn: bright, middle and dark
+static const float kIdLevelBright = 0.95F;
+static const float kIdLevelMiddle = 0.72F;
+static const float kIdLevelDark   = 0.5F;
+/// The white mixed into each id's pure hue, so none is pure and none black
+static const float kIdWhite = 0.2F;
 
 /// A colour of its own for an id (a material, a prop's part): its hue steps round the circle by the
 /// golden ratio, so ids one apart are 0.38 of the circle apart and the first few dozen spread evenly;
 /// its brightness takes one of three levels in turn, which parts ids that land near in hue. A little
 /// white in each: no colour is pure, none black. The old renderer's idColor.
 inline float3 idColor(uint id) {
-  const float  t     = float(id % 65536U) * 0.6180339887F;
+  const float  t     = float(id % kIdHueWrap) * kIdHueStep;
   const float  hue   = (t - floor(t)) * 6.0F;  // round the six sides of the RGB hexagon
   const uint   third = id % 3U;
-  const float  level = third == 0U ? 0.95F : (third == 1U ? 0.72F : 0.5F);
+  const float  level = third == 0U ? kIdLevelBright : (third == 1U ? kIdLevelMiddle : kIdLevelDark);
   const float3 pure  = float3(clamp(absOf(hue - 3.0F) - 1.0F, 0.0F, 1.0F), clamp(2.0F - absOf(hue - 2.0F), 0.0F, 1.0F),
                               clamp(2.0F - absOf(hue - 4.0F), 0.0F, 1.0F));
-  return (pure * 0.8F + float3(0.2F, 0.2F, 0.2F)) * level;
+  return (pure * (1.0F - kIdWhite) + float3(kIdWhite, kIdWhite, kIdWhite)) * level;
 }
 
 /// Display › Object's id of a prop's node (GpuPart::prop, GpuPart::node): the same for the same node
@@ -98,8 +114,8 @@ inline float3 viridis(float t) {
 /// Display › Density's scale: a triangle's size (the side of the square of twice its area, metres: a
 /// quad's side, where a mesh of quads is cut in two) on a log scale from half a millimetre (0) to half a
 /// metre (1), ten stops; a subdivision level halves it, a tenth of the ramp
-static const float kTriangleSizeLog2Min = -11.0F;  // 0.49 mm
-static const float kTriangleSizeLog2Max = -1.0F;   // 50 cm
+static const float kTriangleSizeLog2Min = -11.0F;  ///< 0.49 mm, the ramp's violet end
+static const float kTriangleSizeLog2Max = -1.0F;   ///< 50 cm, its yellow end
 
 inline float triangleSizeRamp(float size) {
   if(!(size > 0.0F))
@@ -135,6 +151,9 @@ static const uint kPixelTimeProp   = 3U;  ///< the first prop's: kPixelTimeProp 
 /// The sums count 16 of the clock's ticks as one, so a warp's 32 pixels fit a uint even in a frame of a
 /// second (NVIDIA's device clock is in nanoseconds); the image keeps every tick
 static const uint kPixelTimeUnitShift = 4U;
+/// The most units one pixel's sample adds to the sums: a stalled thread's time (a TDR's, a clock that
+/// jumped) is held within half a uint, so it can't carry into the high word on its own
+static const uint kPixelTimeMostUnits = 0x7FFFFFFFU;
 /// The view's scale: a pixel's sample against the frame's average, from an eighth (0) to eight times it
 /// (1) on a log scale, the average in the middle
 static const float kPixelTimeStops = 3.0F;
@@ -164,13 +183,13 @@ inline float3 pixelTimeColor(float ratio) {
 // violet, 0 the middle band's red, +4 and above pale yellow; where the picture clips (a channel at its
 // top) green, where it crushes (every channel under half an 8-bit step) blue, whatever the stop
 
-static const float  kMidGrey         = 0.18F;
+/// The bands, a stop each about mid grey (shaders/mid_grey.h), the middle one its own
 static const int    kFalseColorBands = 9;
-static const float  kFalseColorLeast = 1e-12F;           ///< the least luminance taken the log of
-static const float  kClipLevel       = 254.5F / 255.0F;  ///< a channel at the top of 8 bits
-static const float  kCrushLevel      = 0.5F / 255.0F;    ///< and every channel at the bottom
-static const float3 kClippedColor    = float3(0.0F, 1.0F, 77.0F / 255.0F);
-static const float3 kCrushedColor    = float3(26.0F / 255.0F, 115.0F / 255.0F, 1.0F);
+static const float  kFalseColorLeast = 1e-12F;                              ///< the least luminance taken the log of
+static const float  kClipLevel       = 254.5F / 255.0F;                     ///< a channel at the top of 8 bits
+static const float  kCrushLevel      = 0.5F / 255.0F;                       ///< and every channel at the bottom
+static const float3 kClippedColor    = float3(0.0F, 1.0F, 77.0F / 255.0F);  ///< where the picture clips: green
+static const float3 kCrushedColor    = float3(26.0F / 255.0F, 115.0F / 255.0F, 1.0F);  ///< where it crushes: blue
 
 /// The band of an exposed `luminance` (what the tone map takes): 0 at four stops under mid grey or less,
 /// 4 within half a stop of it, 8 at four stops over or more

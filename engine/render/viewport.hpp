@@ -65,11 +65,13 @@ public:
     /// as the picture isn't finished
     bool        waiting = false;
     DisplayMode display = DisplayMode::Shaded;  ///< the View › Display mode the frames draw (Renderer::displayDrawn)
+    /// What keeps the mode set from being drawn as it says, for its legend (Renderer::displayNote)
+    DisplayNote displayNote = DisplayNote::None;
     /// The window's display is in HDR and a swapchain can be made for it: the Render tab's HDR applies
     bool                      hdrDisplay = false;
     bool                      hdr        = false;  ///< frames are sent in HDR, as `hdrSignal` at `hdrLevels`
-    RenderSettings::HdrSignal hdrSignal  = RenderSettings::HdrSignal::ScRgb;
-    HdrLevels                 hdrLevels;
+    RenderSettings::HdrSignal hdrSignal  = RenderSettings::HdrSignal::ScRgb;  ///< how, while `hdr`
+    HdrLevels                 hdrLevels;  ///< how bright its SDR white and its peak are shown, while `hdr`
   };
 
   /// What came of putting a scene on the GPU (setScene)
@@ -246,7 +248,8 @@ private:
     Waiting,   ///< no frame while the still waits for its denoiser to start
   };
   std::atomic<Rest>        m_statRest{Rest::Drawing};
-  std::atomic<DisplayMode> m_statDisplay{DisplayMode::Shaded};
+  std::atomic<DisplayMode> m_statDisplay{DisplayMode::Shaded};    ///< Stats::display
+  std::atomic<DisplayNote> m_statDisplayNote{DisplayNote::None};  ///< Stats::displayNote
   // HDR display output: the settings' (the render thread's), the display as last looked at, and whether
   // HDR failed (its images, its swapchain) since the settings last changed, which keeps it SDR
   bool                                  m_hdrWanted     = false;

@@ -14,8 +14,8 @@ class Device;
 
 /// What the HDR display is sent: how, and how bright
 struct HdrOutput {
-  RenderSettings::HdrSignal signal = RenderSettings::HdrSignal::ScRgb;
-  HdrLevels                 levels;
+  RenderSettings::HdrSignal signal = RenderSettings::HdrSignal::ScRgb;  ///< the swapchain's colour space's
+  HdrLevels                 levels;  ///< the nits its SDR white and its peak are shown at
 
   bool operator==(const HdrOutput&) const = default;
 };
@@ -43,7 +43,8 @@ public:
 
   /// @return what went wrong, for the user; empty on success
   [[nodiscard]] std::string init(Device& device);
-  void                      deinit();
+  /// Frees its pipeline and images; no frame in flight may still use them
+  void deinit();
 
   /// Makes its images `extent`'s size, when they aren't; false when they can't be (said in the log)
   bool ensure(VkExtent2D extent);

@@ -12,6 +12,13 @@
 #ifndef FV_LOCAL_EXPOSURE_H
 #define FV_LOCAL_EXPOSURE_H
 
+// mid grey, the level the curve pivots on after the exposure
+#ifdef __cplusplus
+#include "engine/render/shaders/mid_grey.h"
+#else
+#include "mid_grey.h"
+#endif
+
 #ifdef __cplusplus
 #include <glm/glm.hpp>
 
@@ -41,8 +48,6 @@ static const int kLocalExposureLeastCell = 8;
 static const int   kLocalExposureBins    = 32;
 static const float kLocalExposureLowest  = -16.0f;
 static const float kLocalExposureHighest = 8.0f;
-/// The level the curve pivots on, after the exposure: mid grey
-static const float kLocalExposureMidGrey = 0.18f;
 /// Stops each side of mid grey the curve leaves alone, and its knee's half-width, stops: it bends over
 /// twice this, so it has no corner
 static const float kLocalExposureKnee = 1.0f;
@@ -80,7 +85,7 @@ inline int localExposureCells(int side, int cell) {
 /// A luminance as stops from mid grey after `exposure`, within kLocalExposureReach
 inline float localExposureStops(float luminance, float exposure) {
   const float exposed = max(luminance * exposure, kLocalExposureDarkest);
-  return clamp(log2(exposed / kLocalExposureMidGrey), -kLocalExposureReach, kLocalExposureReach);
+  return clamp(log2(exposed / kMidGrey), -kLocalExposureReach, kLocalExposureReach);
 }
 
 /// Stops' place among the bins, continuous, bin k's centre at k: where a pixel reads the grid

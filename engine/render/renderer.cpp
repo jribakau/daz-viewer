@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <format>
 #include <mutex>
+#include <numeric>
 
 namespace fv::render {
 
@@ -264,6 +265,7 @@ void Renderer::deinit() {
   m_rrStarted     = false;
   m_stillStarted  = false;
   m_timeStarted   = false;
+  m_timeFailed    = false;
   m_device->waitIdle();
   m_selection.deinit();  // and the scenes its picks hold
   m_gizmo.deinit();
@@ -364,6 +366,11 @@ void Renderer::setStage(const scene::Stage& stage) {
   // it follows as it would a light moving: a drag of the sun or the environment would otherwise start
   // it over every frame (the old renderer's: lighting restarted the still, not the network)
   if(stage.surroundings != m_stage.surroundings || stage.view != m_stage.view)
+    lightChanged(false);
+  // but a mode whose rays take the exposure (Wire's lines, a check's background) traces it again, as the
+  // light moving would
+  else if(tracesExposure(displayDrawn())
+          && (stage.look.exposure != m_stage.look.exposure || stage.look.toneMap != m_stage.look.toneMap))
     lightChanged(false);
   m_stage = stage;
 }
@@ -509,12 +516,13 @@ bool Renderer::settled() const {
 
 void Renderer::idled() {
   m_lastFrameBegan        = {};
-  const uint32_t untraced = m_untraced[0] + m_untraced[1] + m_untraced[2] + m_untraced[3];
+  const auto     count    = [this](Untraced why) { return m_untraced[size_t(why)]; };
+  const uint32_t untraced = std::accumulate(m_untraced.begin(), m_untraced.end(), 0u);
   if(untraced > 0)
     LOGI(
         "Renderer: %u frames before the picture rested traced nothing: %u for its denoise to come, %u handing off, %u "
         "holding the view, %u for the rest\n",
-        untraced, m_untraced[0], m_untraced[1], m_untraced[2], m_untraced[3]);
+        untraced, count(Untraced::Denoise), count(Untraced::Handoff), count(Untraced::Holding), count(Untraced::Rest));
   m_untraced = {};
 }
 
@@ -619,8 +627,13 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
       recordSample(cmd, extent);
     }
     // a frame that traced nothing, and what drew it: for the log once the viewport rests (idled)
-    if(m_samples == before)
-      ++m_untraced[m_stillGuided && m_still.denoisedSamples() < m_samples ? 0 : m_handoff ? 1 : moving ? 2 : 3];
+    if(m_samples == before) {
+      const Untraced why = m_stillGuided && m_still.denoisedSamples() < m_samples ? Untraced::Denoise :
+                           m_handoff                                              ? Untraced::Handoff :
+                           moving                                                 ? Untraced::Holding :
+                                                                                    Untraced::Rest;
+      ++m_untraced[size_t(why)];
+    }
     if(m_stillGuided) {
       const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::StillDenoise);
       if(!m_still.update(cmd, m_rr, stillOf(extent)))
@@ -638,6 +651,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
     }
   }
   m_lastLightShare = lightShare;
+  m_displayNote    = noteOf(moving);
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
   const VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
   // the picture for an HDR display too, where frames are HDR and its images can be made
@@ -1137,6 +1151,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .pixelTimes     = 0,  // recordSample's, on a frame of Time's still
       .pixelTimeSlots = PixelTimeSums::kSlots,
       .wireScale      = 1.0f / std::max(m_stage.look.toneMapExposure(), kLeastWireExposure),
+      .flatExposure   = m_stage.look.exposure,
   };
 }
 
