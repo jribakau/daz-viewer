@@ -57,12 +57,16 @@ protected:
   void wheelEvent(QWheelEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void leaveEvent(QEvent* event) override;
+  void focusOutEvent(QFocusEvent* event) override;
 
 private:
   /// `at` (the widget's pixels) as a share of the view, as the session takes a point of it
   glm::vec2 shareOf(const QPointF& at) const;
   /// The cursor over the gizmo: a hand over a handle, a closed one dragging it
   void showGizmoCursor(bool over);
+  /// Ends a drag of the gizmo at `at` (the view's share): its last move goes, then it is let go. Its
+  /// release, or what stands for one that never came (a dialog took the mouse, the focus left)
+  void endGizmoDrag(glm::vec2 at);
 
   render::Device&   m_device;
   render::Viewport  m_viewport;

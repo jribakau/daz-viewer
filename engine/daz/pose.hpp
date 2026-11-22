@@ -31,7 +31,8 @@ bool isEyeBone(std::string_view name);
 /// but for its side ("l_thigh" and "r_thigh", "lShldrBend" and "rShldrBend"); one with no side has none
 std::vector<int> poseCounterparts(std::span<const std::string> names);
 
-/// A channel of a bone the user poses: one its definition shows and doesn't lock, with a range
+/// A channel of a bone the user poses: one its definition doesn't lock, with a range (the old app's
+/// PoseRig: one DAZ Studio hides is posed too, a hand's Scale X)
 struct PoseAxis {
   Motion      motion = Motion::Rotation;
   int         axis   = 0;  ///< 0 to 2, or kGeneralAxis for the general scale
@@ -39,6 +40,7 @@ struct PoseAxis {
   float       min     = -kUnlimited;
   float       max     = kUnlimited;
   bool        clamped = false;  ///< a value is held between min and max
+  bool        hidden  = false;  ///< DAZ Studio hides it among the bone's parameters (its definition's visible: false)
   float       initial = 0.0f;   ///< where the figure's files stand it: what a reset goes back to
 
   /// `value` as the channel takes it: within its limits where it is clamped
@@ -58,6 +60,8 @@ struct PoseBone {
 
   /// Its axis of `motion` about `axis`; none for one it doesn't pose
   const PoseAxis* find(Motion motion, int axis) const;
+  /// Whether it poses anything DAZ Studio shows (a channel not hidden)
+  bool showsAny() const;
 };
 
 /// A figure's own bones as the Pose tab lists them and a click in the view picks them: the figure's
@@ -67,8 +71,8 @@ struct PoseRig {
   /// Each of the rig's bones' place in `bones`; -1 for one that isn't the figure's own
   std::vector<int32_t> ofBone;
   /// Each of the rig's bones' pick: the bone a click on what it moves picks, in `bones` (itself; the
-  /// head for the face rig's; for what poses nothing, an item's bone, or a twist beside the chain, the
-  /// nearest one above that does); -1 for none (the figure's own bone)
+  /// head for the face rig's; for what poses nothing DAZ Studio shows, an item's bone, or a twist beside
+  /// the chain, the nearest one above that does); -1 for none (the figure's own bone)
   std::vector<int32_t> pickOf;
 
   /// The bone of id `idOrName`, else of that name; none for one it hasn't
@@ -86,12 +90,33 @@ bool posed(const ShapeValues& values, const PoseBone& bone);
 /// How many of `rig`'s bones `values` pose away from their files'
 size_t posedCount(const ShapeValues& values, const PoseRig& rig);
 
+/// Where a figure's pose puts every channel of its rig, read in one pass over the pose: poseValueOf of
+/// each at once, for what reads the whole pose (the Pose tab, at every edit; the tools below), where
+/// asking channel by channel would go over the pose once a channel
+class PoseReading {
+public:
+  /// Where `values` pose each channel of `rig`
+  PoseReading(const ShapeValues& values, const PoseRig& rig);
+  /// Where channel `axis` (its place in PoseBone::axes) of bone `bone` (its place in PoseRig::bones) stands
+  float value(uint32_t bone, size_t axis) const { return m_values[m_first[bone] + axis]; }
+  /// Whether bone `bone` is posed away from its files'
+  bool posed(uint32_t bone) const { return m_posed[bone] != 0; }
+  /// How many of the rig's bones are
+  size_t posedCount() const { return m_posedCount; }
+
+private:
+  std::vector<size_t>  m_first;   // each bone's first channel in m_values
+  std::vector<float>   m_values;  // every channel's, bone after bone
+  std::vector<uint8_t> m_posed;   // each bone's
+  size_t               m_posedCount = 0;
+};
+
 /// What came of putting values on a figure's pose (applyPose)
 struct PoseApplied {
   bool   changed = false;  ///< its pose changed
   size_t applied = 0;      ///< the values for channels it poses
   size_t skipped = 0;      ///< those for a bone it hasn't, that would pose it (off a rotation's 0, a scale's 1)
-  size_t ignored = 0;      ///< those for a channel of its bones it doesn't pose (locked, hidden), or that pose nothing
+  size_t ignored = 0;      ///< those for a channel of its bones it doesn't pose (locked), or that pose nothing
 };
 /// Puts `changes` (each a bone's by its id or name) into `values`' pose, each by its bone's id: a
 /// channel `rig` poses takes it within its limits where it is clamped, and one set back to its files'

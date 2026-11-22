@@ -1,5 +1,7 @@
 #include "app/pose_list.hpp"
 
+#include "engine/io/pose_names.hpp"
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -23,9 +25,10 @@ constexpr double kMoveStep    = 0.1;
 constexpr double kScaleStep   = 0.01;
 constexpr int    kTurnPlaces  = 1;
 constexpr int    kScalePlaces = 2;
-// a pose's text as the scene file names a channel's kind and axis
-constexpr std::array<const char*, 3> kKinds = {"rotation", "translation", "scale"};
-constexpr std::array<const char*, 4> kAxes  = {"x", "y", "z", "general"};
+
+QString textOf(std::string_view name) {
+  return QString::fromUtf8(name.data(), qsizetype(name.size()));
+}
 
 std::string lowered(std::string_view text) {
   std::string out(text);
@@ -34,7 +37,7 @@ std::string lowered(std::string_view text) {
 }
 }  // namespace
 
-std::vector<PoseListGroup> poseList(const daz::PoseRig& rig, const daz::ShapeValues& values, std::string_view filter, bool onlyPosed) {
+std::vector<PoseListGroup> poseList(const daz::PoseRig& rig, const daz::PoseReading& reading, std::string_view filter, bool onlyPosed) {
   const std::string          wanted = lowered(filter);
   std::vector<PoseListGroup> out;
   for(size_t g = 0; g < daz::kPoseGroups; ++g) {
@@ -46,7 +49,7 @@ std::vector<PoseListGroup> poseList(const daz::PoseRig& rig, const daz::ShapeVal
       if(!wanted.empty() && lowered(bone.label).find(wanted) == std::string::npos
          && lowered(bone.name).find(wanted) == std::string::npos)
         continue;
-      if(onlyPosed && !daz::posed(values, bone))
+      if(onlyPosed && !reading.posed(b))
         continue;
       group.bones.push_back(b);
     }
@@ -89,14 +92,21 @@ QString poseAxisLabel(const daz::PoseAxis& axis) {
   return axis.motion == daz::Motion::Rotation ? QStringLiteral("%1 (°)").arg(poseAxisName(axis)) : poseAxisName(axis);
 }
 
+QString poseChannelName(const daz::PoseAxis& axis) {
+  if(size_t(axis.motion) >= io::kPoseKindNames.size() || axis.axis < 0 || size_t(axis.axis) >= io::kPoseAxisNames.size())
+    return {};
+  return QStringLiteral("%1 %2").arg(textOf(io::kPoseKindNames[size_t(axis.motion)]),
+                                     textOf(io::kPoseAxisNames[size_t(axis.axis)]));
+}
+
 QString poseText(const std::vector<daz::PoseValue>& pose) {
   QJsonArray out;
   for(const daz::PoseValue& value : pose) {
-    if(value.axis < 0 || size_t(value.axis) >= kAxes.size())
+    if(value.axis < 0 || size_t(value.axis) >= io::kPoseAxisNames.size())
       continue;
     out.append(QJsonObject{{"bone", QString::fromStdString(value.bone)},
-                           {"kind", kKinds[size_t(value.motion)]},
-                           {"axis", kAxes[size_t(value.axis)]},
+                           {"kind", textOf(io::kPoseKindNames[size_t(value.motion)])},
+                           {"axis", textOf(io::kPoseAxisNames[size_t(value.axis)])},
                            {"value", double(value.value)}});
   }
   return QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact));
@@ -111,16 +121,14 @@ std::optional<std::vector<daz::PoseValue>> poseFromText(const QString& text) {
     const QJsonObject object = entry.toObject();
     const std::string kind   = object.value("kind").toString().toStdString();
     const std::string axis   = object.value("axis").toString().toStdString();
-    const auto        k      = std::ranges::find(kKinds, kind);
-    const auto        a      = std::ranges::find(kAxes, axis);
+    const auto        k      = io::poseKindOf(kind);
+    const auto        a      = io::poseAxisOf(axis);
     const QString     bone   = object.value("bone").toString();
-    if(bone.isEmpty() || k == kKinds.end() || a == kAxes.end() || !object.value("value").isDouble()
-       || (a - kAxes.begin() == daz::kGeneralAxis && k - kKinds.begin() != int(daz::Motion::Scale)))
+    if(bone.isEmpty() || !k || !a || !object.value("value").isDouble()
+       || (*a == daz::kGeneralAxis && daz::Motion(*k) != daz::Motion::Scale))
       continue;
-    out.push_back({.bone   = bone.toStdString(),
-                   .motion = daz::Motion(k - kKinds.begin()),
-                   .axis   = int(a - kAxes.begin()),
-                   .value  = float(object.value("value").toDouble())});
+    out.push_back(
+        {.bone = bone.toStdString(), .motion = daz::Motion(*k), .axis = *a, .value = float(object.value("value").toDouble())});
   }
   if(out.empty())
     return std::nullopt;

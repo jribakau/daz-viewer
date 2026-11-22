@@ -4,6 +4,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -21,11 +22,13 @@ struct Gizmo {
     enum class Kind : uint8_t {
       Ring,   ///< a circle about `axis`
       Arrow,  ///< a line out along `axis`, a head at its end
+      Plane,  ///< a square out along `axis` and `across`, between them, which a drag moves across
     };
-    Kind      kind  = Kind::Ring;
-    glm::vec3 axis  = glm::vec3(0.0f, 0.0f, 1.0f);  ///< a ring's axis, an arrow's way: unit length, in the world
-    glm::vec3 color = glm::vec3(1.0f);              ///< sRGB-encoded, as the picture
-    bool      lit   = false;                        ///< under the pointer, or dragged: drawn brighter and wider
+    Kind kind = Kind::Ring;
+    glm::vec3 axis = glm::vec3(0.0f, 0.0f, 1.0f);  ///< a ring's axis, an arrow's or a plane's way: unit length, in the world
+    glm::vec3 across                          = glm::vec3(0.0f);  ///< a plane's second way: unit length, in the world
+    glm::vec3 color                           = glm::vec3(1.0f);  ///< sRGB-encoded, as the picture
+    bool      lit                             = false;  ///< under the pointer, or dragged: drawn brighter and wider
     bool      operator==(const Handle&) const = default;
   };
   /// A turn under way on a ring: the arc it has swept, from where the drag took the ring
@@ -44,6 +47,11 @@ struct Gizmo {
   static constexpr float kArrowHead   = 0.15f;
   /// The dot at its centre: its radius, a share of the rings'
   static constexpr float kDotRadius = 0.05f;
+  /// A plane's square: its centre this far out along each of its two ways and its side this long, as
+  /// shares of the rings' radius: the old renderer's (0.5 out and 0.22 across, to a ring of 1.3), so it
+  /// sits between the arrows, inside them
+  static constexpr float kPlaneOffset = 0.385f;
+  static constexpr float kPlaneSide   = 0.17f;
 
   bool                shown  = false;            ///< it is drawn at all
   glm::vec3           center = glm::vec3(0.0f);  ///< in the world
@@ -80,12 +88,16 @@ float worldPerHeight(const RayFrame& ray, const glm::vec3& point);
 /// Two unit vectors across a ring's plane, u x v = `axis`: where its angle 0 and a quarter turn lie
 std::pair<glm::vec3, glm::vec3> ringBasis(const glm::vec3& axis);
 /// `gizmo` as lines across a picture of `size` pixels seen through `ray`: each ring a polyline round
-/// its angle (as it grows), each arrow a shaft and a head; none when it isn't shown or its centre is
-/// behind the eye
+/// its angle (as it grows), each arrow a shaft and a head, each plane its square's four sides; none
+/// when it isn't shown or its centre is behind the eye
 std::vector<GizmoLine> gizmoLines(const Gizmo& gizmo, const RayFrame& ray, glm::vec2 size);
+/// The corners of plane handle `handle`'s square in the world, in order round it, for a gizmo whose
+/// rings' radius is `radius` in the world
+std::array<glm::vec3, 4> gizmoPlaneCorners(const Gizmo& gizmo, const Gizmo::Handle& handle, float radius);
 /// The distance from `at` to the line from `a` to `b`
 float distanceToLine(glm::vec2 at, glm::vec2 a, glm::vec2 b);
-/// The handle of `gizmo` whose lines pass nearest `at` (pixels), within `reach` pixels; none
+/// The handle of `gizmo` whose lines pass nearest `at` (pixels), within `reach` pixels, or a plane whose
+/// square holds it; none
 std::optional<uint32_t> gizmoHandleAt(const Gizmo& gizmo, const RayFrame& ray, glm::vec2 size, glm::vec2 at, float reach);
 
 }  // namespace fv::scene

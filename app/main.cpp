@@ -64,8 +64,8 @@ int main(int argc, char* argv[]) {
                                 "and its drawing took.",
                                 "name=value");
   const QCommandLineOption pose("pose",
-                                "Once the scene opened is drawn, pick a bone of its first DAZ figure as the Pose tab does "
-                                "(its gizmo drawn) and set a channel of it, <bone/kind/axis=value> (kind rotation, "
+                                "Once the scene opened is drawn, show the Pose tab, pick a bone of its first DAZ figure as "
+                                "the tab does (its gizmo drawn) and set a channel of it, <bone/kind/axis=value> (kind rotation, "
                                 "translation or scale; axis x, y, z or general); the log says how long its reshape and its "
                                 "drawing took.",
                                 "bone/kind/axis=value");

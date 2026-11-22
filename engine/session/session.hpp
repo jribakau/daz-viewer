@@ -148,6 +148,7 @@ public:
   /// Stops what the loaders are doing (an import stops where it next looks) and joins them
   void stop() {
     m_loads.request_stop();
+    m_picker.stop();
     m_shaper.stop();
     m_imageLoader.stop();
     m_loader.stop();
@@ -230,8 +231,9 @@ public:
                doc::History::Merge             merge = doc::History::Merge::Window);
   /// Puts the DAZ pose preset at library path `file` (UTF-8: a pose, an expression; an animation's last
   /// frame) on figure `id`, as applyShapePreset puts a shape preset: its bones' channels the figure poses
-  /// and its dials, an undo step; what it did is a notice
-  void applyPosePreset(uint32_t id, const std::string& file);
+  /// and its dials, an undo step; what it did is a notice. With a `library` folder, `file` is read from
+  /// there (a content folder the library hasn't: daz::Library::placeOf), the library's after it.
+  void applyPosePreset(uint32_t id, const std::string& file, const std::filesystem::path& library = {});
   /// Turns DAZ figure `id`'s eyeballs to look at the camera (the old app's Eyes on camera): an undo step
   void aimEyes(uint32_t id);
 
@@ -416,8 +418,9 @@ private:
   void select(uint32_t prop, std::optional<uint32_t> node);
   /// Whether the document has the prop `prop`
   bool hasProp(uint32_t prop) const;
-  /// A shape preset (`pose` false) or a pose preset put on figure `id` (applyShapePreset, applyPosePreset)
-  void applyPreset(uint32_t id, const std::string& file, bool pose);
+  /// A shape preset (`pose` false) or a pose preset put on figure `id` (applyShapePreset, applyPosePreset),
+  /// read from `library` first where it names a folder
+  void applyPreset(uint32_t id, const std::string& file, bool pose, const std::filesystem::path& library = {});
   /// A click in posing met `pick`: when it met a posed DAZ figure, its bone under it is found on the
   /// shaper and selected (session_pose.cpp)
   /// @return false for anything else, which is selected whole
@@ -478,12 +481,17 @@ private:
   std::unique_ptr<GizmoDrag> m_gizmoDrag;
   uint32_t                   m_gizmoProp    = 0;
   uint64_t                   m_gizmoGesture = 0;
+  // how often the selection was asked for (a click, a choice, Esc): a bone's pick lands only if nothing
+  // was asked since its click
+  uint64_t m_selectionAsked = 0;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
-  // their own, so a slider's drag doesn't wait behind one either.
+  // their own, so a slider's drag doesn't wait behind one either; and a click's bone is looked for on
+  // another, so it doesn't wait behind a reshape.
   core::Worker m_shaper;
   core::Worker m_imageLoader;
   core::Worker m_loader;
+  core::Worker m_picker;
 };
 
 }  // namespace fv::session

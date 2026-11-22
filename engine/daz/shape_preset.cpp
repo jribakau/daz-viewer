@@ -1,5 +1,7 @@
 #include "engine/daz/shape_preset.hpp"
 
+#include "engine/io/pose_names.hpp"
+
 #include <array>
 #include <format>
 #include <optional>
@@ -15,10 +17,10 @@ constexpr std::string_view kProperty  = ":?";
 // what a property's path ends with, and a dial's property
 constexpr std::string_view kValueSuffix = "/value";
 constexpr std::string_view kDialValue   = "value";
-// the motions and axes of a bone's channels, as a property names them ("rotation/x", "scale/general")
-constexpr std::array<std::pair<std::string_view, Motion>, 3> kMotions = {
-    {{"rotation", Motion::Rotation}, {"translation", Motion::Translation}, {"scale", Motion::Scale}}};
-constexpr std::array<std::string_view, 4> kAxes = {"x", "y", "z", "general"};
+// the motions and axes of a bone's channels, as a property names them ("rotation/x", "scale/general"):
+// a scene file's names (io/pose_names.hpp), in Motion's order
+static_assert(io::kPoseKindNames.size() == size_t(Motion::Scale) + 1);
+static_assert(io::kPoseAxisNames.size() == size_t(kGeneralAxis) + 1);
 // a key: its time, then its value
 constexpr size_t kKeyTime  = 0;
 constexpr size_t kKeyValue = 1;
@@ -105,17 +107,15 @@ std::expected<ShapePreset, std::string> readShapePreset(AssetStore& store, const
       continue;
     }
     // a bone's channel: its motion and axis
-    const size_t slash  = target->property.find('/');
-    const auto   motion = std::ranges::find(kMotions, std::string_view(target->property).substr(0, slash),
-                                            &std::pair<std::string_view, Motion>::first);
-    const auto   axis   = slash == std::string::npos ?
-                              kAxes.end() :
-                              std::ranges::find(kAxes, std::string_view(target->property).substr(slash + 1));
-    if(motion == kMotions.end() || axis == kAxes.end() || (axis - kAxes.begin() == kGeneralAxis && motion->second != Motion::Scale)) {
+    const size_t             slash  = target->property.find('/');
+    const std::optional<int> motion = io::poseKindOf(std::string_view(target->property).substr(0, slash));
+    const std::optional<int> axis =
+        slash == std::string::npos ? std::nullopt : io::poseAxisOf(std::string_view(target->property).substr(slash + 1));
+    if(!motion || !axis || (*axis == kGeneralAxis && Motion(*motion) != Motion::Scale)) {
       // a node's visibility, a light's or a material's channel: not the figure's shape
       continue;
     }
-    out.pose.push_back({.bone = target->bone, .motion = motion->second, .axis = int(axis - kAxes.begin()), .value = float(number)});
+    out.pose.push_back({.bone = target->bone, .motion = Motion(*motion), .axis = *axis, .value = float(number)});
   }
   return out;
 }

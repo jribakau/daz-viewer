@@ -1,6 +1,7 @@
 #include "engine/io/scene_file.hpp"
 
 #include "engine/core/mapped_file.hpp"
+#include "engine/io/pose_names.hpp"
 #include "engine/scene/color.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -452,9 +453,10 @@ MaterialEdits readEdits(const Json& record) {
 }
 
 // A pose value's kinds and axes as the file names them (the old app's pose::kindName and axis names)
-constexpr std::string_view kPoseKinds[] = {"rotation", "translation", "scale"};
-constexpr std::string_view kPoseAxes[]  = {"x", "y", "z", "general"};
+constexpr const auto& kPoseKinds = kPoseKindNames;
+constexpr const auto& kPoseAxes  = kPoseAxisNames;
 static_assert(std::size(kPoseAxes) == size_t(SceneProp::kGeneralScaleAxis) + 1);
+static_assert(std::size(kPoseKinds) == size_t(SceneProp::PoseValue::Kind::Scale) + 1);
 
 // An entry of a figure's pose ({bone, kind, axis, value}); none for one of a kind or an axis that isn't
 // known

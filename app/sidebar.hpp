@@ -28,6 +28,8 @@ public:
   /// The tab in use and the fold as the last run left them, once the tabs are in and the window's
   /// state is restored
   void restore();
+  /// Shows the tab saved as `id`, unfolded, as a smoke run asks for it: not kept as the one in use
+  void showTab(const QString& id);
   /// What to call with the id of the tab that shows whenever it changes: empty while none shows (the
   /// panel folded away, the sidebar hidden)
   void setTabListener(std::function<void(const QString&)> listener) { m_tabListener = std::move(listener); }

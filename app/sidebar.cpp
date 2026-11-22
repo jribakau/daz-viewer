@@ -80,6 +80,15 @@ void Sidebar::restore() {
   showChoice();
 }
 
+void Sidebar::showTab(const QString& id) {
+  const qsizetype tab = m_ids.indexOf(id);
+  if(tab < 0)
+    return;
+  m_pages->setCurrentIndex(int(tab));
+  setFolded(false);
+  showChoice();
+}
+
 void Sidebar::choose(int tab) {
   if(tab == m_pages->currentIndex() && !m_folded)
     setFolded(true);

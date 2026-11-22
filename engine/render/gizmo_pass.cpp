@@ -36,27 +36,31 @@ constexpr float     kArcOpacity = 0.9f;
 constexpr glm::vec3 kDotColor   = glm::vec3(0.95f, 0.95f, 0.95f);
 // A line's width at the least, pixels: thinner and it breaks up as it steps across them
 constexpr float kLeastWidth = 1.0f;
+// How far past its half width a line is drawn, pixels: gizmoCover fades it out over the half pixel past
+// it, and a pixel's centre is half a pixel in from its edge
+constexpr float kCoverReach = 1.0f;
+// The layers lines are drawn in, the later on top: the rings' far sides, the handles, the lit one, the
+// turn under way, the dot at the centre
+enum Layer : uint8_t { kFarSides, kHandles, kLitHandle, kTurn, kDot, kLayers };
 }  // namespace
 
 std::vector<shaderio::GizmoLineGpu> gizmoLinesGpu(const scene::Gizmo& gizmo, const scene::RayFrame& ray, VkExtent2D extent) {
-  const glm::vec2 size(float(extent.width), float(extent.height));
-  const float     half = std::max(gizmo.width * size.y, kLeastWidth) * 0.5f;
-  // drawn in this order, the later on top: the rings' far sides, the handles, the lit one, the turn, the dot
-  constexpr int                       kLayers = 5;
+  const glm::vec2                     size(float(extent.width), float(extent.height));
+  const float                         half = std::max(gizmo.width * size.y, kLeastWidth) * 0.5f;
   std::vector<shaderio::GizmoLineGpu> layers[kLayers];
   for(const scene::GizmoLine& line : scene::gizmoLines(gizmo, ray, size)) {
     shaderio::GizmoLineGpu drawn{.from = line.from, .to = line.to, .color = glm::vec4(kDotColor, 1.0f), .halfWidth = half};
-    int layer = kLayers - 1;
+    Layer layer = kDot;
     if(line.part == scene::GizmoLine::Part::Handle && line.handle < gizmo.handles.size()) {
       const scene::Gizmo::Handle& handle = gizmo.handles[line.handle];
       const glm::vec3 color = handle.lit ? glm::mix(handle.color, glm::vec3(1.0f), kLitWhite) : handle.color;
       drawn.color           = glm::vec4(color, line.behind ? kBehindOpacity : 1.0f);
       drawn.halfWidth       = handle.lit ? half * kLitWidth : half;
-      layer                 = line.behind ? 0 : handle.lit ? 2 : 1;
+      layer                 = line.behind ? kFarSides : handle.lit ? kLitHandle : kHandles;
     } else if(line.part == scene::GizmoLine::Part::Arc) {
       drawn.color     = glm::vec4(kArcColor, kArcOpacity);
       drawn.halfWidth = half * kLitWidth;
-      layer           = 3;
+      layer           = kTurn;
     }
     layers[layer].push_back(drawn);
   }
@@ -102,7 +106,7 @@ void GizmoPass::record(VkCommandBuffer cmd, const Inputs& in) {
   // the pixels they cross: their ends' bounds, as wide as the widest, within the picture
   glm::vec2 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
   for(const shaderio::GizmoLineGpu& line : lines) {
-    const glm::vec2 reach(line.halfWidth + 1.0f);
+    const glm::vec2 reach(line.halfWidth + kCoverReach);
     lo = glm::min(lo, glm::min(line.from, line.to) - reach);
     hi = glm::max(hi, glm::max(line.from, line.to) + reach);
   }

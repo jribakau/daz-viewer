@@ -20,8 +20,8 @@ using glm::length;
 #endif
 
 /// The most lines a gizmo is drawn as: three rings of 64 (scene::Gizmo::kRingSegments), three arrows of
-/// three, a turn's arc and its spokes, and the dot at its centre, with room to spare. Lines past it
-/// aren't drawn.
+/// three, three planes of four, a turn's arc and its spokes, and the dot at its centre, with room to
+/// spare. Lines past it aren't drawn.
 static const uint32_t kGizmoMostLines = 384;
 /// gizmo.slang's numthreads in x and y: its group's tile of pixels
 static const int kGizmoGroupSide = 16;

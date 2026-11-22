@@ -743,7 +743,8 @@ void MorphsPanel::takeFigure() {
   // what was set goes to the figure it was set on, before another is taken
   if(target != m_prop)
     send();
-  const doc::Prop* prop = scene.find(target);
+  // the document's version as it is now: the send may have made another, and let `scene` go
+  const doc::Prop* prop = m_session.document().scene->find(target);
   if(!prop || !prop->figure || !prop->shaping) {
     m_prop = 0;
     m_figure.reset();

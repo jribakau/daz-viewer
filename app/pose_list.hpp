@@ -12,19 +12,19 @@
 
 namespace fv::app {
 
-/// A group of the Pose tab's tree and the bones it lists, by their place in daz::PoseRig::bones
+/// A group of the Pose tab's list and the bones it lists, by their place in daz::PoseRig::bones
 struct PoseListGroup {
   daz::PoseGroup        group = daz::PoseGroup::Other;
   std::vector<uint32_t> bones;
   bool                  operator==(const PoseListGroup&) const = default;
 };
 
-/// The bones of `rig` the Pose tab's tree lists, in their groups' order and the rig's within each
-/// (the old app's PosePanel groups): those whose label or name holds `filter` (in any case), and of
-/// those only the ones `values` pose when `onlyPosed`; a group with none isn't listed
-std::vector<PoseListGroup> poseList(const daz::PoseRig& rig, const daz::ShapeValues& values, std::string_view filter, bool onlyPosed);
+/// The bones of `rig` the Pose tab lists, in their groups' order and the rig's within each (the old
+/// app's PosePanel groups): those whose label or name holds `filter` (in any case), and of those only
+/// the ones the pose `reading` reads posed when `onlyPosed`; a group with none isn't listed
+std::vector<PoseListGroup> poseList(const daz::PoseRig& rig, const daz::PoseReading& reading, std::string_view filter, bool onlyPosed);
 
-/// Whether a group of the tree is open before the user has opened or closed it: Figure and Torso (the
+/// Whether a group of the list is open before the user has opened or closed it: Figure and Torso (the
 /// old app's), and every one while a filter or Posed only narrows the list
 bool poseGroupOpenAtFirst(daz::PoseGroup group, bool narrowed);
 
@@ -44,6 +44,8 @@ PoseAxisRange poseAxisRange(const daz::PoseAxis& axis);
 QString poseAxisName(const daz::PoseAxis& axis);
 /// What `axis`'s slider is called (the old app's axisLabel): its name, a turn's with its unit ("Bend (°)")
 QString poseAxisLabel(const daz::PoseAxis& axis);
+/// What a scene file calls `axis`: its kind and its axis ("rotation x", "scale general")
+QString poseChannelName(const daz::PoseAxis& axis);
 
 /// A pose as text to copy (the scene file's `pose`: [{"bone", "kind", "axis", "value"}], JSON), which
 /// another figure's Paste pose reads

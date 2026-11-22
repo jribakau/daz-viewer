@@ -11,6 +11,8 @@ namespace {
 // a percent-escape: '%' and two hex digits
 constexpr size_t kEscapeLength = 3;
 constexpr int    kHexBase      = 16;
+// what every DAZ content folder holds its figures' and morphs' files in, which tells one apart
+constexpr std::string_view kDataFolder = "data";
 
 int hexValue(char c) {
   if(c >= '0' && c <= '9')
@@ -92,6 +94,36 @@ std::optional<std::filesystem::path> Library::find(std::string_view file) const 
   for(const std::filesystem::path& root : m_roots)
     if(const std::filesystem::path path = root / relative; std::filesystem::is_regular_file(path, unreadable))
       return path;
+  return std::nullopt;
+}
+
+std::optional<LibraryPlace> Library::placeOf(const std::filesystem::path& file) const {
+  // its library path under `root`, where it is under it
+  const auto under = [](const std::filesystem::path& file, const std::filesystem::path& root) -> std::optional<std::string> {
+    const std::filesystem::path relative = file.lexically_relative(root);
+    if(relative.empty() || *relative.begin() == ".." || relative == ".")
+      return std::nullopt;
+    const std::u8string text = relative.generic_u8string();
+    return std::string(text.begin(), text.end());
+  };
+  std::error_code             error;  // a path that can't be resolved is taken as it is written
+  const std::filesystem::path at = std::filesystem::weakly_canonical(file, error).lexically_normal();
+  for(const std::filesystem::path& root : m_roots) {
+    std::error_code             unresolved;
+    const std::filesystem::path folder = std::filesystem::weakly_canonical(root, unresolved).lexically_normal();
+    if(const auto path = under(at, folder))
+      return LibraryPlace{.root = root, .path = *path, .ours = true};
+  }
+  std::filesystem::path folder = at.parent_path();
+  for(int up = 0; up < kMostFoldersUp && !folder.empty(); ++up) {
+    std::error_code unreadable;
+    if(std::filesystem::is_directory(folder / kDataFolder, unreadable))
+      if(const auto path = under(at, folder))
+        return LibraryPlace{.root = folder, .path = *path};
+    if(folder == folder.root_path())
+      break;
+    folder = folder.parent_path();
+  }
   return std::nullopt;
 }
 

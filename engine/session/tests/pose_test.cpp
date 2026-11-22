@@ -372,3 +372,121 @@ TEST(SessionPose, TheEyesTurnToLookAtTheCamera) {
   const glm::vec3 toCamera = glm::normalize(session.document().stage.view.eye - frame->joint);
   EXPECT_GT(glm::dot(gaze, toCamera), 0.999f);
 }
+
+TEST(SessionPose, AClicksBoneLandsOnlyIfNothingWasChosenSince) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  session.setPosing(true);
+  display.picked = {.hit = true, .prop = id, .node = 0, .position = glm::vec3(1.9f, 0.0f, 0.9f)};
+  // Esc while the bone is looked for: the bone found doesn't select it again
+  session.pickAt({0.5f, 0.5f});
+  ASSERT_TRUE(ui.runNext());  // the pick, which looks for the bone on a worker
+  session.setSelected(0);
+  ASSERT_TRUE(ui.runNext());  // the bone it found, dropped
+  EXPECT_EQ(session.selected(), 0u);
+  EXPECT_FALSE(session.selectedBone());
+  // a bone chosen in the list meanwhile stays the one chosen
+  session.pickAt({0.5f, 0.5f});
+  ASSERT_TRUE(ui.runNext());
+  session.selectBone(id, boneIndex(session, id, "l_eye"));
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_EQ(session.selectedBone(), boneIndex(session, id, "l_eye"));
+  // posing stopped meanwhile: nothing
+  session.setSelected(0);
+  session.pickAt({0.5f, 0.5f});
+  ASSERT_TRUE(ui.runNext());
+  session.setPosing(false);
+  ASSERT_TRUE(ui.runNext());
+  EXPECT_EQ(session.selected(), 0u);
+}
+
+TEST(SessionPose, AWorldRingsDragStartsFromThePoseAnEditLeftNotTheLastReshapes) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  session.selectBone(id, boneIndex(session, id, "arm"));
+  session.setGizmoOptions({.world = true});
+  session.setPosing(true);
+  // the arm bent, its reshape still on its way: a press on a world ring and no turn leaves the bend
+  session.setPose(id, std::vector<PoseValue>{{.bone = "arm", .motion = Motion::Rotation, .axis = 2, .value = 60.0f}}, "Set Arm Bend");
+  ASSERT_TRUE(session.sceneInfo().shaping);
+  const fv::scene::Gizmo gizmo = display.gizmos.back();
+  ASSERT_EQ(gizmo.handles.size(), 3u);
+  const glm::vec2 start = onRing(session, gizmo, 2, 0.3f);
+  ASSERT_TRUE(session.pressGizmo(start));
+  session.dragGizmo(start);
+  session.releaseGizmo();
+  EXPECT_NEAR(poseOf(session, id, "arm", Motion::Rotation, 2), 60.0f, 1e-2f);
+  settle(session, display, ui);
+}
+
+TEST(SessionPose, AMovePlanesDragMovesTheBoneAcrossIt) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  // the figure's own bone moves along all three axes: an arrow each, and a plane across each two
+  session.selectBone(id, boneIndex(session, id, "Fig"));
+  session.setPosing(true);
+  const fv::scene::Gizmo  gizmo  = display.gizmos.back();
+  uint32_t                planes = 0;
+  std::optional<uint32_t> xy;
+  for(uint32_t h = 0; h < gizmo.handles.size(); ++h)
+    if(gizmo.handles[h].kind == fv::scene::Gizmo::Handle::Kind::Plane) {
+      ++planes;
+      if(glm::distance(gizmo.handles[h].axis, glm::vec3(1, 0, 0)) < 1e-5f
+         && glm::distance(gizmo.handles[h].across, glm::vec3(0, 1, 0)) < 1e-5f)
+        xy = h;
+    }
+  EXPECT_EQ(planes, 3u);
+  ASSERT_TRUE(xy);
+  // a press in the middle of its XY square, then across it 10 cm right and 5 cm up: one drag, both moves
+  const fv::scene::RayFrame ray    = viewRay(session);
+  const float               radius = gizmo.radius * fv::scene::worldPerHeight(ray, gizmo.center);
+  const glm::vec3           middle =
+      gizmo.center + radius * fv::scene::Gizmo::kPlaneOffset * (gizmo.handles[*xy].axis + gizmo.handles[*xy].across);
+  const auto shareAt = [&](const glm::vec3& point) {
+    const auto pixel = fv::scene::projectToPicture(ray, {800.0f, 600.0f}, point);
+    EXPECT_TRUE(pixel);
+    return pixel.value_or(glm::vec2(0.0f)) / glm::vec2(800.0f, 600.0f);
+  };
+  ASSERT_TRUE(session.hoverGizmo(shareAt(middle)));
+  EXPECT_TRUE(display.gizmos.back().handles[*xy].lit);
+  ASSERT_TRUE(session.pressGizmo(shareAt(middle)));
+  session.dragGizmo(shareAt(middle + glm::vec3(0.1f, 0.05f, 0.0f)));
+  session.releaseGizmo();
+  EXPECT_NEAR(poseOf(session, id, "Fig", Motion::Translation, 0), 10.0f, 0.05f);
+  EXPECT_NEAR(poseOf(session, id, "Fig", Motion::Translation, 1), 5.0f, 0.05f);
+  EXPECT_FLOAT_EQ(poseOf(session, id, "Fig", Motion::Translation, 2), 0.0f);
+  EXPECT_EQ(session.history().undoLabel(), "Move Fig");
+  settle(session, display, ui);
+}
+
+TEST(SessionPose, APosePresetIsReadFromAContentFolderOfItsOwn) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  // another library, not set up as one: a pose preset under it, its data folder beside
+  const std::filesystem::path other = folder() / "elsewhere" / testing::UnitTest::GetInstance()->current_test_info()->name();
+  std::filesystem::create_directories(other / "data");
+  std::filesystem::create_directories(other / "Poses");
+  std::ofstream(other / "Poses" / "Lift.duf", std::ios::binary)
+      << R"({"asset_info": {"type": "preset_pose"}, "scene": {"animations": [{"url": "name://@selection/arm:?rotation/z/value", "keys": [[0, 45]]}]}})";
+  // not in the library: an error
+  session.applyPosePreset(id, "Poses/Lift.duf");
+  settle(session, display, ui);
+  EXPECT_FALSE(session.takeErrors().empty());
+  // read from the folder it is in
+  session.applyPosePreset(id, "Poses/Lift.duf", other);
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  EXPECT_FLOAT_EQ(poseOf(session, id, "arm", Motion::Rotation, 2), 45.0f);
+}

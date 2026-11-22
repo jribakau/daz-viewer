@@ -11,7 +11,7 @@
 groupshared GizmoLineGpu s_lines[kGizmoMostLines];
 
 [shader("compute")]
-[numthreads(16, 16, 1)]
+[numthreads(kGizmoGroupSide, kGizmoGroupSide, 1)]
 void main(uint3 id: SV_DispatchThreadID, uint index: SV_GroupIndex)
 {
   const GizmoPush push  = g_push;

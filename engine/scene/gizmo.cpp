@@ -1,6 +1,7 @@
 #include "engine/scene/gizmo.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -88,6 +89,11 @@ std::vector<GizmoLine> gizmoLines(const Gizmo& gizmo, const RayFrame& ray, glm::
       polyline(circle(handle.axis, radius, Gizmo::kRingSegments, 0.0f, kTurn), GizmoLine::Part::Handle, h, true);
       continue;
     }
+    if(handle.kind == Gizmo::Handle::Kind::Plane) {
+      const std::array<glm::vec3, 4> corners = gizmoPlaneCorners(gizmo, handle, radius);
+      polyline({corners[0], corners[1], corners[2], corners[3], corners[0]}, GizmoLine::Part::Handle, h, false);
+      continue;
+    }
     // an arrow: its shaft, then the two strokes of its head, back from its tip across the view
     const glm::vec3 tip  = gizmo.center + handle.axis * radius * Gizmo::kArrowLength;
     const glm::vec3 back = tip - handle.axis * radius * Gizmo::kArrowHead;
@@ -117,6 +123,13 @@ std::vector<GizmoLine> gizmoLines(const Gizmo& gizmo, const RayFrame& ray, glm::
   return out;
 }
 
+std::array<glm::vec3, 4> gizmoPlaneCorners(const Gizmo& gizmo, const Gizmo::Handle& handle, float radius) {
+  const float inner = radius * (Gizmo::kPlaneOffset - Gizmo::kPlaneSide * 0.5f);
+  const float outer = radius * (Gizmo::kPlaneOffset + Gizmo::kPlaneSide * 0.5f);
+  const auto at = [&](float along, float across) { return gizmo.center + handle.axis * along + handle.across * across; };
+  return {at(inner, inner), at(outer, inner), at(outer, outer), at(inner, outer)};
+}
+
 float distanceToLine(glm::vec2 at, glm::vec2 a, glm::vec2 b) {
   const glm::vec2 ab     = b - a;
   const float     length = glm::dot(ab, ab);
@@ -137,6 +150,33 @@ std::optional<uint32_t> gizmoHandleAt(const Gizmo& gizmo, const RayFrame& ray, g
       nearest = distance;
       found   = line.handle;
     }
+  }
+  // a plane's square takes a press anywhere inside it, over a line near it
+  if(!gizmo.shown || !projected(ray, size, gizmo.center))
+    return found;
+  const float radius = gizmo.radius * worldPerHeight(ray, gizmo.center);
+  for(uint32_t h = 0; h < gizmo.handles.size(); ++h) {
+    if(gizmo.handles[h].kind != Gizmo::Handle::Kind::Plane)
+      continue;
+    const std::array<glm::vec3, 4> square = gizmoPlaneCorners(gizmo, gizmo.handles[h], radius);
+    std::array<glm::vec2, 4>       corners{};
+    bool                           seen = true;
+    for(size_t c = 0; c < corners.size() && seen; ++c) {
+      const auto corner = projectToPicture(ray, size, square[c]);
+      seen              = corner.has_value();
+      corners[c]        = corner.value_or(glm::vec2(0.0f));
+    }
+    // inside a convex outline: on the same side of each of its sides, whichever way round it goes
+    float sides[4] = {};
+    for(size_t c = 0; c < corners.size(); ++c) {
+      const glm::vec2 edge = corners[(c + 1) % corners.size()] - corners[c];
+      const glm::vec2 to   = at - corners[c];
+      sides[c]             = edge.x * to.y - edge.y * to.x;
+    }
+    const bool inside = std::ranges::all_of(sides, [](float s) { return s >= 0.0f; })
+                        || std::ranges::all_of(sides, [](float s) { return s <= 0.0f; });
+    if(seen && inside)
+      return h;
   }
   return found;
 }

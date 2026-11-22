@@ -12,6 +12,7 @@
 #include "app/viewport_widget.hpp"
 #include "engine/daz/editable.hpp"
 #include "engine/daz/pose.hpp"
+#include "engine/io/pose_names.hpp"
 #include "engine/render/device.hpp"
 #include "engine/session/session.hpp"
 
@@ -416,25 +417,21 @@ void MainWindow::setPoseOnceDrawn() {
     return;
   }
   // the first DAZ figure's bone, picked as the Pose tab picks it (its gizmo drawn), its channel set
-  constexpr std::string_view kKinds[] = {"rotation", "translation", "scale"};
-  constexpr std::string_view kAxes[]  = {"x", "y", "z", "general"};
-  const doc::Scene&          document = *m_session->document().scene;
+  const doc::Scene& document = *m_session->document().scene;
   const auto figure = std::ranges::find_if(document.props, [](const doc::Prop& prop) { return prop.figure != nullptr; });
   const daz::PoseBone* bone = figure == document.props.end() ? nullptr : figure->figure->poseRig().find(wanted.bone);
-  const auto           kind = std::ranges::find(kKinds, wanted.kind);
-  const auto           axis = std::ranges::find(kAxes, wanted.axis);
-  if(!bone || kind == std::end(kKinds) || axis == std::end(kAxes)) {
+  const std::optional<int> kind = io::poseKindOf(wanted.kind);
+  const std::optional<int> axis = io::poseAxisOf(wanted.axis);
+  if(!bone || !kind || !axis) {
     LOGE("Pose: the scene has no DAZ figure with a bone %s, or %s %s is no channel\n", wanted.bone.c_str(),
          wanted.kind.c_str(), wanted.axis.c_str());
     m_poseWhenDrawn.reset();
     return;
   }
+  m_sidebar->showTab("pose");  // the tab's list made and shown, the bone's group opened
   m_session->setPosing(true);
   m_session->selectBone(figure->id, uint32_t(bone - figure->figure->poseRig().bones.data()));
-  const daz::PoseValue value{.bone   = bone->id,
-                             .motion = daz::Motion(kind - std::begin(kKinds)),
-                             .axis   = int(axis - std::begin(kAxes)),
-                             .value  = wanted.value};
+  const daz::PoseValue value{.bone = bone->id, .motion = daz::Motion(*kind), .axis = *axis, .value = wanted.value};
   m_session->setPose(figure->id, std::span(&value, 1), "Set " + bone->label);
   wanted.set = true;
 }

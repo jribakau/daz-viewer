@@ -32,12 +32,14 @@ void Session::setPosing(bool posing) {
   if(posing == m_posing)
     return;
   m_posing = posing;
+  ++m_selectionAsked;  // a bone's pick on its way was asked for in posing
   m_gizmoDrag.reset();
   m_gizmoHot.reset();
   updateGizmo();
 }
 
 void Session::selectBone(uint32_t prop, std::optional<uint32_t> bone) {
+  ++m_selectionAsked;  // a bone's pick still on its way is older than this choice
   if(!hasProp(prop)) {
     select(0, std::nullopt);
     return;
@@ -62,16 +64,20 @@ bool Session::pickBone(const Display::Pick& pick) {
   const doc::Prop* prop = m_doc.scene->find(pick.prop);
   if(!prop || !prop->figure || !prop->model || !prop->shape)
     return false;
-  // the hit in the figure's own space, and its bone found off the UI thread: a pass over its vertices
-  const glm::vec3 hit = glm::vec3(glm::inverse(doc::toWorld(*m_doc.scene, *prop)) * glm::vec4(pick.position, 1.0f));
-  m_shaper.post([this, id = prop->id, figure = prop->figure, model = prop->model, pose = prop->pose, hit] {
+  // the hit in the figure's own space, and its bone found off the UI thread: a pass over its vertices,
+  // on a worker of its own, so it doesn't wait behind a reshape
+  const glm::vec3 hit   = glm::vec3(glm::inverse(doc::toWorld(*m_doc.scene, *prop)) * glm::vec4(pick.position, 1.0f));
+  const uint64_t  asked = ++m_selectionAsked;
+  m_picker.post([this, id = prop->id, figure = prop->figure, model = prop->model, pose = prop->pose, hit, asked] {
     const auto                    started = std::chrono::steady_clock::now();
     const std::optional<uint32_t> bone    = daz::pickBone(figure->poseRig(), *model, pose, hit);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-    m_toUi([this, id, figure, bone, ms] {
+    m_toUi([this, id, figure, bone, ms, asked] {
       const doc::Prop* now = m_doc.scene->find(id);
       if(!now || now->figure != figure)
         return;  // gone since, or another document's
+      if(asked != m_selectionAsked || !m_posing)
+        return;  // the user chose otherwise since the click (another click, a bone from the list, Esc), or stopped posing
       LOGI("Pose: picked %s of %s in %.1f ms\n", bone ? figure->poseRig().bones[*bone].label.c_str() : "no bone",
            now->name.c_str(), ms);
       selectBone(id, bone);

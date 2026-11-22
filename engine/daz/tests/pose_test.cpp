@@ -176,14 +176,21 @@ TEST(DazPose, AFiguresOwnBonesAreListedWithWhatTheyPose) {
   EXPECT_EQ(rig.bones[0].label, "Genesis 9");
   EXPECT_EQ(rig.bones[0].axes.size(), 10u);  // nothing listed: everything free
 
-  // the hip: its turns and moves, not its hidden scales
+  // the hip: its turns and moves, and its scales DAZ Studio hides (the old app's PoseRig posed them)
   const PoseBone& hip = rig.bones[indexOf(rig, "hip")];
-  ASSERT_EQ(hip.axes.size(), 6u);
+  ASSERT_EQ(hip.axes.size(), 10u);
   EXPECT_EQ(hip.axes[0].label, "X Rotate");
+  EXPECT_FALSE(hip.axes[0].hidden);
   EXPECT_EQ(hip.axes[3].motion, Motion::Translation);
-  // a thigh: its three turns within their limits, its counterpart the other
+  EXPECT_EQ(hip.axes[6].motion, Motion::Scale);
+  EXPECT_TRUE(hip.axes[6].hidden);
+  EXPECT_EQ(hip.axes[9].axis, fv::daz::kGeneralAxis);
+  EXPECT_FLOAT_EQ(hip.axes[9].initial, 1.0f);
+  // a thigh: its three turns within their limits, its hidden scales, not its locked moves; its
+  // counterpart the other
   const PoseBone& thigh = rig.bones[indexOf(rig, "l_thigh")];
-  ASSERT_EQ(thigh.axes.size(), 3u);
+  ASSERT_EQ(thigh.axes.size(), 7u);
+  EXPECT_FALSE(thigh.find(Motion::Translation, 0));
   EXPECT_EQ(thigh.group, PoseGroup::LeftLeg);
   EXPECT_FLOAT_EQ(thigh.find(Motion::Rotation, 0)->min, -115.0f);
   EXPECT_EQ(thigh.mirror, indexOf(rig, "r_thigh"));
@@ -203,6 +210,69 @@ TEST(DazPose, AFiguresOwnBonesAreListedWithWhatTheyPose) {
   EXPECT_EQ(pickOf("l_thightwist1"), int32_t(indexOf(rig, "l_thigh")));
   EXPECT_EQ(rig.pickOf[skirt], int32_t(indexOf(rig, "hip")));
   EXPECT_EQ(pickOf("Genesis9"), -1);
+}
+
+// A bone whose only channels DAZ Studio hides (Genesis' hand scales, a figure's teeth): posed, listed,
+// reset and counted as any other, as the old app's PoseRig had them; but a click on it picks the bone
+// above, which poses what DAZ Studio shows
+TEST(DazPose, AChannelDazStudioHidesIsPosedAsAnyOther) {
+  const std::string text     = R"({"node_library": [
+    {"id": "Fig", "type": "figure"},
+    {"id": "hip", "type": "bone", "parent": "#Fig", "rotation": [{"id": "x", "min": -90, "max": 90, "clamped": true}],
+     "translation": [{"id": "x", "locked": true}, {"id": "y", "locked": true}, {"id": "z", "locked": true}],
+     "scale": [{"id": "x", "locked": true}, {"id": "y", "locked": true}, {"id": "z", "locked": true}],
+     "general_scale": {"id": "general_scale", "locked": true}},
+    {"id": "l_hand", "type": "bone", "parent": "#hip", "label": "Left Hand",
+     "rotation": [{"id": "x", "locked": true}, {"id": "y", "locked": true}, {"id": "z", "locked": true}],
+     "translation": [{"id": "x", "locked": true}, {"id": "y", "locked": true}, {"id": "z", "locked": true}],
+     "scale": [{"id": "x", "visible": false}, {"id": "y", "visible": false}, {"id": "z", "visible": false}],
+     "general_scale": {"id": "general_scale", "locked": true}}]})";
+  const auto        skeleton = fv::daz::readSkeleton(*parsed(text));
+  ASSERT_TRUE(skeleton);
+  const PoseRig   rig  = fv::daz::poseRigOf(*skeleton, 0, {});
+  const PoseBone& hand = rig.bones[indexOf(rig, "l_hand")];
+  ASSERT_EQ(hand.axes.size(), 3u);
+  EXPECT_TRUE(hand.axes[0].hidden);
+  EXPECT_FALSE(hand.showsAny());
+  EXPECT_EQ(rig.pickOf[*skeleton->find("l_hand")], int32_t(indexOf(rig, "hip")));
+
+  // a preset's Scale X is applied, not left out; then counted posed, and reset
+  ShapeValues                  values;
+  const std::vector<PoseValue> wider   = {{.bone = "l_hand", .motion = Motion::Scale, .axis = 0, .value = 1.3f}};
+  const fv::daz::PoseApplied   applied = fv::daz::applyPose(values, rig, wider);
+  EXPECT_EQ(applied.applied, 1u);
+  EXPECT_EQ(applied.ignored, 0u);
+  EXPECT_EQ(fv::daz::posedCount(values, rig), 1u);
+  EXPECT_EQ(fv::daz::resetChanges(values, rig).size(), 1u);
+  EXPECT_EQ(fv::daz::defaultPoseChanges(values, rig).size(), 1u);
+  size_t copied = 0;
+  for(const PoseValue& value : fv::daz::copiedPose(values, rig))
+    copied += value.bone == "l_hand" ? 1 : 0;
+  EXPECT_EQ(copied, 3u);
+}
+
+// The pose read in one pass is what each channel reads alone: by a bone's id or its name, the last
+// value of a channel set twice, a bone it hasn't left out
+TEST(DazPose, APoseReadInOnePassIsEachChannelsValue) {
+  const PoseRig     rig    = fv::daz::poseRigOf(figureSkeleton(), 0, {});
+  const ShapeValues values = posedAs({{.bone = "LeftThigh", .motion = Motion::Rotation, .axis = 0, .value = -20.0f},
+                                      {.bone = "l_thigh", .motion = Motion::Rotation, .axis = 0, .value = -30.0f},
+                                      {.bone = "l_thigh", .motion = Motion::Scale, .axis = 1, .value = 1.2f},
+                                      {.bone = "hip", .motion = Motion::Translation, .axis = 1, .value = 4.0f},
+                                      {.bone = "tail", .motion = Motion::Rotation, .axis = 0, .value = 9.0f},
+                                      {.bone = "l_eye", .motion = Motion::Rotation, .axis = 0, .value = 0.0f}});
+  const fv::daz::PoseReading reading(values, rig);
+  size_t                     posed = 0;
+  for(uint32_t b = 0; b < rig.bones.size(); ++b) {
+    const PoseBone& bone = rig.bones[b];
+    for(size_t a = 0; a < bone.axes.size(); ++a)
+      EXPECT_FLOAT_EQ(reading.value(b, a), fv::daz::poseValueOf(values, bone, bone.axes[a])) << bone.id << " " << a;
+    EXPECT_EQ(reading.posed(b), fv::daz::posed(values, bone)) << bone.id;
+    posed += reading.posed(b) ? 1 : 0;
+  }
+  EXPECT_EQ(posed, 2u);  // the thigh and the hip; the eye at its files' value isn't
+  EXPECT_EQ(reading.posedCount(), 2u);
+  EXPECT_FLOAT_EQ(reading.value(indexOf(rig, "l_thigh"), 0), -30.0f);
 }
 
 TEST(DazPose, ValuesPutOnAPoseAreHeldWithinTheirLimitsAndBackAtRestAreNoLongerSet) {
@@ -413,7 +483,9 @@ TEST(DazPose, Genesis9sBonesAreListedAndPickedFast) {
   ASSERT_NE(arm, nullptr);
   EXPECT_EQ(arm->group, PoseGroup::LeftArm);
   EXPECT_EQ(arm->label, "Left Upper Arm");
-  ASSERT_EQ(arm->axes.size(), 4u);  // its three turns and its scale
+  ASSERT_EQ(arm->axes.size(), 7u);  // its three turns and its scales, Scale X, Y and Z hidden by DAZ Studio
+  EXPECT_TRUE(arm->find(Motion::Scale, 0)->hidden);
+  EXPECT_FALSE(arm->find(Motion::Scale, fv::daz::kGeneralAxis)->hidden);
   EXPECT_EQ(arm->axes[0].label, "Twist");
   EXPECT_FLOAT_EQ(arm->axes[0].min, -95.0f);
   ASSERT_TRUE(arm->mirror);
@@ -434,6 +506,27 @@ TEST(DazPose, Genesis9sBonesAreListedAndPickedFast) {
   ASSERT_TRUE(bone);
   std::printf("  a click by the left hand picks %s, over %zu points in %.2f ms\n", rig.bones[*bone].label.c_str(), points, ms);
   EXPECT_EQ(rig.bones[*bone].group, PoseGroup::LeftArm);
+
+  // a full-body pose (every turn set, as a pose preset sets them) read whole, as the Pose tab reads it
+  // at each edit: in one pass, against channel by channel
+  ShapeValues full;
+  for(const PoseBone& posedBone : rig.bones)
+    for(const PoseAxis& axis : posedBone.axes)
+      if(axis.motion == Motion::Rotation)
+        full.pose.push_back(
+            {.bone = posedBone.id, .motion = axis.motion, .axis = axis.axis, .value = axis.held(axis.initial + 5.0f)});
+  const auto                 readFrom = std::chrono::steady_clock::now();
+  const fv::daz::PoseReading reading(full, rig);
+  const double readMs  = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - readFrom).count();
+  const auto   oneFrom = std::chrono::steady_clock::now();
+  size_t       same    = 0;
+  for(uint32_t b = 0; b < rig.bones.size(); ++b)
+    for(size_t a = 0; a < rig.bones[b].axes.size(); ++a)
+      same += fv::daz::poseValueOf(full, rig.bones[b], rig.bones[b].axes[a]) == reading.value(b, a) ? 1 : 0;
+  const double oneMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - oneFrom).count();
+  EXPECT_EQ(same, axes);
+  std::printf("  a pose of %zu values read in one pass in %.3f ms (%zu bones posed); channel by channel, %.3f ms\n",
+              full.pose.size(), readMs, reading.posedCount(), oneMs);
 
   // her upper arm bent as a drag of the gizmo bends it, ten steps: what each costs her reshape (her
   // joint correctives, what she wears fitted to them, her pose)

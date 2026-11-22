@@ -1,4 +1,4 @@
-// The Pose tab's tree, its sliders' ranges and names, and a pose as text to copy and paste
+// The Pose tab's list, its sliders' ranges and names, and a pose as text to copy and paste
 #include "app/pose_list.hpp"
 
 #include <gtest/gtest.h>
@@ -30,16 +30,17 @@ PoseRig rig() {
 TEST(PoseList, BonesAreListedByGroupAsTheSearchAndPosedOnlyNarrowThem) {
   const PoseRig     bones = rig();
   const ShapeValues values{.pose = {{.bone = "r_thigh", .motion = Motion::Rotation, .axis = 0, .value = 10.0f}}};
+  const fv::daz::PoseReading reading(values, bones);
   // every group with a bone that poses something, in the groups' order
-  EXPECT_EQ(fv::app::poseList(bones, values, "", false),
+  EXPECT_EQ(fv::app::poseList(bones, reading, "", false),
             (std::vector<PoseListGroup>{
                 {PoseGroup::Figure, {0}}, {PoseGroup::Torso, {1}}, {PoseGroup::LeftLeg, {2}}, {PoseGroup::RightLeg, {3}}}));
   // by label or name, in any case
-  EXPECT_EQ(fv::app::poseList(bones, values, "THIGH", false),
+  EXPECT_EQ(fv::app::poseList(bones, reading, "THIGH", false),
             (std::vector<PoseListGroup>{{PoseGroup::LeftLeg, {2}}, {PoseGroup::RightLeg, {3}}}));
-  EXPECT_EQ(fv::app::poseList(bones, values, "l_th", false), (std::vector<PoseListGroup>{{PoseGroup::LeftLeg, {2}}}));
-  EXPECT_EQ(fv::app::poseList(bones, values, "", true), (std::vector<PoseListGroup>{{PoseGroup::RightLeg, {3}}}));
-  EXPECT_TRUE(fv::app::poseList(bones, values, "nothing", false).empty());
+  EXPECT_EQ(fv::app::poseList(bones, reading, "l_th", false), (std::vector<PoseListGroup>{{PoseGroup::LeftLeg, {2}}}));
+  EXPECT_EQ(fv::app::poseList(bones, reading, "", true), (std::vector<PoseListGroup>{{PoseGroup::RightLeg, {3}}}));
+  EXPECT_TRUE(fv::app::poseList(bones, reading, "nothing", false).empty());
   EXPECT_TRUE(fv::app::poseGroupOpenAtFirst(PoseGroup::Torso, false));
   EXPECT_FALSE(fv::app::poseGroupOpenAtFirst(PoseGroup::Face, false));
   EXPECT_TRUE(fv::app::poseGroupOpenAtFirst(PoseGroup::Face, true));

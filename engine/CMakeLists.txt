@@ -46,6 +46,7 @@ fv_module(io
     io/gltf_import.cpp io/gltf_import.hpp
     io/image_decode.cpp io/image_decode.hpp
     io/image_write.cpp io/image_write.hpp
+    io/pose_names.hpp
     io/scene_file.cpp io/scene_file.hpp
     io/tiff.cpp io/tiff.hpp
   DEPS fv_scene

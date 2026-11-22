@@ -121,3 +121,26 @@ TEST(SceneGizmo, APointNearAHandleIsOnIt) {
   EXPECT_NEAR(fv::scene::distanceToLine({1, 1}, {0, 0}, {2, 0}), 1.0f, 1e-6f);
   EXPECT_NEAR(fv::scene::distanceToLine({3, 0}, {0, 0}, {2, 0}), 1.0f, 1e-6f);
 }
+
+TEST(SceneGizmo, APlanesSquareIsDrawnBetweenItsAxesAndTakesAPressInsideIt) {
+  const RayFrame ray = frontCamera();
+  // the XY plane faces the eye: a square up and right of the centre, between 0.3 and 0.47 of the
+  // rings' 60 px radius
+  Gizmo gizmo{.shown = true, .center = glm::vec3(0.0f), .radius = 0.1f, .width = 0.004f};
+  gizmo.handles = {{.kind = Gizmo::Handle::Kind::Plane, .axis = {1, 0, 0}, .across = {0, 1, 0}}};
+  size_t sides  = 0;
+  for(const GizmoLine& line : fv::scene::gizmoLines(gizmo, ray, kSize))
+    if(line.part == GizmoLine::Part::Handle) {
+      ++sides;
+      for(const glm::vec2 end : {line.from, line.to}) {
+        EXPECT_GT(end.x, 400.0f + 60.0f * 0.29f);
+        EXPECT_LT(end.x, 400.0f + 60.0f * 0.48f);
+        EXPECT_LT(end.y, 300.0f - 60.0f * 0.29f);  // up the picture
+      }
+    }
+  EXPECT_EQ(sides, 4u);
+  // its middle takes a press, well inside its sides; past it, nothing
+  const float middle = 60.0f * Gizmo::kPlaneOffset;
+  EXPECT_EQ(fv::scene::gizmoHandleAt(gizmo, ray, kSize, {400.0f + middle, 300.0f - middle}, 2.0f), 0u);
+  EXPECT_FALSE(fv::scene::gizmoHandleAt(gizmo, ray, kSize, {400.0f - middle, 300.0f - middle}, 2.0f));
+}

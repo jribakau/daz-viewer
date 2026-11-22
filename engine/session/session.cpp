@@ -402,6 +402,7 @@ void Session::pickAt(glm::vec2 at) {
 }
 
 void Session::select(uint32_t prop, std::optional<uint32_t> node) {
+  ++m_selectionAsked;  // a bone's pick still on its way is older than this: it no longer lands
   if(prop == m_selected && node == m_selectedNode)
     return;
   const bool outlined = prop != m_selected;
@@ -975,11 +976,11 @@ void Session::applyShapePreset(uint32_t id, const std::string& file) {
   applyPreset(id, file, false);
 }
 
-void Session::applyPosePreset(uint32_t id, const std::string& file) {
-  applyPreset(id, file, true);
+void Session::applyPosePreset(uint32_t id, const std::string& file, const std::filesystem::path& library) {
+  applyPreset(id, file, true, library);
 }
 
-void Session::applyPreset(uint32_t id, const std::string& file, bool pose) {
+void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const std::filesystem::path& library) {
   const std::string_view base = std::string_view(file).substr(file.rfind('/') + 1);
   const std::string      name(base.substr(0, base.rfind('.')));
   const std::string_view kind  = pose ? "pose preset" : "shape preset";
@@ -989,15 +990,24 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose) {
     m_errors.push_back(std::format("{} is a DAZ {}: there is no DAZ figure to put it on; select one first", name, kind));
     return;
   }
-  if(!m_daz) {
+  // a content folder of its own first, then the library's for what it refers to (the old app's
+  // libraryFor): read through a store of its own, for this file alone
+  std::shared_ptr<daz::AssetStore> store = m_daz;
+  if(!library.empty()) {
+    std::vector<std::filesystem::path> folders{library};
+    if(m_daz)
+      std::ranges::copy(m_daz->library().roots(), std::back_inserter(folders));
+    store = std::make_shared<daz::AssetStore>(daz::Library(std::move(folders)));
+  }
+  if(!store) {
     m_errors.push_back(std::format("{}: there is no DAZ content library to read it from", name));
     return;
   }
   m_info.loadingName = name;
   ++m_importsUnderWay;
   updateLoading();
-  postLoad(name, [this, id, file, name, kind, about, daz = m_daz](std::stop_token stop) {
-    auto preset = daz::readShapePreset(*daz, file);
+  postLoad(name, [this, id, file, name, kind, about, store](std::stop_token stop) {
+    auto preset = daz::readShapePreset(*store, file);
     toUiUnlessStopped(stop, [this, id, name, kind, about, preset = std::move(preset)]() mutable {
       --m_importsUnderWay;
       updateLoading();

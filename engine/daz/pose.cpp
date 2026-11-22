@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <unordered_map>
 #include <utility>
 
 namespace fv::daz {
@@ -43,6 +44,14 @@ constexpr std::string_view kHeadName  = "head";
 constexpr std::string_view kTwistWord = "twist";
 // what a vertex' weight must be over to count as its strongest joint's
 constexpr float kLeastWeight = 0.0f;
+// How near the sine of an Euler form's middle angle may come to 1 before the inner and outer axes are
+// taken as one line (gimbal lock): nearer, the atan2s that part them read two terms of float noise
+constexpr float kGimbalLock = 1e-6f;
+// An aim's target nearer its eye than this, squared metres, gives it no way to look
+constexpr float kLeastAimDistance2 = 1e-12f;
+// A gaze this near straight behind the rest gaze (the cosine between them within this of -1) has no
+// shortest turn to it: a half turn about the up axis is taken
+constexpr float kStraightBehind = 1e-6f;
 
 std::string lowered(std::string_view text) {
   std::string out(text);
@@ -188,6 +197,10 @@ const PoseAxis* PoseBone::find(Motion motion, int axis) const {
   return found == axes.end() ? nullptr : &*found;
 }
 
+bool PoseBone::showsAny() const {
+  return std::ranges::any_of(axes, [](const PoseAxis& axis) { return !axis.hidden; });
+}
+
 const PoseBone* PoseRig::find(std::string_view idOrName) const {
   for(const auto field : {&PoseBone::id, &PoseBone::name})
     for(const PoseBone& bone : bones)
@@ -229,8 +242,10 @@ PoseRig poseRigOf(const Skeleton& rig, uint32_t root, std::span<const uint32_t> 
         const float* initial = files.at(motion, axis);
         if(!initial)
           continue;
+        // what isn't locked and has room to move, hidden by DAZ Studio or not (the old app's PoseRig:
+        // Genesis' Scale X, Y and Z, a figure's teeth)
         const ChannelControl& control = bone.controls[channelSlot(motion, axis)];
-        if(control.locked || !control.visible || !(control.max > control.min))
+        if(control.locked || !(control.max > control.min))
           continue;
         listed.axes.push_back({.motion  = motion,
                                .axis    = axis,
@@ -238,6 +253,7 @@ PoseRig poseRigOf(const Skeleton& rig, uint32_t root, std::span<const uint32_t> 
                                .min     = control.min,
                                .max     = control.max,
                                .clamped = control.clamped,
+                               .hidden  = !control.visible,
                                .initial = *initial});
       }
     out.ofBone[b] = int32_t(out.bones.size());
@@ -249,12 +265,12 @@ PoseRig poseRigOf(const Skeleton& rig, uint32_t root, std::span<const uint32_t> 
     if(mirror[i] >= 0)
       out.bones[i].mirror = uint32_t(mirror[i]);
 
-  // what a click picks: a bone that poses something, the face rig's head, else the nearest above; a
-  // twist beside the chain (Genesis 9's l_forearmtwist1: a bone with none under it, which formulas turn
-  // as its limb turns) its limb, as DAZ Studio picks the limb there
+  // what a click picks: a bone that poses something DAZ Studio shows, the face rig's head, else the
+  // nearest above; a twist beside the chain (Genesis 9's l_forearmtwist1: a bone with none under it,
+  // which formulas turn as its limb turns) its limb, as DAZ Studio picks the limb there
   int32_t head = -1;
   for(size_t i = 0; i < out.bones.size(); ++i)
-    if(lowered(out.bones[i].name) == kHeadName && !out.bones[i].axes.empty())
+    if(lowered(out.bones[i].name) == kHeadName && out.bones[i].showsAny())
       head = int32_t(i);
   std::vector<uint8_t> hasChild(rig.bones.size(), 0);
   for(const Bone& bone : rig.bones)
@@ -267,7 +283,7 @@ PoseRig poseRigOf(const Skeleton& rig, uint32_t root, std::span<const uint32_t> 
     const int32_t listed = out.ofBone[b];
     if(listed >= 0 && out.bones[size_t(listed)].face && head >= 0)
       out.pickOf[b] = head;
-    else if(listed >= 0 && b != root && !out.bones[size_t(listed)].axes.empty() && !twistHelper(b))
+    else if(listed >= 0 && b != root && out.bones[size_t(listed)].showsAny() && !twistHelper(b))
       out.pickOf[b] = listed;
     else if(b != root && rig.bones[b].parent && *rig.bones[b].parent < b)
       out.pickOf[b] = out.pickOf[*rig.bones[b].parent];
@@ -286,7 +302,42 @@ bool posed(const ShapeValues& values, const PoseBone& bone) {
 }
 
 size_t posedCount(const ShapeValues& values, const PoseRig& rig) {
-  return size_t(std::ranges::count_if(rig.bones, [&](const PoseBone& bone) { return posed(values, bone); }));
+  return PoseReading(values, rig).posedCount();
+}
+
+PoseReading::PoseReading(const ShapeValues& values, const PoseRig& rig) {
+  // each channel at its files' value, and the bones each id and name names, in their order
+  std::unordered_map<std::string_view, std::vector<uint32_t>> named;
+  m_first.reserve(rig.bones.size());
+  for(uint32_t b = 0; b < rig.bones.size(); ++b) {
+    const PoseBone& bone = rig.bones[b];
+    m_first.push_back(m_values.size());
+    for(const PoseAxis& axis : bone.axes)
+      m_values.push_back(axis.initial);
+    named[bone.id].push_back(b);
+    if(bone.name != bone.id)
+      named[bone.name].push_back(b);
+  }
+  // then each value of the pose on the channel of every bone of its id or name, the last of them kept
+  // (poseValueOf's)
+  for(const PoseValue& value : values.pose) {
+    const auto bones = named.find(value.bone);
+    if(bones == named.end())
+      continue;
+    for(const uint32_t b : bones->second) {
+      const std::vector<PoseAxis>& axes = rig.bones[b].axes;
+      for(size_t a = 0; a < axes.size(); ++a)
+        if(axes[a].motion == value.motion && axes[a].axis == value.axis)
+          m_values[m_first[b] + a] = value.value;
+    }
+  }
+  m_posed.assign(rig.bones.size(), 0);
+  for(uint32_t b = 0; b < rig.bones.size(); ++b) {
+    const std::vector<PoseAxis>& axes = rig.bones[b].axes;
+    for(size_t a = 0; a < axes.size() && !m_posed[b]; ++a)
+      m_posed[b] = m_values[m_first[b] + a] != axes[a].initial;
+    m_posedCount += m_posed[b];
+  }
 }
 
 PoseApplied applyPose(ShapeValues& values, const PoseRig& rig, std::span<const PoseValue> changes) {
@@ -315,10 +366,14 @@ PoseApplied applyPose(ShapeValues& values, const PoseRig& rig, std::span<const P
 }
 
 std::vector<PoseValue> resetChanges(const ShapeValues& values, const PoseRig& rig) {
+  const PoseReading      now(values, rig);
   std::vector<PoseValue> out;
-  for(const PoseBone& bone : rig.bones)
-    for(PoseValue& change : boneResetChanges(values, bone))
-      out.push_back(std::move(change));
+  for(uint32_t b = 0; b < rig.bones.size(); ++b) {
+    const PoseBone& bone = rig.bones[b];
+    for(size_t a = 0; a < bone.axes.size(); ++a)
+      if(now.value(b, a) != bone.axes[a].initial)
+        out.push_back(changeOf(bone, bone.axes[a], bone.axes[a].initial));
+  }
   return out;
 }
 
@@ -331,13 +386,15 @@ std::vector<PoseValue> boneResetChanges(const ShapeValues& values, const PoseBon
 }
 
 std::vector<PoseValue> defaultPoseChanges(const ShapeValues& values, const PoseRig& rig) {
+  const PoseReading      now(values, rig);
   std::vector<PoseValue> out;
-  for(const PoseBone& bone : rig.bones) {
+  for(uint32_t b = 0; b < rig.bones.size(); ++b) {
+    const PoseBone& bone = rig.bones[b];
     if(bone.group == PoseGroup::Figure)
       continue;  // the figure stays where it stands
-    for(const PoseAxis& axis : bone.axes)
-      if(poseValueOf(values, bone, axis) != axis.straight())
-        out.push_back(changeOf(bone, axis, axis.straight()));
+    for(size_t a = 0; a < bone.axes.size(); ++a)
+      if(now.value(b, a) != bone.axes[a].straight())
+        out.push_back(changeOf(bone, bone.axes[a], bone.axes[a].straight()));
   }
   return out;
 }
@@ -348,15 +405,19 @@ float mirroredValue(Motion motion, int axis, float value) {
 }
 
 std::vector<PoseValue> mirrorChanges(const ShapeValues& values, const PoseRig& rig) {
+  const PoseReading      now(values, rig);
   std::vector<PoseValue> out;
-  for(const PoseBone& bone : rig.bones) {
+  for(uint32_t b = 0; b < rig.bones.size(); ++b) {
     // what it takes: its counterpart's channel where it has one of this axis, else its own
-    const PoseBone& from = bone.mirror ? rig.bones[*bone.mirror] : bone;
-    for(const PoseAxis& axis : bone.axes) {
+    const PoseBone& bone = rig.bones[b];
+    const uint32_t  f    = bone.mirror.value_or(b);
+    const PoseBone& from = rig.bones[f];
+    for(size_t a = 0; a < bone.axes.size(); ++a) {
+      const PoseAxis& axis   = bone.axes[a];
       const PoseAxis* source = from.find(axis.motion, axis.axis);
-      const float     value  = source ? poseValueOf(values, from, *source) : poseValueOf(values, bone, axis);
+      const float     value  = source ? now.value(f, size_t(source - from.axes.data())) : now.value(b, a);
       const float     taken  = axis.held(mirroredValue(axis.motion, axis.axis, value));
-      if(taken != poseValueOf(values, bone, axis))
+      if(taken != now.value(b, a))
         out.push_back(changeOf(bone, axis, taken));
     }
   }
@@ -364,27 +425,35 @@ std::vector<PoseValue> mirrorChanges(const ShapeValues& values, const PoseRig& r
 }
 
 std::vector<PoseValue> symmetryChanges(const ShapeValues& values, const PoseRig& rig, bool leftToRight) {
+  const PoseReading      now(values, rig);
   std::vector<PoseValue> out;
   const char             taking = leftToRight ? 'r' : 'l';
-  for(const PoseBone& bone : rig.bones) {
+  for(uint32_t b = 0; b < rig.bones.size(); ++b) {
+    const PoseBone& bone = rig.bones[b];
     if(!bone.mirror || readName(bone.name).side != taking)
       continue;
     const PoseBone& from = rig.bones[*bone.mirror];
-    for(const PoseAxis& axis : bone.axes)
+    for(size_t a = 0; a < bone.axes.size(); ++a) {
+      const PoseAxis& axis = bone.axes[a];
       if(const PoseAxis* source = from.find(axis.motion, axis.axis)) {
-        const float taken = axis.held(mirroredValue(axis.motion, axis.axis, poseValueOf(values, from, *source)));
-        if(taken != poseValueOf(values, bone, axis))
+        const float taken =
+            axis.held(mirroredValue(axis.motion, axis.axis, now.value(*bone.mirror, size_t(source - from.axes.data()))));
+        if(taken != now.value(b, a))
           out.push_back(changeOf(bone, axis, taken));
       }
+    }
   }
   return out;
 }
 
 std::vector<PoseValue> copiedPose(const ShapeValues& values, const PoseRig& rig) {
+  const PoseReading      now(values, rig);
   std::vector<PoseValue> out;
-  for(const PoseBone& bone : rig.bones)
-    for(const PoseAxis& axis : bone.axes)
-      out.push_back({.bone = bone.name, .motion = axis.motion, .axis = axis.axis, .value = poseValueOf(values, bone, axis)});
+  for(uint32_t b = 0; b < rig.bones.size(); ++b) {
+    const PoseBone& bone = rig.bones[b];
+    for(size_t a = 0; a < bone.axes.size(); ++a)
+      out.push_back({.bone = bone.name, .motion = bone.axes[a].motion, .axis = bone.axes[a].axis, .value = now.value(b, a)});
+  }
   return out;
 }
 
@@ -426,7 +495,7 @@ glm::vec3 poseRotationOf(const glm::mat3& turn, const glm::vec3& orientation, st
   const float sinB = std::clamp(-e * at(k, i), -1.0f, 1.0f);
   const float b    = std::asin(sinB);
   float       a = 0.0f, c = 0.0f;
-  if(std::abs(sinB) < 1.0f - 1e-6f) {
+  if(std::abs(sinB) < 1.0f - kGimbalLock) {
     a = std::atan2(e * at(k, j), at(k, k));
     c = std::atan2(e * at(j, i), at(i, i));
   } else {
@@ -463,15 +532,16 @@ std::optional<glm::vec3> aimRotation(const glm::vec3& orientation,
                                      const glm::vec3& target,
                                      const glm::vec3& near) {
   const glm::vec3 toward = target - from;
-  if(glm::dot(toward, toward) < 1e-12f)
+  if(glm::dot(toward, toward) < kLeastAimDistance2)
     return std::nullopt;
   // the way to it in the parent's frame, and the shortest turn from the rest gaze to it (straight
   // behind: a half turn about the up axis)
   const glm::vec3 local = glm::normalize(glm::transpose(parent) * glm::normalize(toward));
   const glm::vec3 gaze(0.0f, 0.0f, 1.0f);
   const float     along = glm::dot(gaze, local);
-  const glm::quat aim = along < -1.0f + 1e-6f ? glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0.0f, 1.0f, 0.0f)) :
-                                                glm::normalize(glm::quat(1.0f + along, glm::cross(gaze, local)));
+  const glm::quat aim   = along < -1.0f + kStraightBehind ?
+                              glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0.0f, 1.0f, 0.0f)) :
+                              glm::normalize(glm::quat(1.0f + along, glm::cross(gaze, local)));
   return poseRotationOf(glm::mat3_cast(aim), orientation, order, near);
 }
 

@@ -118,17 +118,23 @@ A figure is posed through the same reshape: its bones' channels are the prop's `
 (`daz::ChannelControl`, read with the rig: label, min, max, clamped, locked, visible) and leaving out what isn't posed
 or is back at its files' value (`daz::applyPose`); the joint correctives follow as the formulas read the bones, and
 each reshape keeps its bones as posed (`daz::Shape::bones`). `daz/pose.*` lists a figure's own bones as the Pose tab
-does (`daz::PoseRig`, made once by the figure: the old app's groups, counterparts by name, the face rig) and holds the
-tools (reset, Zero Figure Pose, mirror, symmetry, copy, the eyes' aim, a joint's Euler forms). The Pose tab
-(`app/pose_panel.*`, its tree and ranges in `app/pose_list.*`) edits the figure the Morphs tab's rule picks; while it
-shows (`Session::setPosing`, from `Sidebar::setTabListener`) a click picks a bone: the strongest skin of the vertex
-nearest the hit, each where its strongest joint poses it, found on the shaper (`daz::pickBone`, `PoseRig::pickOf`:
-the face rig's head, a twist helper's limb); and the selected bone has a gizmo (`scene::Gizmo`, laid out by
-`scene::gizmoLines`; its rings about the joint's channel axes, a gimbal's, or the world's, an arrow per move channel)
-that `session/session_pose.cpp` hits and drags (`session/pose_gizmo.*`, one undo step a drag) and the render thread
-draws after the outline (`render/gizmo_pass.*`, `shaders/gizmo.slang`), never into a capture. A pose preset from the
-Library goes on through `applyPosePreset` (the shape preset's reader: its last keys). `--pose bone/kind/axis=value`
-poses the first figure in a smoke run, its gizmo drawn.
+does (`daz::PoseRig`, made once by the figure: the old app's groups, counterparts by name, the face rig; every channel
+not locked, those DAZ Studio hides too, `PoseAxis::hidden`, as the old app posed them) and holds the tools (reset, Zero
+Figure Pose, mirror, symmetry, copy, the eyes' aim, a joint's Euler forms); what reads the whole pose reads it in one
+pass (`daz::PoseReading`), not channel by channel. A scene file's names of a channel's kind and axis are
+`io/pose_names.hpp`'s. The Pose tab (`app/pose_panel.*`; its list in `app/pose_bones.*`, each open group's bones with
+their sliders, made as a group opens; its order and ranges in `app/pose_list.*`) edits the figure the Morphs tab's rule
+picks, and reads the document only while it shows; while it shows (`Session::setPosing`, from
+`Sidebar::setTabListener`) a click picks a bone: the strongest skin of the vertex nearest the hit, each where its
+strongest joint poses it, found on a worker of its own, not behind a reshape (`daz::pickBone`, `PoseRig::pickOf`: the
+face rig's head, a twist helper's limb), and dropped if the selection was asked for since; and the selected bone has a
+gizmo (`scene::Gizmo`, laid out by `scene::gizmoLines`; its rings about the joint's channel axes, a gimbal's, or the
+world's, an arrow per move channel and a plane per two) that `session/session_pose.cpp` hits and drags
+(`session/pose_gizmo.*`, one undo step a drag, from the document's values) and the render thread draws after the
+outline (`render/gizmo_pass.*`, `shaders/gizmo.slang`), never into a capture. A pose preset from the Library goes on
+through `applyPosePreset` (the shape preset's reader: its last keys); Load… takes one from a content folder the
+library hasn't too (`daz::Library::placeOf`: a `data` folder above it). `--pose bone/kind/axis=value` poses the first
+figure in a smoke run, the Pose tab shown and its gizmo drawn.
 
 ## Conventions for `engine/` and `app/`
 

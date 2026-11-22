@@ -12,6 +12,7 @@ qt_add_executable(figure_viewer WIN32
   main_window.cpp main_window.hpp
   morph_list.cpp morph_list.hpp
   morphs_panel.cpp morphs_panel.hpp
+  pose_bones.cpp pose_bones.hpp
   pose_list.cpp pose_list.hpp
   pose_panel.cpp pose_panel.hpp
   render_panel.cpp render_panel.hpp
@@ -40,7 +41,7 @@ add_custom_command(TARGET figure_viewer POST_BUILD
 
 # The app's widgets, never shown: Qt's DLLs are those put beside figure_viewer, in the same folder
 fv_test(app
-  SOURCES tests/click_test.cpp tests/controls_test.cpp tests/light_presets_test.cpp tests/morph_list_test.cpp tests/pose_list_test.cpp click.hpp controls.cpp controls.hpp folders.cpp folders.hpp light_presets.cpp light_presets.hpp morph_list.cpp morph_list.hpp pose_list.cpp pose_list.hpp
+  SOURCES tests/click_test.cpp tests/controls_test.cpp tests/light_presets_test.cpp tests/morph_list_test.cpp tests/pose_bones_test.cpp tests/pose_list_test.cpp click.hpp controls.cpp controls.hpp folders.cpp folders.hpp light_presets.cpp light_presets.hpp morph_list.cpp morph_list.hpp pose_bones.cpp pose_bones.hpp pose_list.cpp pose_list.hpp
   DEPS Qt6::Widgets fv_scene fv_daz)
 if(TARGET fv_app_tests)
   target_include_directories(fv_app_tests PRIVATE "${CMAKE_SOURCE_DIR}")
