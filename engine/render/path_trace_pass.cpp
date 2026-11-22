@@ -8,6 +8,7 @@
 #include "path_trace.slang.h"        // the variants' SPIR-V, compiled from Slang at build time
 #include "path_trace_dlss.slang.h"   //
 #include "path_trace_still.slang.h"  //
+#include "path_trace_time.slang.h"   //
 
 #include <cstddef>
 #include <vulkan/vk_enum_string_helper.h>
@@ -49,7 +50,8 @@ static_assert(offsetof(shaderio::PathFrame, parts) == 240);
 static_assert(offsetof(shaderio::PathFrame, jitter) == 288);
 static_assert(offsetof(shaderio::PathFrame, pixelAngle) == 304);
 static_assert(offsetof(shaderio::PathFrame, lights) == 336);
-static_assert(sizeof(shaderio::PathFrame) == 368);
+static_assert(offsetof(shaderio::PathFrame, pixelTimes) == 376);
+static_assert(sizeof(shaderio::PathFrame) == 400);
 static_assert(sizeof(shaderio::PathTracePush) == 16);
 
 }  // namespace
@@ -66,7 +68,7 @@ std::string PathTracePass::init(VkDevice device, Variant variant) {
       {.binding = kEnvironmentBinding, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1},
       {.binding = kEnvironmentTableBinding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1},
   };
-  if(variant != Variant::Accumulate)
+  if(hasGuides())
     for(uint32_t binding : kGuideBindings)
       bindings.push_back({.binding = binding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1});
   switch(variant) {
@@ -76,6 +78,9 @@ std::string PathTracePass::init(VkDevice device, Variant variant) {
     case Variant::StillGuides:
       return m_pipeline.init(device, "path tracer's still for its denoiser", bindings, sizeof(shaderio::PathTracePush),
                              path_trace_still_slang, std::span(&m_textureLayout, 1));
+    case Variant::PixelTime:
+      return m_pipeline.init(device, "path tracer's Time view", bindings, sizeof(shaderio::PathTracePush),
+                             path_trace_time_slang, std::span(&m_textureLayout, 1));
     case Variant::Accumulate:
       break;
   }
@@ -113,7 +118,7 @@ void PathTracePass::record(VkCommandBuffer cmd, const Inputs& in) const {
        .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
        .pBufferInfo     = &in.environmentTable},
   };
-  if(m_variant != Variant::Accumulate)
+  if(hasGuides())
     for(size_t i = 0; i < std::size(kGuideBindings); ++i)
       writes.push_back(storageImage(kGuideBindings[i], &guides[i]));
   const shaderio::PathTracePush push{.frame = in.frame, .sample = in.sample, .guideSample = in.guideSample};

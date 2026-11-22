@@ -116,5 +116,8 @@ HitOwners hitOwners(const BlasLayout& layout, const scene::RenderScene& scene);
 /// what the selection's outline reads of a hit on the GPU. A part is a prop's alone: every placement
 /// of it is that prop's.
 std::vector<uint32_t> entryProps(const BlasLayout& layout, const scene::RenderScene& scene);
+/// The node of its model each entry of the part table was first placed by (scene::Placement::node), in the
+/// layout's entry order: Display › Object's colour, with its prop's
+std::vector<uint32_t> entryNodes(const BlasLayout& layout, const scene::RenderScene& scene);
 
 }  // namespace fv::render

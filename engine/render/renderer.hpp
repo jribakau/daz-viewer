@@ -2,11 +2,14 @@
 
 #include "engine/render/after_frame.hpp"
 #include "engine/render/develop_pass.hpp"
+#include "engine/render/display_mode.hpp"
 #include "engine/render/environment.hpp"
 #include "engine/render/frame_profiler.hpp"
 #include "engine/render/gpu_scene.hpp"
 #include "engine/render/gpu_timer.hpp"
+#include "engine/render/hdr_pass.hpp"
 #include "engine/render/path_trace_pass.hpp"
+#include "engine/render/pixel_times.hpp"
 #include "engine/render/ray_reconstruction.hpp"
 #include "engine/render/readback.hpp"
 #include "engine/render/render_settings.hpp"
@@ -100,14 +103,20 @@ public:
   uint32_t samples() const { return m_samples; }
   /// Whether another frame would draw the picture as the last one did: the still has every sample it
   /// takes and its last denoise, nothing settles or hands off, the view stands, and nothing waits on a
-  /// frame (a pick, a scene or image to free); a picture held (dropScene) is, as nothing traces it.
-  /// Until something changes it (a setter), the viewport needn't draw.
+  /// frame (a pick, a scene or image to free); a picture held (dropScene) is, as nothing traces it; and
+  /// one that waits for its denoiser to start (waiting()). Until something changes it (a setter), the
+  /// viewport needn't draw.
   bool settled() const;
+  /// Whether the still is settled only for now: it has every sample it takes before its denoiser starts
+  /// (NGX's 1.5 s from launch), which hasn't yet, and draws on once it has, as nothing else changes it.
+  /// A frame before then would draw the picture as the last one did (the old renderer drew them flat out).
+  bool waiting() const;
   /// Whether the picture is the last scene's, held while a build waits for its memory (dropScene): not
   /// traced, so neither the view's still nor its scene's, whatever the view does meanwhile
   bool holding() const { return m_holding; }
-  /// The viewport stopped drawing a settled picture: the gap until the next frame isn't the display's
-  void idled() { m_lastFrameBegan = {}; }
+  /// The viewport stopped drawing a settled picture: the gap until the next frame isn't the display's.
+  /// The log says how many frames before it traced nothing, and why they were drawn.
+  void idled();
   /// What the images the frames make only once they use them would take for a picture `extent`'s size
   /// that aren't made yet, bytes: Ray Reconstruction's for the moving view (from the picture's size, the
   /// most it takes) and the still denoiser's, for those turned on and NGX has or may yet have. What a
@@ -115,7 +124,27 @@ public:
   /// isn't known, and kBuildHeadroom keeps room for it.
   uint64_t imagesToCome(VkExtent2D extent) const;
   /// The samples the still stops at
-  uint32_t maxSamples() const { return m_settings.stillSamples; }
+  uint32_t maxSamples() const { return stillSamplesIn(displayDrawn(), m_settings.stillSamples); }
+
+  /// Draws as View › Display's `mode` says from the next frame on (DisplayMode): a mode whose rays draw
+  /// other than the last's starts the still over, one that only develops it otherwise doesn't. Time's
+  /// pipeline is made on a thread of its own the first time it is asked for, the picture shaded meanwhile.
+  void setDisplay(DisplayMode mode);
+  /// The mode the frames draw: the one set, but Shaded while Time's pipeline is being made, or where it
+  /// can't be (a GPU without the device's clock)
+  DisplayMode displayDrawn() const;
+  /// Whether `mode` can be drawn on this GPU: Time takes the device's clock (Device::shaderClock)
+  bool canDisplay(DisplayMode mode) const;
+  /// Display › Time's newest reading, once: the breakdown of a frame's time by what its pixels met; none new
+  std::optional<PixelTimeReading> takePixelTimes() { return std::exchange(m_pixelTimeReading, std::nullopt); }
+  /// Writes the picture for an HDR display as `output` says from the next frame on; none: SDR alone
+  void setHdrOutput(std::optional<HdrOutput> output);
+  /// After recordSelection: what the swapchain is given, the picture's size in
+  /// VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL with its writes visible to transfers: the HDR picture where frames
+  /// are HDR and this frame made it (hdrShown()), else the picture record() returned
+  [[nodiscard]] VkImage recordOutput(VkCommandBuffer cmd);
+  /// Whether the last recordOutput() gave the HDR picture
+  bool hdrShown() const { return m_hdrShown; }
   /// How long the GPU took over a sample of the path tracer's last frame read back (its last DLSS
   /// frame, when the frame was one), ms; 0 before one
   double traceMs() const { return m_lastFrameDlss ? m_dlssTimer.lastMs() : m_timer.lastMs(); }
@@ -181,7 +210,7 @@ private:
   /// log the frame it's known
   bool startedStillDenoiser();
   /// Whether the still's denoiser is on and hasn't started yet, NGX or its pipelines, as far as this
-  /// frame knows: it may yet denoise this still
+  /// frame knows: it may yet denoise this still (never one of display values, View › Display's checks)
   bool stillDenoiserStarting() const;
   /// Decides whether this frame's sample of the still carries the still denoiser's guides (`ready`:
   /// it can run), making its images when they aren't. None while the view `moving`: the still starts
@@ -203,6 +232,13 @@ private:
   void writeFrameData(VkCommandBuffer cmd, const shaderio::PathFrame& frame);
   /// What the path tracer reads this frame, at `extent`, its rays `jitter`ed in a DLSS frame
   shaderio::PathFrame pathFrame(VkExtent2D extent, glm::vec2 jitter) const;
+  /// Whether Display › Time's pipeline has been made (on its thread, since setDisplay asked): said in the
+  /// log the frame it's known
+  bool startedPixelTime();
+  /// The path tracer the still's samples go through in the mode drawn
+  const PathTracePass& stillPass() const;
+  /// The develop pass's light and view for the mode drawn: the Samples map's moments, where they are
+  void displayInputs(DevelopPass::Inputs& in) const;
 
   // A scene or an environment image replaced while frames up to `lastFrame` may still read it
   struct Retired {
@@ -295,6 +331,24 @@ private:
   SelectionPass  m_selection;  ///< picks, and the selection's outline over the picture
   GizmoPass      m_gizmo;      ///< a posed bone's handles over the picture, after the outline
   FrameProfiler  m_profiler;   ///< each stretch of a frame's time
+
+  // View › Display (renderer_display.cpp)
+  DisplayMode   m_display = DisplayMode::Shaded;  ///< as setDisplay was given it
+  PathTracePass m_pathTraceTime;                  ///< Display › Time's still
+  /// its pipeline, made on a thread of its own the first time Time is asked for: what went wrong
+  std::future<std::string>        m_timeStarting;
+  bool                            m_timeStarted = false;    ///< m_timeStarting came back empty
+  PixelTimeSums                   m_pixelTimeSums;          ///< Time's sums, read back
+  float                           m_pixelTimeScale = 0.0f;  ///< from the newest reading (PathFrame::pixelTimeScale)
+  std::optional<PixelTimeReading> m_pixelTimeReading;       ///< the newest, until taken
+  // HDR display output
+  HdrPass                  m_hdr;
+  std::optional<HdrOutput> m_hdrOutput;         ///< as setHdrOutput was given it
+  bool                     m_hdrMade  = false;  ///< this frame's develop wrote the HDR picture
+  bool                     m_hdrShown = false;  ///< recordOutput() gave it
+  /// The frames since the viewport last rested that traced nothing (no sample, not the network's), by
+  /// what kept the picture from settling: its denoise to come, a hand-off, the view's hold, the rest
+  std::array<uint32_t, 4> m_untraced{};
 };
 
 }  // namespace fv::render

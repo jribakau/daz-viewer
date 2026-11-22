@@ -4,6 +4,7 @@ qt_add_executable(figure_viewer WIN32
   main.cpp
   click.hpp
   controls.cpp controls.hpp
+  display_menu.cpp display_menu.hpp
   drag_steps.cpp drag_steps.hpp
   folders.cpp folders.hpp
   image_saver.cpp image_saver.hpp

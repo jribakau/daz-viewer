@@ -1549,6 +1549,7 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
   std::vector<shaderio::GpuPart>& parts = pending.parts;
   parts.reserve(layout.entries.size());
   const std::vector<uint32_t> props = entryProps(layout, scene);
+  const std::vector<uint32_t> nodes = entryNodes(layout, scene);
   for(size_t e = 0; e < layout.entries.size(); ++e) {
     const uint32_t  p        = layout.entries[e];
     const Geometry& geometry = *m_geometries[pending.geometryOf[scene.parts[p].vertices]];
@@ -1560,7 +1561,7 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
                      .material      = scene.parts[p].material,
                      .emitterOffset = lights.entryEmitters[e],
                      .prop          = props[e],
-                     .pad           = 0});
+                     .node          = nodes[e]});
   }
   r = alloc.createBuffer(m_parts, std::max<size_t>(parts.size(), 1) * sizeof(shaderio::GpuPart), kTableUsage);
   if(r == VK_SUCCESS)

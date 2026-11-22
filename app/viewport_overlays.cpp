@@ -150,6 +150,26 @@ OverlayPanel::OverlayPanel(QWidget* owner, bool takesClicks)
     setAttribute(Qt::WA_TransparentForMouseEvents);
 }
 
+QFont OverlayPanel::textFont(int px) {
+  return monoFont(px);
+}
+
+int OverlayPanel::textLine(int px) {
+  return lineHeight(px);
+}
+
+QColor OverlayPanel::textColor() {
+  return kText;
+}
+
+QColor OverlayPanel::mutedColor() {
+  return kMuted;
+}
+
+void OverlayPanel::paintPanel(QPainter& painter, const QRect& rect) {
+  paintGlass(painter, rect);
+}
+
 void OverlayPanel::placeOver(const QWidget& viewport, const QRect& rect, bool shown) {
   const bool visible = shown && viewport.isVisible() && !viewport.window()->isMinimized() && !rect.isEmpty();
   if(!visible) {
@@ -765,9 +785,20 @@ QStringList ViewportOverlays::statsLines() const {
     mode = tr("refining: %1 of %2 samples").arg(stats.samples).arg(stats.maxSamples);
   else
     mode = stats.stillDenoisedFrom > 0 ? tr("refined, denoised at %1").arg(stats.stillDenoisedFrom) : tr("refined");
-  const QString pace = stats.idle ? tr("idle") : tr("%1 fps").arg(stats.frameMs > 0 ? 1000.0 / stats.frameMs : 0.0, 0, 'f', 0);
-  QStringList lines;
+  const QString pace = stats.idle    ? tr("idle") :
+                       stats.waiting ? tr("waiting for the denoiser") :
+                                       tr("%1 fps").arg(stats.frameMs > 0 ? 1000.0 / stats.frameMs : 0.0, 0, 'f', 0);
+  QStringList   lines;
   lines << tr("%1 · %2 · %3 × %4").arg(mode, pace).arg(stats.width).arg(stats.height);
+  // the View › Display mode the frames draw, and how an HDR display is sent them
+  const std::string_view name    = render::displayName(stats.display);
+  QString                display = tr("Display: %1").arg(QString::fromUtf8(name.data(), qsizetype(name.size())));
+  if(stats.hdr)
+    display += tr(" · HDR %1, white %2 nits, peak %3 nits")
+                   .arg(stats.hdrSignal == render::RenderSettings::HdrSignal::Hdr10 ? tr("HDR10") : tr("scRGB"))
+                   .arg(stats.hdrLevels.whiteNits, 0, 'f', 0)
+                   .arg(stats.hdrLevels.peakNits, 0, 'f', 0);
+  lines << display;
   const size_t frame = size_t(render::FrameProfiler::Section::Frame);
   QString      timing;
   if(times.seen[frame])

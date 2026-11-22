@@ -7,16 +7,18 @@
 
 namespace fv::render {
 
-/// The path tracer (shaders/path_trace.slang), as one of three variants: a sample of each pixel's light
+/// The path tracer (shaders/path_trace.slang), as one of four variants: a sample of each pixel's light
 /// a dispatch, added to the light image's running mean; the same with the still denoiser's guides
-/// averaged beside it; or a frame for DLSS Ray Reconstruction (one sample at the network's input size,
-/// written with its guides). What it traces, reads and writes, the renderer gives it each frame.
+/// averaged beside it; a frame for DLSS Ray Reconstruction (one sample at the network's input size,
+/// written with its guides); or Display › Time's still, each sample timed by the GPU's clock. What it
+/// traces, reads and writes, the renderer gives it each frame.
 class PathTracePass {
 public:
   enum class Variant {
     Accumulate,   ///< path_trace.slang
     StillGuides,  ///< path_trace_still.slang
     DlssFrame,    ///< path_trace_dlss.slang
+    PixelTime,    ///< path_trace_time.slang: only on a GPU with VK_KHR_shader_clock's device clock
   };
 
   /// What one dispatch reads and writes; the images in VK_IMAGE_LAYOUT_GENERAL
@@ -48,6 +50,9 @@ public:
   void record(VkCommandBuffer cmd, const Inputs& in) const;
 
 private:
+  /// Whether the variant writes the guides (DlssFrame, StillGuides)
+  bool hasGuides() const { return m_variant == Variant::DlssFrame || m_variant == Variant::StillGuides; }
+
   ComputePipeline       m_pipeline;
   Variant               m_variant       = Variant::Accumulate;
   VkDevice              m_device        = VK_NULL_HANDLE;

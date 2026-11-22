@@ -36,6 +36,11 @@ struct RenderSettings {
     Loose,   ///< four times that
     Off,
   };
+  /// How an HDR display is sent the picture (the swapchain's colour space)
+  enum class HdrSignal : uint8_t {
+    ScRgb,  ///< linear half floats, 1 at 80 nits, which Windows' compositor maps to the display (the old renderer's)
+    Hdr10,  ///< 10 bits through SMPTE ST 2084's PQ curve, BT.2020's primaries: what the display itself takes
+  };
 
   /// The most bounces a path may take
   static constexpr uint32_t kMostBounces = 64;
@@ -50,6 +55,14 @@ struct RenderSettings {
   static constexpr float kClampTight  = 16.0f;
   static constexpr float kClampNormal = 64.0f;
   static constexpr float kClampLoose  = 256.0f;
+  /// HDR's paper white, nits, when set rather than Windows' (0): from scRGB's own white to past where
+  /// Windows' SDR content brightness slider ends (480)
+  static constexpr uint32_t kMinPaperWhite = 80;
+  static constexpr uint32_t kMaxPaperWhite = 500;
+  /// HDR's peak, nits, when set rather than the display's (0): PQ's whole range (the old renderer's
+  /// presentHdrPeak's), from a dim HDR400 panel's
+  static constexpr uint32_t kMinHdrPeak = 400;
+  static constexpr uint32_t kMaxHdrPeak = 10000;
 
   // the moving view
   bool       rayReconstruction = true;  ///< DLSS Ray Reconstruction draws it; off, the path tracer does
@@ -70,6 +83,12 @@ struct RenderSettings {
   // the display
   bool     vsync      = true;  ///< frames at the display's refresh; off, as fast as they are drawn
   uint32_t frameLimit = 0;     ///< frames a second at most (core::FramePacer's range); 0: no limit
+  /// On a display Windows shows in HDR, the picture in HDR: its highlights above SDR white, up to the
+  /// display's peak (the old app's hdrDisplay). Off, SDR, as on any display; saved images are SDR either way
+  bool      hdrDisplay    = false;
+  HdrSignal hdrSignal     = HdrSignal::ScRgb;
+  uint32_t  hdrPaperWhite = 0;  ///< nits SDR white is shown at; 0: Windows' SDR content brightness
+  uint32_t  hdrPeak       = 0;  ///< nits the display's highlights reach; 0: as the display reports it
   // for measuring
   bool shadowRoulette = true;   ///< a light sample's shadow ray only as often as it can matter
   bool keepDrawing    = false;  ///< moving frames on a view that stands, so its frame rate reads
@@ -90,6 +109,10 @@ struct RenderSettings {
       s.dlssPreset = DlssPreset::Default;
     if(bounceClamp > BounceClamp::Off)
       s.bounceClamp = BounceClamp::Normal;
+    if(hdrSignal > HdrSignal::Hdr10)
+      s.hdrSignal = HdrSignal::ScRgb;
+    s.hdrPaperWhite = hdrPaperWhite == 0 ? 0 : std::clamp(hdrPaperWhite, kMinPaperWhite, kMaxPaperWhite);
+    s.hdrPeak       = hdrPeak == 0 ? 0 : std::clamp(hdrPeak, kMinHdrPeak, kMaxHdrPeak);
     return s;
   }
 

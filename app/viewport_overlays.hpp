@@ -22,6 +22,7 @@
 class QAction;
 class QMainWindow;
 class QMenu;
+class QPainter;
 
 namespace fv::render {
 class Device;
@@ -47,6 +48,19 @@ public:
   OverlayPanel(QWidget* owner, bool takesClicks);
   /// Puts it at `rect` of the viewport `viewport` (in its coordinates), shown when `shown`
   void placeOver(const QWidget& viewport, const QRect& rect, bool shown);
+
+  /// How the panels look (the old app's glass cards), for one of another file's
+  static constexpr int kMargin = 10;  ///< px between a panel and the viewport's edge
+  static constexpr int kPadX   = 10;  ///< px inside a panel, across
+  static constexpr int kPadY   = 7;   ///< and down
+  /// The panels' monospaced text at `px` pixels, and a line of it's height
+  static QFont textFont(int px);
+  static int   textLine(int px);
+  /// Their text's colours: --text, and --muted
+  static QColor textColor();
+  static QColor mutedColor();
+  /// A panel's glass over `rect`: its fill and its edge
+  static void paintPanel(QPainter& painter, const QRect& rect);
 };
 
 /// The stats overlay's panel (the old app's StatsOverlay and FrameTimeGraph): what the viewport draws

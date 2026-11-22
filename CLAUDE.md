@@ -219,6 +219,29 @@ the outline on the world's floor (`selection.slang`'s grid and gridOpen, `shader
 behind; the Pose tab's gizmo is drawn after it), off in a smoke run unless `--grid` asks. `--stats`, `--grid` and `--readout u,v`
 show them in a smoke run and log what they say.
 
+View › Display (`app/display_menu.*`; `render::DisplayMode`, `render/display_mode.*`) draws the old Display menu's modes, kept
+in the settings: Clay (one material on every surface a ray meets), Wire (the camera's triangles' edges mixed into the
+light, red at any exposure: `PathFrame::wireScale`, and into the guides' albedo so a denoiser keeps them), Exposure (the
+develop pass's false colour), and the views that check the scene (Normals, Material, Object, Density, Facing, Time), whose
+camera hit is a colour (`shaders/display_modes.h`, the old renderer's debug colours, C++ and Slang) that the develop
+pass shows as it is (`kDevelopFlat`): no moving network or denoiser, a still of `kFlatStillSamples`, a linear capture
+taking them unexposed. Object's colour is a prop's node's (`GpuPart::node`, `entryNodes`). Time is a fourth path tracer
+variant (`path_trace_time.slang`, made on a thread the first time it is asked for, on a GPU with VK_KHR_shader_clock's
+device clock: `Device::shaderClock`): each pixel's sample timed against the last frame's average, summed by what its
+camera ray met into a ring of host-visible buffers read back without waiting (`render/pixel_times.*`), the legend's
+breakdown by prop. Samples maps how many samples each pixel needs before its noise settles under Keep detail's threshold,
+from the still denoiser's moments (there is no adaptive stop to map). A saved image shows the mode, as the old app's did;
+the legend is an overlay panel in the viewport's corner (never saved), and the stats overlay names the mode. HDR display
+output (Render tab › Display › HDR, off by default; the old renderer's HdrOutput): on a display Windows shows in HDR
+(`render/display_hdr.*`: DXGI's output, the display configuration's SDR white level; looked at once a second), the
+swapchain is made scRGB or HDR10 (`Viewport::checkDisplay`, VK_EXT_swapchain_colorspace), the develop pass writes the
+picture a second time with its highlights raised toward the peak (`shaders/hdr_output.h`'s gain), and `render/hdr_pass.*`
+puts what the overlays drew at paper white and encodes the signal (PQ for HDR10); saved images stay SDR. A still that
+waits for its denoiser to start draws nothing meanwhile (`Renderer::waiting`, `Stats::waiting`; `takesUpDenoiserStart`:
+the denoiser's pipelines come in long before NGX), one of display values keeps nothing back for it (`denoiserMayStart`),
+and a hand-off longer than the still ends with it (`handoffEndFor`); the log says how many frames before a rest traced
+nothing, and why. `--display mode` draws a smoke run in a mode and logs its legend.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is

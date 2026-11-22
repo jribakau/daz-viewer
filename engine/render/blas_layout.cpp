@@ -1,6 +1,7 @@
 #include "engine/render/blas_layout.hpp"
 
 #include <cstring>
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -126,6 +127,19 @@ std::vector<uint32_t> entryProps(const BlasLayout& layout, const scene::RenderSc
   for(const uint32_t part : layout.entries)
     props.push_back(propOfPart[part]);
   return props;
+}
+
+std::vector<uint32_t> entryNodes(const BlasLayout& layout, const scene::RenderScene& scene) {
+  constexpr uint32_t    kUnplaced = std::numeric_limits<uint32_t>::max();
+  std::vector<uint32_t> nodeOfPart(scene.parts.size(), kUnplaced);
+  for(const scene::Placement& placement : scene.placements)
+    if(placement.part < nodeOfPart.size() && nodeOfPart[placement.part] == kUnplaced)
+      nodeOfPart[placement.part] = placement.node;
+  std::vector<uint32_t> nodes;
+  nodes.reserve(layout.entries.size());
+  for(const uint32_t part : layout.entries)
+    nodes.push_back(nodeOfPart[part] == kUnplaced ? 0 : nodeOfPart[part]);
+  return nodes;
 }
 
 }  // namespace fv::render

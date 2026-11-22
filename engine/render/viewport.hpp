@@ -3,6 +3,7 @@
 #include "engine/core/command_queue.hpp"
 #include "engine/core/frame_pacer.hpp"
 #include "engine/core/worker.hpp"
+#include "engine/render/display_hdr.hpp"
 #include "engine/render/frame_history.hpp"
 #include "engine/render/renderer.hpp"
 #include "engine/render/scene_builder.hpp"
@@ -60,6 +61,15 @@ public:
     double   inputMs      = 0;
     double   inputLastMs  = 0;
     uint64_t inputSamples = 0;  ///< how many it is of
+    /// No frame is drawn while the still waits for its denoiser to start (Renderer::waiting): not idle,
+    /// as the picture isn't finished
+    bool        waiting = false;
+    DisplayMode display = DisplayMode::Shaded;  ///< the View › Display mode the frames draw (Renderer::displayDrawn)
+    /// The window's display is in HDR and a swapchain can be made for it: the Render tab's HDR applies
+    bool                      hdrDisplay = false;
+    bool                      hdr        = false;  ///< frames are sent in HDR, as `hdrSignal` at `hdrLevels`
+    RenderSettings::HdrSignal hdrSignal  = RenderSettings::HdrSignal::ScRgb;
+    HdrLevels                 hdrLevels;
   };
 
   /// What came of putting a scene on the GPU (setScene)
@@ -131,6 +141,13 @@ public:
   void setGizmo(scene::Gizmo gizmo);
   /// Draws the ground grid over the picture shown from the next frame on, or not (Renderer::showGrid)
   void setGrid(bool shown);
+  /// Draws as View › Display's `mode` says from the next frame on (Renderer::setDisplay)
+  void setDisplay(DisplayMode mode);
+  /// Display › Time's breakdown of the newest frame read back: what took its time, the largest share
+  /// first (PixelTimeReading::shares); empty before one, or once another mode is set. Any thread.
+  std::vector<PixelTimeShare> pixelTimes() const;
+  /// The lines Display › Time's breakdown lists, the rest summed into one more
+  static constexpr size_t kPixelTimeParts = 8;
 
   Stats stats() const;
   /// The frames presented after `since` (FrameHistory::since): the stats overlay's graph; any thread
@@ -174,12 +191,19 @@ private:
   void polishWhenDue();
   /// Stops the drawing for good: logs `why`, keeps it for failure(), and drops what is posted from now on
   void fail(std::string why);
+  /// On the render thread: looks at the window's display once a second (or at once, `now`), and asks the
+  /// swapchain for the format that sends the picture as the settings and the display say (HDR or SDR)
+  void checkDisplay(bool now);
+  /// On the render thread: the renderer told what the swapchain sends, before a frame
+  /// @return whether that changed: the picture is drawn again
+  bool setRendererHdr();
   /// The frame timeline's value the last frame submitted signals
   uint64_t                  lastSubmittedFrame() const;
   [[nodiscard]] std::string createFrames();
   void                      destroyFrames();
 
   Device*            m_device        = nullptr;
+  void*              m_window        = nullptr;  // the native window, whose display decides HDR
   VkSurfaceKHR       m_surface       = VK_NULL_HANDLE;
   VkCommandPool      m_transientPool = VK_NULL_HANDLE;  // the swapchain's layout changes
   nvvk::Swapchain    m_swapchain;
@@ -213,13 +237,29 @@ private:
   std::atomic<uint32_t> m_statDenoisedFromWidth{0};
   std::atomic<uint32_t> m_statDenoisedFromHeight{0};
   std::atomic<uint32_t> m_statStillDenoisedFrom{0};
-  /// Where the render loop rests: Stats::idle and Stats::held as one value, so they are read together
+  /// Where the render loop rests: Stats::idle, Stats::held and Stats::waiting as one value, so they are
+  /// read together
   enum class Rest : uint8_t {
     Drawing,   ///< a frame is drawn each turn
     Finished,  ///< idle on the picture traced
     Held,      ///< idle on a picture held while a scene builds
+    Waiting,   ///< no frame while the still waits for its denoiser to start
   };
-  std::atomic<Rest> m_statRest{Rest::Drawing};
+  std::atomic<Rest>        m_statRest{Rest::Drawing};
+  std::atomic<DisplayMode> m_statDisplay{DisplayMode::Shaded};
+  // HDR display output: the settings' (the render thread's), the display as last looked at, and whether
+  // HDR failed (its images, its swapchain) since the settings last changed, which keeps it SDR
+  bool                                  m_hdrWanted     = false;
+  RenderSettings::HdrSignal             m_hdrSignal     = RenderSettings::HdrSignal::ScRgb;
+  uint32_t                              m_hdrPaperWhite = 0;
+  uint32_t                              m_hdrPeak       = 0;
+  bool                                  m_hdrFailed     = false;
+  DisplayHdr                            m_display;
+  std::chrono::steady_clock::time_point m_displayAsked;
+  mutable std::mutex                    m_statMutex;  // the stats below, which aren't one word
+  bool                                  m_statHdrDisplay = false;
+  std::optional<HdrOutput>              m_statHdr;
+  std::vector<PixelTimeShare>           m_pixelTimes;
   /// The renderer's imagesToCome at the frame's size, after the last frame drawn: what a scene's build
   /// keeps free for them
   std::atomic<uint64_t> m_imagesToCome{0};

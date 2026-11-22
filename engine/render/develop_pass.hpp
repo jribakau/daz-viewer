@@ -7,6 +7,7 @@
 #include "engine/scene/look.hpp"
 
 #include <glm/glm.hpp>
+#include <nvvk/resources.hpp>
 
 #include <array>
 #include <string>
@@ -42,6 +43,20 @@ public:
     glm::vec4   frameRect     = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);  ///< the frame guide's (scene::Framing::rect)
     int         blades        = 0;     ///< the aperture's (scene::Lens::blades): bloom's star crosses its edges
     float       bladeRotation = 0.0f;  ///< its first corner, radians from the picture's right toward its top
+    /// How the light is shown (View › Display): a shaderio::kDevelop value. kDevelopFlat's light is display
+    /// values; kDevelopSamples' is the still's own, beside `moments`
+    uint32_t view = 0;
+    /// The picture for an HDR display, RGBA16F the picture's size, in VK_IMAGE_LAYOUT_GENERAL: written too
+    /// where `hdrPeak` (the display's peak in SDR whites) is above 0
+    VkImageView hdr     = VK_NULL_HANDLE;
+    float       hdrPeak = 0.0f;
+    /// kDevelopSamples: the still's moments (StillDenoiser::Guides::moments, R32F, in VK_IMAGE_LAYOUT_GENERAL)
+    /// and the samples they are the mean of; none: the picture as it is
+    VkImageView moments       = VK_NULL_HANDLE;
+    uint32_t    guideSamples  = 0;
+    uint32_t    samples       = 0;     ///< in the still's light
+    uint32_t    maxSamples    = 0;     ///< the still stops at
+    float       keepThreshold = 0.0f;  ///< Keep detail's, in the scene's light (stillKeepThreshold)
   };
 
   DevelopPass()                              = default;
@@ -65,8 +80,12 @@ public:
   std::string times() const;
 
 private:
-  Device*           m_device  = nullptr;
-  VkSampler         m_sampler = VK_NULL_HANDLE;  ///< the light and the glow read linearly, clamped to the edge
+  Device*   m_device  = nullptr;
+  VkSampler m_sampler = VK_NULL_HANDLE;  ///< the light and the glow read linearly, clamped to the edge
+  /// What the moments' binding holds where there are none: a texel, never read (made GENERAL by the
+  /// first frame, m_noMomentsReady)
+  nvvk::Image       m_noMoments;
+  bool              m_noMomentsReady = false;
   ComputePipeline   m_pipeline;
   BloomPass         m_bloom;
   LocalExposurePass m_localExposure;

@@ -24,6 +24,7 @@ class Session;
 namespace fv::app {
 
 class CameraPanel;
+class DisplayMenu;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
@@ -69,6 +70,8 @@ public:
   Turntable& turntable() { return *m_turntable; }
   /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
   ViewportOverlays& overlays() { return *m_overlays; }
+  /// View › Display: how the viewport draws the scene, and its legend
+  DisplayMenu& displayMenu() { return *m_displayMenu; }
   /// Once the scene opened is drawn, exports it whole to `path` (File › Export glTF): an unattended
   /// run's (--export-glb); the log says what came of it
   void exportWhenDrawn(const QString& path);
@@ -148,6 +151,7 @@ private:
   ImageSaver*                                  m_imageSaver    = nullptr;  // a child: File › Save Image
   ModelExporter*                               m_modelExporter = nullptr;  // a child: File › Export glTF
   ViewportOverlays*                            m_overlays      = nullptr;  // a child: the stats, the gizmo, the readout
+  DisplayMenu*                                 m_displayMenu   = nullptr;  // a child: View › Display
   Turntable*                                   m_turntable     = nullptr;  // a child: File › Save Turntable
   bool                                         m_unattended    = false;
   bool                                         m_reportedFailure = false;  // the viewport's failure() has been shown

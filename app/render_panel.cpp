@@ -8,6 +8,7 @@
 #include <QSettings>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <utility>
 
 namespace fv::app {
@@ -24,6 +25,17 @@ const Count kFrameLimitCount{.min     = 0,
                              .step    = 10,
                              .unit    = QStringLiteral("fps"),
                              .minText = QObject::tr("Off")};
+// HDR's paper white and peak, nits: 0 is Windows' and the display's own, the arrows ten and a hundred apart
+const Count kPaperWhiteCount{.min     = 0,
+                             .max     = int(RenderSettings::kMaxPaperWhite),
+                             .step    = 10,
+                             .unit    = QStringLiteral("nits"),
+                             .minText = QObject::tr("Windows'")};
+const Count kHdrPeakCount{.min     = 0,
+                          .max     = int(RenderSettings::kMaxHdrPeak),
+                          .step    = 100,
+                          .unit    = QStringLiteral("nits"),
+                          .minText = QObject::tr("Display's")};
 }  // namespace
 
 RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QWidget* parent)
@@ -136,6 +148,27 @@ RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QW
                    "done; Off, or 10 to 1000. The still finishes as soon as without it: each frame traces as many "
                    "more samples as its longer time fits. With vsync, a limit above the display's refresh does "
                    "nothing."));
+  const auto hdrOn = [this] { return m_hdrDisplay && m_settings.hdrDisplay; };
+  addSwitch(display, "hdrDisplay", tr("HDR"),
+            tr("On a display Windows shows in HDR (Settings › Display › Use HDR), the picture's highlights brighter "
+               "than white, up to the display's peak, as the tone map squeezed them under white; the rest as in SDR, at "
+               "the paper white. Saved images are SDR either way. Offered on a display in HDR."),
+            &RenderSettings::hdrDisplay, [this] { return m_hdrDisplay; });
+  using Signal = RenderSettings::HdrSignal;
+  addChoice<Signal>(display, "hdrSignal", tr("HDR signal"),
+                    tr("How the display is sent the picture: scRGB, half floats Windows maps to the display (the old "
+                       "app's), or HDR10, 10 bits in the PQ curve the display takes itself. Where the GPU offers only one, "
+                       "that one."),
+                    {{Signal::ScRgb, "scrgb", tr("scRGB")}, {Signal::Hdr10, "hdr10", tr("HDR10 (PQ)")}},
+                    &RenderSettings::hdrSignal, hdrOn);
+  addNits(display, "hdrPaperWhite", tr("Paper white"),
+          tr("How bright the picture's white is shown, so its midtones match what is around it: Windows' SDR content "
+             "brightness, or a level of its own (80 to 500 nits)."),
+          kPaperWhiteCount, &RenderSettings::hdrPaperWhite, hdrOn);
+  addNits(display, "hdrPeak", tr("Peak"),
+          tr("The brightest the display shows, which the highlights rise toward: as the display reports it, or a level "
+             "of its own (400 to 10,000 nits) where it reports it wrong."),
+          kHdrPeakCount, &RenderSettings::hdrPeak, hdrOn);
 
   QFormLayout* measuring = group(tr("For measuring"), "measuring", false);
   addSwitch(measuring, "shadowRoulette", tr("Shadow-ray roulette"),
@@ -168,6 +201,31 @@ void RenderPanel::useDefaults() {
   m_keep     = false;
   m_settings = {};
   refresh();
+}
+
+void RenderPanel::setHdrDisplay(bool hdr) {
+  if(std::exchange(m_hdrDisplay, hdr) != hdr)
+    refresh();
+}
+
+void RenderPanel::addNits(QFormLayout*   form,
+                          const char*    key,
+                          const QString& label,
+                          const QString& tip,
+                          const Count&   count,
+                          uint32_t RenderSettings::* field,
+                          std::function<bool()>      enabled) {
+  m_controls.number(
+      form, label, tip, count, [this, field] { return int(m_settings.*field); },
+      [this, field](int nits) {
+        RenderSettings settings = m_settings;
+        settings.*field         = uint32_t(std::max(nits, 0));
+        apply(settings);  // within its range, or 0
+      },
+      std::move(enabled));
+  m_load.push_back(
+      [this, key, field](QSettings& saved) { m_settings.*field = saved.value(key, m_settings.*field).toUInt(); });
+  m_save.push_back([this, key, field](QSettings& saved) { saved.setValue(key, m_settings.*field); });
 }
 
 void RenderPanel::apply(const RenderSettings& settings) {

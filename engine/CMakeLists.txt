@@ -62,16 +62,19 @@ fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp i
   DEPS fv_io nlohmann_json nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
-set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/shaders/local_exposure.slang
-  render/shaders/gizmo.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang
+set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/shaders/hdr_compose.slang render/shaders/local_exposure.slang
+  render/shaders/gizmo.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang render/shaders/path_trace_time.slang
   render/shaders/selection.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
-set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/camera_ray.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h
-  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/gizmo.h render/shaders/grid.h render/shaders/ground.h render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
+set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/camera_ray.h render/shaders/contribution_roulette.h render/shaders/cpp_hlsl.h render/shaders/cutout_cell.h
+  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/display_modes.h render/shaders/gizmo.h render/shaders/grid.h render/shaders/ground.h render/shaders/hdr_output.h render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
   render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/surface_read.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS
-  CAPABILITIES spvRayQueryKHR nonuniformqualifier  # rays traced from compute; NonUniformResourceIndex on the textures
+  # rays traced from compute; NonUniformResourceIndex on the textures; the device's clock and the wave's sums (Display >
+  # Time's variant)
+  CAPABILITIES spvRayQueryKHR nonuniformqualifier spvShaderClockKHR spvGroupNonUniform spvGroupNonUniformBallot
+    spvGroupNonUniformArithmetic
   EXTRA_FLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/render/shaders" "-I${nvpro_core2_SOURCE_DIR}")  # nvpro's nvshaders/
 source_group("Shaders" FILES ${FV_SHADERS} ${FV_SHADER_HEADERS_IN})
 source_group("Shaders/SPIR-V" FILES ${FV_SPIRV_HEADERS})
@@ -85,20 +88,24 @@ fv_module(render
     render/compute_pipeline.cpp render/compute_pipeline.hpp
     render/develop_pass.cpp render/develop_pass.hpp
     render/device.cpp render/device.hpp
+    render/display_hdr.cpp render/display_hdr.hpp
+    render/display_mode.cpp render/display_mode.hpp
     render/environment.cpp render/environment.hpp
     render/frame_history.hpp
     render/frame_profiler.cpp render/frame_profiler.hpp
     render/gizmo_pass.cpp render/gizmo_pass.hpp
     render/gpu_scene.cpp render/gpu_scene.hpp
     render/gpu_timer.cpp render/gpu_timer.hpp
+    render/hdr_pass.cpp render/hdr_pass.hpp
     render/jitter.hpp
     render/local_exposure_pass.cpp render/local_exposure_pass.hpp
     render/memory_budget.hpp
     render/path_trace_pass.cpp render/path_trace_pass.hpp
+    render/pixel_times.cpp render/pixel_times.hpp
     render/ray_reconstruction.cpp render/ray_reconstruction.hpp
     render/readback.cpp render/readback.hpp
     render/render_settings.hpp
-    render/renderer.cpp render/renderer.hpp
+    render/renderer.cpp render/renderer.hpp render/renderer_display.cpp
     render/scene_builder.cpp render/scene_builder.hpp
     render/scene_lights.cpp render/scene_lights.hpp
     render/scene_textures.cpp render/scene_textures.hpp
@@ -111,11 +118,11 @@ fv_module(render
     render/strand_settle_pass.cpp render/strand_settle_pass.hpp
     render/studio.cpp render/studio.hpp
     render/test_pattern.cpp render/test_pattern.hpp
-    render/viewport.cpp render/viewport.hpp
+    render/viewport.cpp render/viewport.hpp render/viewport_display.cpp
     render/vma.cpp
     ${FV_SHADERS} ${FV_SHADER_HEADERS_IN} ${FV_SPIRV_HEADERS}
   DEPS fv_core fv_scene nvpro2::nvvk
-  PRIVATE_DEPS ngx)
+  PRIVATE_DEPS ngx dxgi)  # DXGI: the window's display, HDR or not
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 fv_test(render SOURCES render/tests/after_frame_test.cpp render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp render/tests/render_settings_test.cpp
   render/tests/readback_test.cpp
@@ -123,6 +130,7 @@ fv_test(render SOURCES render/tests/after_frame_test.cpp render/tests/alpha_draw
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp
   render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp render/tests/bloom_test.cpp render/tests/local_exposure_test.cpp
   render/tests/selection_test.cpp render/tests/memory_budget_test.cpp render/tests/gizmo_test.cpp render/tests/frame_history_test.cpp render/tests/surface_read_test.cpp render/tests/grid_test.cpp
+  render/tests/display_mode_test.cpp render/tests/hdr_output_test.cpp render/tests/pixel_times_test.cpp
   DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones

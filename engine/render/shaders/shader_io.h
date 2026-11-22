@@ -33,7 +33,7 @@ struct GpuPart {
   /// emitting triangles of its BLAS's parts before it
   uint32_t emitterOffset;
   uint32_t prop;  ///< the document's prop it is of (scene::Placement::prop), 0 none: what the selection outlines
-  uint32_t pad;
+  uint32_t node;  ///< and the node of its model that placed it first (scene::Placement::node): Display › Object's
 };
 
 /// GpuTexture::image's value for a material without that texture
@@ -173,7 +173,35 @@ struct PathFrame {
   FV_ADDRESS(uint32_t) instanceEmitters;
   /// The lights' photometric webs (GpuLight::profile), kProfileSamples each, peak 1
   FV_ADDRESS(float) lightProfiles;
+  uint32_t display;      ///< what the camera's rays draw (View › Display): a kDisplay value
+  float pixelTimeScale;  ///< kDisplayTime: one over the clock's ticks the frame's average sample took; 0 not known yet
+  /// kDisplayTime: the frame's time summed by what each pixel met first, kPixelTimeWords a slot (display_modes.h);
+  /// none: not summed
+  FV_ADDRESS(uint32_t) pixelTimes;
+  uint32_t pixelTimeSlots;  ///< the slots pixelTimes has room for
+  float    wireScale;       ///< kDisplayWire: what its lines' colour is scaled by, one over the tone map's exposure
+  uint32_t pad0;
+  uint32_t pad1;
 };
+
+/// PathFrame::display's values: what the camera's rays draw (render::DisplayMode's pathView). The light
+/// of the scene, as lit (kDisplayShaded, kDisplayClay, kDisplayWire), or a display value a pixel that
+/// the develop pass shows as it is (the rest)
+static const uint32_t kDisplayShaded   = 0;
+static const uint32_t kDisplayClay     = 1;  ///< one neutral material on every surface
+static const uint32_t kDisplayWire     = 2;  ///< the light, with the edges of the triangles the camera meets over it
+static const uint32_t kDisplayNormals  = 3;  ///< the shading normal as a colour
+static const uint32_t kDisplayMaterial = 4;  ///< a colour for each material
+static const uint32_t kDisplayObject   = 5;  ///< a colour for each prop's node
+static const uint32_t kDisplayDensity  = 6;  ///< the triangles' size
+static const uint32_t kDisplayFacing   = 7;  ///< where the shading normal turns away from the eye
+static const uint32_t kDisplayTime     = 8;  ///< how long each pixel took (path_trace_time.slang alone)
+
+/// DevelopPush::view's values: how the develop pass shows the light (render::DisplayMode's developView)
+static const uint32_t kDevelopPicture  = 0;  ///< developed through the look
+static const uint32_t kDevelopExposure = 1;  ///< the picture in false colour: its stops about mid grey
+static const uint32_t kDevelopFlat     = 2;  ///< display values, shown as they are
+static const uint32_t kDevelopSamples  = 3;  ///< the samples each pixel of the still needs to settle
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the
 /// pixel this is (0 starts the light over; in a DLSS frame, which frame, for its random numbers)
@@ -187,8 +215,8 @@ struct PathTracePush {
 static const uint32_t kToneMapNeutral = 0;
 static const uint32_t kToneMapAces    = 1;
 
-/// The develop pass's push constants (develop.slang): how the light becomes the picture. 128 bytes, the
-/// least any GPU takes.
+/// The develop pass's push constants (develop.slang): how the light becomes the picture. Within the 256
+/// bytes every Vulkan 1.4 GPU takes.
 struct DevelopPush {
   float4   frameRect;     ///< the frame guide's x, y, width, height as fractions of the image; (0, 0, 1, 1) for none
   float4   inputRows[3];  ///< the light's matrix before the tone map, a row each (xyz): its exposure and white balance
@@ -204,11 +232,31 @@ struct DevelopPush {
   float    bloomStar;     ///< of the glow, the star's share: 0 none
   float    liftShadows;   ///< local exposure's: 0 none
   float    holdHighlights;  ///< 0 none
-  float    pad;
+  uint32_t view;            ///< how the light is shown: a kDevelop value
+  /// The HDR display's peak in SDR whites (render::HdrLevels::peak): the picture is written for it too,
+  /// linear and relative to SDR white (hdr_output.h); 0 none
+  float    hdrPeak;
+  uint32_t samples;  ///< kDevelopSamples: the still's samples so far
   /// Local exposure's regions (its grid blurred, local_exposure.h), read where liftShadows or
   /// holdHighlights isn't 0
   FV_ADDRESS(float2) regions;
+  uint32_t guideSamples;   ///< kDevelopSamples: those its moments are the mean of; 0 none
+  uint32_t maxSamples;     ///< kDevelopSamples: the samples the still stops at
+  float    keepThreshold;  ///< kDevelopSamples: the noise a pixel settles at, Keep detail's (stillKeepThreshold)
+  float    pad;
 };
+
+/// The HDR compose pass's push constants (hdr_compose.slang): the developed picture, the overlays drawn
+/// over it, as the HDR display is sent it
+struct HdrComposePush {
+  uint2    size;        ///< the images'
+  uint32_t signal;      ///< kHdrScRgb or kHdrPq
+  float    paperWhite;  ///< SDR white in the signal's units: scRGB's (80 nits 1), or nits for PQ
+};
+
+/// HdrComposePush::signal's values: how the HDR display is sent the picture (render::HdrSignal's)
+static const uint32_t kHdrScRgb = 0;  ///< linear BT.709, 1 at 80 nits, in half floats
+static const uint32_t kHdrPq    = 1;  ///< HDR10: BT.2020, encoded by SMPTE ST 2084's curve
 
 /// Bloom's push constants (bloom.slang): a level of its pyramid from the one before (bloomDown), its
 /// glow from the coarser level's (bloomUp), or the star (bloomStar). `a` and `b` are its sources.

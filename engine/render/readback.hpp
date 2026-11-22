@@ -109,6 +109,9 @@ struct DevelopedFrame {
   VkExtent2D  extent     = {};
   uint32_t    samples    = 0;
   uint32_t    maxSamples = 0;
+  /// The light is display values (a View › Display mode that checks the scene): a linear capture takes
+  /// them as they are, as the old renderer's EXR of a debug view did
+  bool flat = false;
 };
 
 /// Reads pictures back from the frames on the render thread, never waiting on the GPU: a request waits
