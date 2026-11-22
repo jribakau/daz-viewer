@@ -391,7 +391,7 @@ void Session::applyMaterialPreset(uint32_t id, std::string file, PresetSlot slot
     return std::format("None of {}'s surfaces are {}'s {}", name, who, part);
   };
 
-  Restyle restyle{.prop = id};
+  Restyle restyle{.prop = id, .asked = m_history.mark()};
   switch(slot) {
     case Slot::Eyes:
       restyle.label   = file.empty() ? std::format("{}'s own eyes", who) : std::format("Eyes {}", name);
@@ -556,7 +556,7 @@ void Session::changeMaterials(uint32_t id, MaterialChange change, std::string la
     return;
   // new presets, or maps swapped: a DAZ figure's materials are made again
   if(prop->kind == doc::Prop::Kind::Daz && (nextChoices != choices || mapsOf(nextEdits) != mapsOf(edits))) {
-    m_restyles.push_back({.prop = id, .change = std::move(change), .label = std::move(label)});
+    m_restyles.push_back({.prop = id, .change = std::move(change), .label = std::move(label), .asked = m_history.mark()});
     startRestyle();
     documentChanged();
     return;
@@ -635,23 +635,45 @@ void Session::startRestyle() {
         }
         // the model it was made for, or another its figure reshaped meanwhile (a dial or a bone set as it
         // was made): a reshape changes the geometry alone, so the materials are the prop's all the same
+        const auto madeFor = [&](const doc::Prop& on) {
+          return on.model && (on.model == model || (figure && on.figure == figure));
+        };
+        // made from the presets and maps `on` has, its materials with the change; none otherwise
+        const auto landedOn = [&](const doc::Prop& on) -> std::shared_ptr<const doc::PropMaterials> {
+          scene::MaterialChoices onChoices = on.materials ? on.materials->choices : scene::MaterialChoices{};
+          std::vector<scene::MaterialEdits> onEdits = on.materials ? on.materials->edits : std::vector<scene::MaterialEdits>{};
+          onEdits.resize(on.model->materials.size());
+          change(onChoices, onEdits);
+          if(!(onChoices == choices) || mapsOf(onEdits) != maps)
+            return nullptr;
+          return doc::madeMaterials(*on.model, std::move(onChoices), set, std::move(onEdits),
+                                    on.materials ? on.materials->kept : decltype(doc::PropMaterials::kept){});
+        };
         const doc::Prop* prop = m_doc.scene->find(next.prop);
-        if(change && prop && (prop->model == model || (figure && prop->figure == figure))) {
+        if(change && prop && madeFor(*prop)) {
           // made from the presets and maps the prop has now, it is the prop's; else (an undo since) made
           // again from them
-          scene::MaterialChoices nowChoices = prop->materials ? prop->materials->choices : scene::MaterialChoices{};
-          std::vector<scene::MaterialEdits> nowEdits =
-              prop->materials ? prop->materials->edits : std::vector<scene::MaterialEdits>{};
-          nowEdits.resize(prop->model->materials.size());
-          change(nowChoices, nowEdits);
-          if(nowChoices == choices && mapsOf(nowEdits) == maps) {
+          if(std::shared_ptr<const doc::PropMaterials> materials = landedOn(*prop)) {
             // what it couldn't make that wasn't so before it (a map that can't be decoded, a preset for
             // none of the surfaces) is the user's to know, not the log's alone
             if(!notes.empty())
               m_errors.push_back(toldNotes(next.label, notes));
-            takeMaterials(next.prop, std::move(nowChoices), std::move(set), std::move(nowEdits), next.label, {});
+            doc::Prop changed = *prop;
+            changed.materials = std::move(materials);
+            // a drag begun since it was asked for stays one step, this one beneath it: made on the
+            // version before it too
+            editLanded(doc::withProp(*m_doc.scene, changed), next.label, next.asked,
+                       [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+                         const doc::Prop* was = version->find(next.prop);
+                         std::shared_ptr<const doc::PropMaterials> made = was && madeFor(*was) ? landedOn(*was) : nullptr;
+                         if(!made)
+                           return nullptr;
+                         doc::Prop with = *was;
+                         with.materials = std::move(made);
+                         return doc::withProp(*version, with);
+                       });
           } else
-            m_restyles.push_front({.prop = next.prop, .change = change, .label = next.label});
+            m_restyles.push_front({.prop = next.prop, .change = change, .label = next.label, .asked = next.asked});
         }
         startRestyle();
         documentChanged();

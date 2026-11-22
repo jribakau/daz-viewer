@@ -342,6 +342,12 @@ void Session::edit(std::shared_ptr<const doc::Scene> scene, std::string label, s
   thinHistory();
 }
 
+void Session::editLanded(std::shared_ptr<const doc::Scene> scene, std::string label, uint64_t asked, const doc::History::Rebase& rebase) {
+  m_history.recordLanded(m_doc.scene, std::move(label), asked, rebase);
+  setScene(std::move(scene));
+  thinHistory();
+}
+
 void Session::thinHistory() {
   // each figure's stand-in: the farthest version's model of it (its oldest undo, else its farthest
   // redo), which the others far back share; patchBeyond goes from there inwards
@@ -1051,9 +1057,9 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
   m_info.loadingName = name;
   ++m_importsUnderWay;
   updateLoading();
-  postLoad(name, [this, id, file, name, kind, about, store](std::stop_token stop) {
+  postLoad(name, [this, id, file, name, kind, about, store, asked = m_history.mark()](std::stop_token stop) {
     auto preset = daz::readShapePreset(*store, file);
-    toUiUnlessStopped(stop, [this, id, name, kind, about, preset = std::move(preset)]() mutable {
+    toUiUnlessStopped(stop, [this, id, name, kind, about, asked, preset = std::move(preset)]() mutable {
       --m_importsUnderWay;
       updateLoading();
       const doc::Prop* prop = m_doc.scene->find(id);
@@ -1064,28 +1070,38 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
         m_errors.push_back(std::move(error));
         return;
       }
-      // its dials as the figure names them, its values for the figure's own bone on its root, its bones'
-      // channels the figure poses within their limits (the old app's applyPosePreset)
-      auto   values = std::make_shared<daz::ShapeValues>(*prop->shaping);
-      size_t missed = preset->unread, matched = 0;
-      for(const auto& [modifier, value] : preset->dials) {
-        const std::string dial = prop->figure->nameOf(modifier);
-        if(dial.empty()) {
-          ++missed;
-          continue;
-        }
-        ++matched;
-        if(prop->figure->loadedValue(dial) == value)
-          values->dials.erase(dial);
-        else
-          values->dials[dial] = value;
-      }
+      const std::shared_ptr<const daz::EditableFigure> figure = prop->figure;
       for(daz::PoseValue& value : preset->pose)
         if(value.bone.empty())
-          value.bone = prop->figure->rootBone();
-      const daz::PoseApplied posed = daz::applyPose(*values, prop->figure->poseRig(), preset->pose);
-      matched += posed.applied;
-      missed += posed.skipped;
+          value.bone = figure->rootBone();
+      // its dials as the figure names them, its values for the figure's own bone on its root, its bones'
+      // channels the figure poses within their limits (the old app's applyPosePreset): on `shaping`,
+      // what of it the figure has counted
+      struct Put {
+        std::shared_ptr<daz::ShapeValues> values;
+        size_t                            matched = 0, missed = 0;
+      };
+      const auto put = [&](const daz::ShapeValues& shaping) {
+        Put out{.values = std::make_shared<daz::ShapeValues>(shaping)};
+        for(const auto& [modifier, value] : preset->dials) {
+          const std::string dial = figure->nameOf(modifier);
+          if(dial.empty()) {
+            ++out.missed;
+            continue;
+          }
+          ++out.matched;
+          if(figure->loadedValue(dial) == value)
+            out.values->dials.erase(dial);
+          else
+            out.values->dials[dial] = value;
+        }
+        const daz::PoseApplied posed = daz::applyPose(*out.values, figure->poseRig(), preset->pose);
+        out.matched += posed.applied;
+        out.missed += posed.skipped;
+        return out;
+      };
+      Put          now     = put(*prop->shaping);
+      const size_t matched = now.matched, missed = preset->unread + now.missed;
       // said as the old app said it
       const std::string at = preset->animated ? " at its last frame" : "";
       std::string       said =
@@ -1094,11 +1110,23 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
                        std::format("Applied {} to {}{}", name, prop->name, at);
       LOGI("Session: %s\n", said.c_str());
       m_notices.push_back({.about = about, .text = std::move(said)});
-      if(*values == *prop->shaping)
+      if(*now.values == *prop->shaping)
         return;
       doc::Prop next = *prop;
-      next.shaping   = std::move(values);
-      edit(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, next.name));
+      next.shaping   = std::move(now.values);
+      // a drag begun since it was asked for stays one step, this one beneath it: put on the version before it
+      editLanded(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, next.name), asked,
+                 [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
+                   const doc::Prop* was = version->find(id);
+                   if(!was || was->figure != figure || !was->shaping)
+                     return nullptr;
+                   Put on = put(*was->shaping);
+                   if(*on.values == *was->shaping)
+                     return nullptr;
+                   doc::Prop with = *was;
+                   with.shaping   = std::move(on.values);
+                   return doc::withProp(*version, with);
+                 });
     });
   });
 }

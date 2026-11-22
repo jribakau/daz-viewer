@@ -225,6 +225,49 @@ TEST(SessionMaterials, AFiguresRestyleAndItsReshapeEachKeepTheOther) {
   EXPECT_EQ(drawnEye(), glm::vec3(0, 0, 1));
 }
 
+TEST(SessionMaterials, ARestyleThatLandsDuringADragLeavesTheDragOneStep) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({writeShapedFigure()});
+  session.addDazAsset("data/figure.duf", "character");
+  ui.settle(session);
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  const uint32_t    id    = onlyProp(session).id;
+  const std::string added = session.history().undoLabel();
+  const auto        eye   = [&] { return glm::vec3(fv::doc::materialsOf(onlyProp(session))[1].baseColor); };
+  const glm::vec3   own   = eye();
+  using fv::doc::History;
+
+  // a preset asked for, and a slider's drag begun before it lands, going on after it
+  session.applyMaterialPreset(id, "data/blue eyes.duf");
+  session.setDials(id, {{"Lift", 0.25f}}, "Set Lift", "dial Lift #1", History::Merge::Gesture);
+  while(session.restyling(id))
+    ASSERT_TRUE(ui.runNext());
+  ASSERT_EQ(eye(), glm::vec3(0, 0, 1));
+  session.setDials(id, {{"Lift", 0.5f}}, "Set Lift", "dial Lift #1", History::Merge::Gesture);
+  ui.settle(session);
+  EXPECT_TRUE(session.takeErrors().empty());
+
+  // the drag is one step, undone whole with the preset kept; the preset is the step before it
+  EXPECT_EQ(session.history().undoLabel(), "Set Lift");
+  session.undo();
+  EXPECT_TRUE(onlyProp(session).shaping->dials.empty());
+  EXPECT_EQ(eye(), glm::vec3(0, 0, 1));
+  EXPECT_EQ(session.history().undoLabel(), "Eyes blue eyes");
+  session.undo();
+  EXPECT_EQ(eye(), own);
+  EXPECT_EQ(session.history().undoLabel(), added);
+  // and each redone as it was
+  session.redo();
+  session.redo();
+  ui.settle(session);
+  EXPECT_EQ(onlyProp(session).shaping->dials, (fv::doc::DialValues{{"Lift", 0.5f}}));
+  EXPECT_EQ(eye(), glm::vec3(0, 0, 1));
+  EXPECT_NEAR(display.scenes.back()->bounds().max.y, 0.05f, 1e-5f);
+  EXPECT_EQ(glm::vec3(display.scenes.back()->materials[1].baseColor), glm::vec3(0, 0, 1));
+}
+
 TEST(SessionMaterials, AnEditIsDrawnOverTheModelsOwnAndADragIsOneStep) {
   FakeDisplay display;
   UiQueue     ui;

@@ -193,7 +193,9 @@ void Turntable::step() {
         save();  // never drawn (a minimised window): what shows, all the same
       break;
     case Step::Refining:
-      if(stats.idle)
+      // a picture held while a scene builds is idle too, but of the view before: the view's still comes
+      // once the build lands
+      if(stats.idle && !stats.held)
         save();
       else if(std::chrono::steady_clock::now() - m_since >= kStillTimeout) {
         ++m_unconverged;

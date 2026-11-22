@@ -17,8 +17,23 @@ void History::record(std::shared_ptr<const Scene> before, std::string label, std
   if(merges)
     return;  // the step already goes back to before the first of them
   m_undo.push_back({std::move(before), std::move(label)});
+  m_lastBegun = ++m_begun;
   if(m_undo.size() > kMostSteps)
     m_undo.erase(m_undo.begin());
+}
+
+void History::recordLanded(std::shared_ptr<const Scene> before, std::string label, uint64_t asked, const Rebase& rebase) {
+  // a step begun since it was asked for that an edit may still join (no undo or redo since): beneath it
+  if(!m_lastKind.empty() && !m_undo.empty() && m_lastBegun > asked) {
+    if(std::shared_ptr<const Scene> under = rebase(m_undo.back().version)) {
+      Step landed{std::exchange(m_undo.back().version, std::move(under)), std::move(label)};
+      m_undo.insert(m_undo.end() - 1, std::move(landed));
+      if(m_undo.size() > kMostSteps)
+        m_undo.erase(m_undo.begin());
+      return;  // the last kind and time stay: the drag's next edit joins its step
+    }
+  }
+  record(std::move(before), std::move(label));
 }
 
 std::shared_ptr<const Scene> History::undo(std::shared_ptr<const Scene> current) {

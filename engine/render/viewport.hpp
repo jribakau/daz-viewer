@@ -52,6 +52,9 @@ public:
     uint32_t denoisedFromHeight = 0;
     uint32_t stillDenoisedFrom  = 0;      ///< the samples of the still the picture was denoised from; 0 when it wasn't
     bool     idle               = false;  ///< the picture is finished: no frame is drawn until something changes it
+    /// Idle on a picture held while a scene builds without the one it showed (Renderer::holding): not the
+    /// view's still, which is traced once the build lands
+    bool held = false;
     /// From a stage sent (the camera moved) to the present of the first frame drawn with it, ms: smoothed,
     /// and the last; the display's refresh and the compositor add to it
     double   inputMs      = 0;
@@ -202,7 +205,13 @@ private:
   std::atomic<uint32_t> m_statDenoisedFromWidth{0};
   std::atomic<uint32_t> m_statDenoisedFromHeight{0};
   std::atomic<uint32_t> m_statStillDenoisedFrom{0};
-  std::atomic<bool>     m_statIdle{false};
+  /// Where the render loop rests: Stats::idle and Stats::held as one value, so they are read together
+  enum class Rest : uint8_t {
+    Drawing,   ///< a frame is drawn each turn
+    Finished,  ///< idle on the picture traced
+    Held,      ///< idle on a picture held while a scene builds
+  };
+  std::atomic<Rest> m_statRest{Rest::Drawing};
   /// The renderer's imagesToCome at the frame's size, after the last frame drawn: what a scene's build
   /// keeps free for them
   std::atomic<uint64_t> m_imagesToCome{0};

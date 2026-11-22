@@ -414,6 +414,10 @@ private:
             std::string                       label,
             std::string                       kind  = {},
             doc::History::Merge               merge = doc::History::Merge::Window);
+  /// edit() for an edit asked for at History::mark() `asked` that lands of itself (a restyle, a preset
+  /// read): History::recordLanded, so a drag begun since stays one step, `rebase` making the version
+  /// before the drag with this edit too
+  void editLanded(std::shared_ptr<const doc::Scene> scene, std::string label, uint64_t asked, const doc::History::Rebase& rebase);
   /// Lets the versions more than kShapedSteps from the document's go of their figures' own reshaped
   /// models: each shares one model a figure was made at, and is reshaped if it is gone back to
   void thinHistory();
@@ -590,6 +594,7 @@ private:
     // what it is to the figure with these choices, found on the restyler once its preset is read: its
     // change, the step's name it may tell better (the eyes), or why it can't go on
     std::function<MaterialChange(daz::AssetStore&, const daz::MaterialSource&, const scene::MaterialChoices&, std::string& error, std::string& label)> resolve;
+    uint64_t asked = 0;  // the history's mark as it was asked for: a drag begun since stays one step (editLanded)
   };
   // what a prop's materials are made from, and what it was read as: its model, and a figure's editable
   // figure, whose reshaped models share its materials (a reshape changes the geometry alone)

@@ -91,9 +91,10 @@ public:
   void addDazAsset(const QString& file, const QString& kindName = "prop");
   /// Shows the Library, an unattended run's too (which hides it), so it indexes the content library
   void showLibrary();
-  /// Once the scene opened is drawn, puts the DAZ material preset at library path `file` on its first DAZ
-  /// figure as the Library does (where it lands), sets a value on its first surface, undoes it, and says in
-  /// the log what each did: what the Material tab does, for an unattended run (--material-preset)
+  /// Once the scene opened is drawn, and the run's dial and pose after it, puts the DAZ material preset at
+  /// library path `file` on its first DAZ figure as the Library does (where it lands), sets a value on its
+  /// first surface, undoes it, and says in the log what each did: what the Material tab does, for an
+  /// unattended run (--material-preset)
   void putMaterialPresetWhenDrawn(const QString& file);
 
 protected:

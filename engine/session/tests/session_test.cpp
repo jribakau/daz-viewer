@@ -972,6 +972,44 @@ TEST(Session, AShapePresetPutsItsDialsAndScaleOnTheSelectedFigure) {
   EXPECT_EQ(session.takeErrors().size(), 1u);
 }
 
+TEST(Session, AShapePresetThatLandsDuringADragLeavesTheDragOneStep) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  const uint32_t id = session.document().scene->props[0].id;
+  session.takeNotices();
+  using fv::doc::History;
+
+  // a preset asked for, and a slider's drag begun before it lands, going on after it
+  session.applyShapePreset(id, "Presets/Lifted.duf");
+  session.setDials(id, {{"Wide", 0.5f}}, "Set Wide", "dial Wide #1", History::Merge::Gesture);
+  while(session.takeNotices().empty())
+    ASSERT_TRUE(ui.runNext());
+  session.setDials(id, {{"Wide", 0.25f}}, "Set Wide", "dial Wide #1", History::Merge::Gesture);
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Lift", 0.75f}, {"Wide", 0.25f}}));
+
+  // the drag is one step, undone whole with the preset kept; the preset is the step before it
+  EXPECT_EQ(session.history().undoLabel(), "Set Wide");
+  session.undo();
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Lift", 0.75f}}));
+  EXPECT_EQ(session.document().scene->props[0].shaping->pose.size(), 1u);
+  EXPECT_EQ(session.history().undoLabel(), "Put Lifted on Fig");
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.075f * 1.1f, 1e-5f);  // reshaped as it is now
+  session.undo();
+  EXPECT_TRUE(dialsOf(session, id).empty());
+  EXPECT_TRUE(session.document().scene->props[0].shaping->pose.empty());
+  EXPECT_EQ(session.history().undoLabel(), "Add Fig");
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.0f, 1e-5f);
+}
+
 TEST(Session, ASaveKeepsTheDialsAFigureHasntAndAShapePresetsPose) {
   const std::filesystem::path library = writeFigureLibrary();
   // the figure with a dial of a product this library hasn't

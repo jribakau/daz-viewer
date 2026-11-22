@@ -106,7 +106,8 @@ version at once and reshapes on a worker of its own (`m_shaper`): until the mode
 and dials set meanwhile go after it, the newest only. A version posed while a drag went on is drawn on the way to the
 newest, not dropped; after an undo, a redo or an open (`m_jumps`) neither a draw nor a reshape asked for before goes
 into the version now. Steps more than `kShapedSteps` away share one model of the figure and are reshaped when gone
-back to (`thinHistory`); a drag is one undo step however long it pauses (`doc::History::Merge::Gesture`). The Morphs
+back to (`thinHistory`); a drag is one undo step however long it pauses (`doc::History::Merge::Gesture`), and a restyle or
+a preset that lands during one goes beneath its step (`History::recordLanded`). The Morphs
 tab (`app/morphs_panel.*`, its sorting in `app/morph_list.*`, the old app's morphList.ts) lists the dials of the figure
 selected, else the last, else the only one (`morphTarget`; an Editing box picks between several), with the old app's
 body sliders (`daz/body_sliders.*`, its Shape tab), keys (Tab, the arrows, Page Up and Down, Home, End, Enter) and
@@ -156,7 +157,7 @@ its name says (`presetPartOf`: makeup, eyes, a tattoo where it reaches the skin,
 they land (her eyes alone, her eyes; her own skin alone, most of it, her skin); a part's preset must land on that part, and
 choosing it takes the presets laid over the part before under it (the old `choiceReplaced`). DAZ Studio's script material
 presets (.dsa) are read as the .duf they stand for (`daz/script_preset.*`). `--material-preset <library path>` puts one on a
-smoke run's first DAZ figure, then sets a value and undoes it. A figure's reshape and its restyle change the same prop
+smoke run's first DAZ figure (after its `--dial` and `--pose`), then sets a value and undoes it. A figure's reshape and its restyle change the same prop
 from two workers without losing each other: a reshape makes the geometry alone (its materials stay the version's
 `PropMaterials`), and a restyle lands on any model of the figure it was made for, its `MaterialSource` kept by the
 figure as well as the model it was read as (`Session::materialSource`); a version whose drawn materials changed is never
@@ -172,7 +173,7 @@ from its cage's), materials as the importer reads them back, images as PNGs (BC 
 once whole, and one past 4 GB is refused as soon as that shows, before its images are encoded where the geometry
 alone is too much. `--export-glb f` exports a smoke run's scene. File › Save Turntable (`app/turntable.*`) turns the
 view about its target (`session::turntableViews`), each frame's still waited for (the viewport idle once it has
-drawn the view) and saved as Save Image saves one; `--turntable folder` saves four in a smoke run. A light's
+drawn the view, not on a picture held while a scene builds: `Viewport::Stats::held`) and saved as Save Image saves one; `--turntable folder` saves four in a smoke run. A light's
 photometric web (`scene::Light::profile`, `io/ies_profile.*`: glTF's `EXT_lights_ies`, a DAZ point light's Light
 Profile with its flux spread over the web) shapes it in the path tracer's light sampling (`GpuLight::profile`,
 `PathFrame::lightProfiles`); one that can't be read leaves its light even, one of no light leaves it dark (the old

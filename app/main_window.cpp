@@ -75,8 +75,10 @@ constexpr char  kSceneExtension[] = ".fvscene";
 // scene goes through anything), and how often an unattended run looks whether a draw is done
 constexpr float kTimingNudge  = 0.01f;
 constexpr int   kTimingPollMs = 100;
-constexpr int   kLibraryWidth = 560;   // px, the Library's before it is ever resized: four cards across
-constexpr int   kNoticeMs     = 6000;  // how long a notice (what a shape preset did) stays in the status bar
+// The undo step --material-preset sets on its figure's first surface, and undoes by its name
+constexpr char kSmokeValueStep[] = "Roughness";
+constexpr int  kLibraryWidth     = 560;   // px, the Library's before it is ever resized: four cards across
+constexpr int  kNoticeMs         = 6000;  // how long a notice (what a shape preset did) stays in the status bar
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -362,6 +364,10 @@ void MainWindow::putMaterialPresetWhenDrawn(const QString& file) {
     const session::Session::SceneInfo& scene = m_session->sceneInfo();
     if(scene.loading || scene.triangles == 0)
       return;  // the scene, or what was done to it, is still on its way
+    // after the run's dial and pose (--dial, --pose), set and drawn: they make steps of their own, on the
+    // same figure, so each step below is the newest, and the undo takes back its own value
+    if(m_dialWhenDrawn || m_poseWhenDrawn)
+      return;
     const doc::Scene& document = *m_session->document().scene;
     const auto        figure   = std::ranges::find_if(document.props, [](const doc::Prop& prop) {
       return prop.kind == doc::Prop::Kind::Daz && prop.model && !prop.model->materials.empty();
@@ -384,11 +390,15 @@ void MainWindow::putMaterialPresetWhenDrawn(const QString& file) {
         LOGI("Material preset: %s on %s, %zu materials\n", history.undoLabel().c_str(), figure->name.c_str(),
              doc::materialsOf(*figure).size());
         if(const std::string error =
-               m_session->setMaterialValues(id, {0}, {{std::string(scene::edit::kRoughness), scene::EditValue(0.35f)}}, "Roughness");
+               m_session->setMaterialValues(id, {0}, {{std::string(scene::edit::kRoughness), scene::EditValue(0.35f)}}, kSmokeValueStep);
            !error.empty())
           LOGE("Material value: %s\n", error.c_str());
         break;
       case 2:
+        if(history.undoLabel() != kSmokeValueStep) {
+          LOGE("Material value: the newest step is %s, not its own\n", history.undoLabel().c_str());
+          break;
+        }
         LOGI("Material value: %s, undone\n", history.undoLabel().c_str());
         m_session->undo();
         break;

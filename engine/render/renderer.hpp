@@ -100,6 +100,9 @@ public:
   /// frame (a pick, a scene or image to free); a picture held (dropScene) is, as nothing traces it.
   /// Until something changes it (a setter), the viewport needn't draw.
   bool settled() const;
+  /// Whether the picture is the last scene's, held while a build waits for its memory (dropScene): not
+  /// traced, so neither the view's still nor its scene's, whatever the view does meanwhile
+  bool holding() const { return m_holding; }
   /// The viewport stopped drawing a settled picture: the gap until the next frame isn't the display's
   void idled() { m_lastFrameBegan = {}; }
   /// What the images the frames make only once they use them would take for a picture `extent`'s size

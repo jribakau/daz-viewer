@@ -299,6 +299,7 @@ Viewport::Stats Viewport::stats() const {
   const int64_t presented = m_statPresentedNs.load(std::memory_order_relaxed);
   const int64_t now =
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const Rest rest = m_statRest.load(std::memory_order_relaxed);
   return {.frames             = m_statFrames.load(std::memory_order_relaxed),
           .frameMs            = m_statFrameMs.load(std::memory_order_relaxed),
           .width              = m_statWidth.load(std::memory_order_relaxed),
@@ -310,7 +311,8 @@ Viewport::Stats Viewport::stats() const {
           .denoisedFromWidth  = m_statDenoisedFromWidth.load(std::memory_order_relaxed),
           .denoisedFromHeight = m_statDenoisedFromHeight.load(std::memory_order_relaxed),
           .stillDenoisedFrom  = m_statStillDenoisedFrom.load(std::memory_order_relaxed),
-          .idle               = m_statIdle.load(std::memory_order_relaxed),
+          .idle               = rest != Rest::Drawing,
+          .held               = rest == Rest::Held,
           .inputMs            = m_statInputMs.load(std::memory_order_relaxed),
           .inputLastMs        = m_statInputLastMs.load(std::memory_order_relaxed),
           .inputSamples       = m_statInputSamples.load(std::memory_order_relaxed)};
@@ -408,12 +410,13 @@ void Viewport::run(std::stop_token stop) {
     // a finished picture isn't drawn again until something changes it: the GPU rests rather than
     // presenting the same image at the display's rate (or flat out, without vsync or a frame limit)
     if(!changed && m_capture.idle() && m_renderer.settled()) {
-      if(!m_statIdle.exchange(true, std::memory_order_relaxed))
+      const Rest rest = m_renderer.holding() ? Rest::Held : Rest::Finished;
+      if(m_statRest.exchange(rest, std::memory_order_relaxed) == Rest::Drawing)
         m_renderer.idled();
       m_commands.waitFor(kIdleWait);
       continue;
     }
-    m_statIdle.store(false, std::memory_order_relaxed);
+    m_statRest.store(Rest::Drawing, std::memory_order_relaxed);
 
     const auto         now     = std::chrono::steady_clock::now();
     const FrameOutcome outcome = drawFrame(std::chrono::duration<double>(now - started).count());
