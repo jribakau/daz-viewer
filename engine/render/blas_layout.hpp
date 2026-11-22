@@ -13,10 +13,13 @@ namespace fv::render {
 /// How a scene's parts go into bottom-level acceleration structures, and its placements into the
 /// top-level one. Vulkan-free, so a test can check it.
 ///
-/// Parts placed once at the same transform share one BLAS, each as one of its geometries: one TLAS
-/// instance for all of them. A ray then searches one tree, where with a BLAS a part it searched every
-/// part whose box it crossed, and the parts of a set or a figure overlap through each other. A part
-/// placed more than once keeps a BLAS of its own, which each placement instances.
+/// Parts of one prop placed once at the same transform share one BLAS, each as one of its geometries: one
+/// TLAS instance for all of them. A ray then searches one tree, where with a BLAS a part it searched every
+/// part whose box it crossed, and the parts of a set overlap through each other. Each prop has BLASes of its
+/// own, so one moved, added or taken away leaves the others' as they are (GpuScene shares them with the
+/// scene before). A vertex set posed by a skin (Vertices::posed: a figure's body, a garment, its hair) has
+/// a BLAS of its own too, so a pose or a reshape that moves it builds or refits that alone. A part placed
+/// more than once keeps a BLAS of its own, which each placement instances.
 ///
 /// The part table is laid out BLAS by BLAS: a hit's entry in it is its instance's custom index plus
 /// the hit's geometry index.
@@ -77,6 +80,17 @@ struct HitOwners {
     return first[instance] + geometry < end ? std::optional(owners[first[instance] + geometry]) : std::nullopt;
   }
 };
+
+/// A refit leaves a BLAS's tree as it was built, however far its vertices move: once they are on average
+/// more than this share of its size from where they were built (what they all did together taken out), it
+/// is built again instead (the old renderer's reshapedFar: Toyen's dForce hair falling, refitted, took a
+/// still from 2.4 s to 27 s)
+inline constexpr float kRefitFarShare = 0.02f;
+
+/// Whether `now` has moved so far from `built` (samples of a BLAS's vertices as it was built and as they
+/// stand, one for one) that a refit would leave its tree not worth tracing (kRefitFarShare); samples of
+/// another count can't say, and say not
+bool movedFar(const std::vector<glm::vec3>& built, const std::vector<glm::vec3>& now);
 
 /// Each instance's geometries' owners, as `layout` lays `scene` out
 HitOwners hitOwners(const BlasLayout& layout, const scene::RenderScene& scene);

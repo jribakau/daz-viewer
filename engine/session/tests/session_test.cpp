@@ -659,10 +659,17 @@ TEST(Session, AHiddenPropIsReadOnceItIsShownIntoEveryVersionThatHasIt) {
   session.setShown(hidden.id, true);
   EXPECT_TRUE(session.reading(hidden.id));
   EXPECT_EQ(session.history().undoLabel(), "Show hidden");
-  ASSERT_TRUE(ui.runNext());  // read: into the document's version
+  // read on the loader, into the document's version; the version without it posed on the draw worker
+  // beside it, in either order: overtaken when it comes after, else drawn on the way
+  const size_t asked = display.scenes.size();
+  ASSERT_TRUE(ui.runNext());
+  ASSERT_TRUE(ui.runNext());
   EXPECT_FALSE(session.reading(hidden.id));
   ASSERT_TRUE(session.document().scene->props[1].model);
-  ASSERT_TRUE(ui.runNext());  // the version without it, posed: overtaken
+  if(display.scenes.size() > asked) {
+    display.scenes.back().done({.triangles = 1});
+    ASSERT_TRUE(ui.runNext());
+  }
   drawNext(display, ui);
   EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 2u);
   EXPECT_NEAR(display.scenes.back().bounds.max.x, 6.0f, 1e-5f);

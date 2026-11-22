@@ -91,9 +91,12 @@ void StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t ste
   }
   if(!draw)
     return;
-  const shaderio::RibbonPush ribbons = scene.ribbonPush();
+  // each settling set's ribbons into its own vertex set's buffer
   m_ribbonTimer.begin(cmd);
-  m_ribbons.dispatch(cmd, {}, &ribbons, {ribbons.strandCount, 1}, kGroupSize);
+  for(uint32_t set = 0; set < scene.ribbonSets(); ++set) {
+    const shaderio::RibbonPush ribbons = scene.ribbonPush(set);
+    m_ribbons.dispatch(cmd, {}, &ribbons, {ribbons.strandCount, 1}, kGroupSize);
+  }
   m_ribbonTimer.end(cmd);
   m_buildTimer.begin(cmd);
   scene.recordSettleBuild(cmd);

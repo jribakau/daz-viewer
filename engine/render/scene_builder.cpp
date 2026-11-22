@@ -1,5 +1,6 @@
 #include "engine/render/scene_builder.hpp"
 
+#include "engine/core/parallel.hpp"
 #include "engine/render/device.hpp"
 #include "engine/render/memory_budget.hpp"
 
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <set>
 #include <chrono>
 #include <cstring>
 #include <format>
@@ -29,6 +31,22 @@ namespace {
 // slot is split across slots. Writing geometry straight into VRAM the CPU can see (resizable BAR)
 // instead was tried: it halved the copy but made the BLAS build twice as slow.
 constexpr VkDeviceSize kStagingSlotBytes = VkDeviceSize(64) << 20;
+// A copy into a staging slot of more than this many bytes is shared between the pool's threads, a run of
+// this size each: one thread copies about 8 GB/s, so a figure's hair (a few hundred MB an edit) is copied
+// up in tens of ms by one, a quarter of that by four
+constexpr size_t kCopyRunBytes = size_t(4) << 20;
+
+// Copies `bytes` from `from` into `to`, a large copy on the pool's threads
+void copyBytes(std::byte* to, const std::byte* from, size_t bytes) {
+  if(bytes <= kCopyRunBytes) {
+    std::memcpy(to, from, bytes);
+    return;
+  }
+  core::parallelFor((bytes + kCopyRunBytes - 1) / kCopyRunBytes, core::backgroundThreads(), [&](size_t run) {
+    const size_t at = run * kCopyRunBytes;
+    std::memcpy(to + at, from + at, std::min(kCopyRunBytes, bytes - at));
+  });
+}
 
 }  // namespace
 
@@ -100,10 +118,10 @@ bool SceneBuilder::besideFrames() const {
   return m_device && m_device->uploadQueue();
 }
 
-std::string SceneBuilder::build(const scene::RenderScene&        scene,
-                                const std::shared_ptr<GpuScene>& into,
-                                const DropDrawn&                 dropDrawn,
-                                uint64_t                         framesToCome) {
+std::string SceneBuilder::build(std::shared_ptr<const scene::RenderScene> scene,
+                                const std::shared_ptr<GpuScene>&          into,
+                                const DropDrawn&                          dropDrawn,
+                                uint64_t                                  framesToCome) {
   const auto started = std::chrono::steady_clock::now();
   auto       fail    = [&](std::string what) {
     (void)waitFor(m_submitted);  // nothing may still read what goes now (a lost GPU reads nothing)
@@ -113,14 +131,48 @@ std::string SceneBuilder::build(const scene::RenderScene&        scene,
 
   // nothing placed (a scene file whose props are none this app draws yet): an empty scene, which the
   // renderer draws as the empty stage, rather than buffers of no size, which Vulkan refuses
-  if(scene.placements.empty() || scene.parts.empty()) {
+  if(scene->placements.empty() || scene->parts.empty()) {
     into->destroy();
+    m_previous.reset();
+    m_previousScene.reset();
     return {};
   }
-  if(std::string error = into->plan(*m_device, scene, m_textures); !error.empty())
+  // on the version built last, sharing what didn't change, where that fits beside the scenes held
+  if(m_previous) {
+    if(std::string error = into->plan(*m_device, *scene, m_previous, m_textures); !error.empty())
+      return fail(std::move(error));
+    if(makeRoom(*into, {}, framesToCome).empty())
+      return make(std::move(scene), into, started);
+    LOGI("Scene build: the update doesn't fit beside the scenes held: built whole\n");
+  }
+  // whole: beside them, or once they are freed
+  if(std::string error = into->plan(*m_device, *scene, nullptr, m_textures); !error.empty())
     return fail(std::move(error));
   if(std::string error = makeRoom(*into, dropDrawn, framesToCome); !error.empty())
     return fail(std::move(error));
+  return make(std::move(scene), into, started);
+}
+
+bool SceneBuilder::polish(const std::shared_ptr<GpuScene>& into, uint64_t framesToCome) {
+  if(!polishable() || !m_previousScene)
+    return false;
+  const auto started = std::chrono::steady_clock::now();
+  if(!into->plan(*m_device, *m_previousScene, m_previous, m_textures, true).empty()
+     || !makeRoom(*into, {}, framesToCome).empty()) {
+    into->destroy();
+    return false;
+  }
+  return make(m_previousScene, into, started).empty();
+}
+
+std::string SceneBuilder::make(std::shared_ptr<const scene::RenderScene> scene,
+                               const std::shared_ptr<GpuScene>&          into,
+                               std::chrono::steady_clock::time_point     started) {
+  auto fail = [&](std::string what) {
+    (void)waitFor(m_submitted);  // nothing may still read what goes now (a lost GPU reads nothing)
+    into->destroy();
+    return what;
+  };
   const bool                    tookTextures = into->takesTextures();
   std::vector<GpuScene::Upload> uploads;
   if(std::string error = into->create(*m_alloc, uploads); !error.empty())
@@ -135,15 +187,18 @@ std::string SceneBuilder::build(const scene::RenderScene&        scene,
   into->built(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
   std::erase_if(m_scenes, [](const std::weak_ptr<const GpuScene>& held) { return held.expired(); });
   m_scenes.push_back(into);
+  m_previous      = into;
+  m_previousScene = std::move(scene);
 
-  const GpuScene::Stats& stats = into->stats();
+  const GpuScene::Stats& stats  = into->stats();
+  const std::string      update = stats.update();
   LOGI(
-      "Scene build: %.0f MB on the GPU (%.0f MB of acceleration structures, %.0f MB of textures%s), built in %.0f ms; "
+      "Scene build: %.0f MB on the GPU (%.0f MB of acceleration structures, %.0f MB of textures%s), built in %.1f ms%s%s; "
       "%u BLASes compacted from %.0f MB to %.0f MB in %u batches, %.0f ms of it\n",
       double(into->memoryBytes() + into->textureMemoryBytes()) / kBytesPerMb, double(stats.accelerationBytes) / kBytesPerMb,
       double(into->textureMemoryBytes()) / kBytesPerMb, tookTextures ? ", the scene before's" : "", stats.buildMs,
-      stats.compactedBlases, double(stats.compactedFrom) / kBytesPerMb, double(stats.compactedTo) / kBytesPerMb,
-      stats.compactBatches, stats.compactMs);
+      update.empty() ? "" : ": ", update.c_str(), stats.compactedBlases, double(stats.compactedFrom) / kBytesPerMb,
+      double(stats.compactedTo) / kBytesPerMb, stats.compactBatches, stats.compactMs);
   return {};
 }
 
@@ -174,8 +229,10 @@ std::string SceneBuilder::makeRoom(const GpuScene& into, const DropDrawn& dropDr
     return {};
   if(room == BuildRoom::None || !dropDrawn)
     return noRoom(budget, droppable);
-  // the scenes held go first: the textures this one doesn't take with them. Those alone (no scene held,
-  // the empty stage drawn) go here, the picture drawn left as it is.
+  // the scenes held go first, the version built last among them: the textures this one doesn't take
+  // with them. Those alone (no scene held, the empty stage drawn) go here, the picture drawn left as it is.
+  m_previous.reset();
+  m_previousScene.reset();
   if(!into.takesTextures())
     m_textures.reset();
   const auto dropping = std::chrono::steady_clock::now();
@@ -197,24 +254,22 @@ std::string SceneBuilder::makeRoom(const GpuScene& into, const DropDrawn& dropDr
 }
 
 uint64_t SceneBuilder::droppableBytes(const GpuScene& into) {
-  uint64_t bytes = 0;
-  std::vector<std::shared_ptr<const GpuScene::Textures>> counted;  // each scene's textures once, but for those `into` takes
-  std::erase_if(m_scenes, [](const std::weak_ptr<const GpuScene>& held) { return held.expired(); });
-  for(const std::weak_ptr<const GpuScene>& held : m_scenes) {
-    const std::shared_ptr<const GpuScene> scene = held.lock();
-    if(!scene)
-      continue;
-    bytes += scene->memoryBytes();
-    const std::shared_ptr<const GpuScene::Textures> textures = scene->textures();
-    if(textures && !(into.takesTextures() && textures == m_textures) && !std::ranges::contains(counted, textures)) {
-      counted.push_back(textures);
-      bytes += scene->textureMemoryBytes();
-    }
+  // each piece once, however many of the scenes held share it; their images too, but for those `into`
+  // takes whole
+  std::set<const void*> seen;
+  uint64_t              bytes = 0;
+  if(into.takesTextures() && m_textures) {
+    uint64_t taken = 0;  // what `into` keeps: seen, so not counted
+    GpuScene::countTextureMemory(*m_textures, seen, taken);
   }
+  std::erase_if(m_scenes, [](const std::weak_ptr<const GpuScene>& held) { return held.expired(); });
+  for(const std::weak_ptr<const GpuScene>& held : m_scenes)
+    if(const std::shared_ptr<const GpuScene> scene = held.lock())
+      scene->countMemory(seen, bytes);
   // the last build's, kept for the next to take, which no scene held may hold any more (an empty scene
   // drawn since, a build that took them and failed): makeRoom lets them go with the scenes
-  if(m_textures && !into.takesTextures() && !std::ranges::contains(counted, m_textures))
-    bytes += GpuScene::memoryOf(*m_textures);
+  if(m_textures && !into.takesTextures())
+    GpuScene::countTextureMemory(*m_textures, seen, bytes);
   return bytes;
 }
 
@@ -276,7 +331,7 @@ VkResult SceneBuilder::upload(std::span<const GpuScene::Upload> uploads) {
           return r;
         Slot&              slot = m_slots[m_nextSlot];
         const VkDeviceSize n    = std::min(VkDeviceSize(upload.bytes.size()) - written, kStagingSlotBytes - filled);
-        std::memcpy(slot.staging.mapping + filled, upload.bytes.data() + written, size_t(n));
+        copyBytes(reinterpret_cast<std::byte*>(slot.staging.mapping) + filled, upload.bytes.data() + written, size_t(n));
         copies.push_back(
             {.buffer = upload.buffer, .region = {.srcOffset = filled, .dstOffset = upload.offset + written, .size = n}});
         filled += n;
@@ -319,7 +374,8 @@ VkResult SceneBuilder::upload(std::span<const GpuScene::Upload> uploads) {
         continue;
       }
       const uint32_t rows = uint32_t(std::min<VkDeviceSize>(fit, blockRows - row));
-      std::memcpy(m_slots[m_nextSlot].staging.mapping + start, upload.bytes.data() + row * rowBytes, size_t(rows * rowBytes));
+      copyBytes(reinterpret_cast<std::byte*>(m_slots[m_nextSlot].staging.mapping) + start,
+                upload.bytes.data() + row * rowBytes, size_t(rows * rowBytes));
       const uint32_t top = row * upload.block.height;
       copies.push_back({.image = upload.image,
                         .imageRegion = {.bufferOffset      = start,

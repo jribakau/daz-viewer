@@ -160,24 +160,32 @@ void Viewport::stall(std::chrono::milliseconds duration) {
 void Viewport::setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) {
   if(!running())
     return;
+  m_buildsOnTheWay.fetch_add(1);
   auto build = [this, scene = std::move(scene), bounds, done = std::move(done)] {
     auto gpu     = std::make_shared<GpuScene>();
     bool dropped = false;  // the scene drawn was freed to make room for this one
     if(std::string error = m_builder.build(
-           *scene, gpu, [&] { return dropped = dropDrawnScene(); }, m_imagesToCome.load(std::memory_order_relaxed));
+           scene, gpu, [&] { return dropped = dropDrawnScene(); }, m_imagesToCome.load(std::memory_order_relaxed));
        !error.empty()) {
       if(dropped)  // the picture held is of a scene gone: the stage is drawn empty
         post([this] { m_renderer.dropScene(lastSubmittedFrame(), false); });
+      m_buildsOnTheWay.fetch_sub(1);
       done({.error = std::move(error), .dropped = dropped});
       return;
     }
     // read here, on the thread that built: the next build moves it on
-    const VkSemaphoreSubmitInfo ready = m_builder.ready();
-    const GpuScene::Stats       stats = gpu->stats();
+    const VkSemaphoreSubmitInfo ready      = m_builder.ready();
+    const GpuScene::Stats       stats      = gpu->stats();
+    const bool                  polishable = gpu->polishable();
     // the scene moves into the renderer, so the command holds none once it has run: a drop that runs
     // after it frees it
-    post([this, gpu = std::move(gpu), ready, bounds, done, stats]() mutable {
+    post([this, gpu = std::move(gpu), ready, bounds, done, stats, polishable]() mutable {
       m_renderer.setScene(std::move(gpu), bounds, ready, lastSubmittedFrame());
+      m_drawnBounds = bounds;
+      m_polishAt.reset();
+      if(polishable && m_builder.besideFrames())
+        m_polishAt = std::chrono::steady_clock::now() + kPolishDelay;
+      m_buildsOnTheWay.fetch_sub(1);
       done({.stats = stats});
     });
   };
@@ -209,6 +217,26 @@ bool Viewport::dropDrawnScene() {
   } catch(const std::future_error&) {
     return false;
   }
+}
+
+void Viewport::polishWhenDue() {
+  if(!m_polishAt || std::chrono::steady_clock::now() < *m_polishAt || m_buildsOnTheWay.load() > 0)
+    return;
+  m_polishAt.reset();
+  m_buildsOnTheWay.fetch_add(1);
+  m_buildThread.post([this, bounds = m_drawnBounds] {
+    // an edit sent since goes first, and is polished in its turn
+    auto gpu = std::make_shared<GpuScene>();
+    if(m_buildsOnTheWay.load() > 1 || !m_builder.polish(gpu, m_imagesToCome.load(std::memory_order_relaxed))) {
+      m_buildsOnTheWay.fetch_sub(1);
+      return;
+    }
+    const VkSemaphoreSubmitInfo ready = m_builder.ready();
+    post([this, gpu = std::move(gpu), ready, bounds]() mutable {
+      m_renderer.setScene(std::move(gpu), bounds, ready, lastSubmittedFrame());
+      m_buildsOnTheWay.fetch_sub(1);
+    });
+  });
 }
 
 void Viewport::dropScenesHeld() {
@@ -348,6 +376,7 @@ void Viewport::run(std::stop_token stop) {
     if(stop.stop_requested())
       break;
     bool changed = !commands.empty();  // what a command did is drawn, whatever it was
+    polishWhenDue();
 
     // A minimised window has no size to make a swapchain at: wait for it to come back
     const VkExtent2D extent = surfaceExtent();

@@ -65,7 +65,16 @@ uint64_t RenderScene::placedTriangleCount() const {
 }
 
 std::string RenderScene::firstProblem() const {
+  return firstProblem([](size_t) { return false; });
+}
+
+std::string RenderScene::firstProblem(const std::function<bool(size_t set)>& checked) const {
+  std::vector<bool> known(vertices.size());
+  for(size_t i = 0; i < vertices.size(); ++i)
+    known[i] = checked(i);
   for(size_t i = 0; i < vertices.size(); ++i) {
+    if(known[i])
+      continue;
     const Vertices& set = vertices[i];
     if(set.positions.empty())
       return std::format("vertex set {} is empty", i);
@@ -94,6 +103,8 @@ std::string RenderScene::firstProblem() const {
       return std::format("part {} has {} indices, not whole triangles", i, part.indices.size());
     if(part.material >= materials.size())
       return std::format("part {} uses material {}, of {}", i, part.material, materials.size());
+    if(known[part.vertices])
+      continue;
     const size_t count = vertices[part.vertices].positions.size();
     for(const uint32_t index : part.indices)
       if(index >= count)

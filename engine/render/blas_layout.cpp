@@ -7,12 +7,22 @@
 namespace fv::render {
 
 namespace {
-// Orders transforms by their bits, then by the settling set they draw, so equal ones meet in a std::map
-using SharedKey = std::pair<glm::mat4, int64_t>;
+// What parts placed once share a BLAS by: their prop, their transform's bits, the settling set they draw
+// (-1 for none) and the posed vertex set they draw (-1 for none), so equal ones meet in a std::map
+struct SharedKey {
+  uint32_t  prop = 0;
+  glm::mat4 toWorld{1.0f};
+  int64_t   settling = -1;
+  int64_t   posed    = -1;
+};
 struct SharedLess {
   bool operator()(const SharedKey& a, const SharedKey& b) const {
-    const int order = std::memcmp(&a.first, &b.first, sizeof(glm::mat4));
-    return order != 0 ? order < 0 : a.second < b.second;
+    if(a.prop != b.prop)
+      return a.prop < b.prop;
+    const int order = std::memcmp(&a.toWorld, &b.toWorld, sizeof(glm::mat4));
+    if(order != 0)
+      return order < 0;
+    return a.settling != b.settling ? a.settling < b.settling : a.posed < b.posed;
   }
 };
 }  // namespace
@@ -37,10 +47,15 @@ BlasLayout layOutBlases(const scene::RenderScene& scene) {
     const scene::Placement& placement = scene.placements[p];
     if(placement.part >= scene.parts.size())
       continue;
-    const bool settles = settlingOf[placement.part] >= 0;
+    const bool     settles = settlingOf[placement.part] >= 0;
+    const uint32_t set     = scene.parts[placement.part].vertices;
+    const bool     posed   = set < scene.vertices.size() && scene.vertices[set].posed;
     if(placedCount[placement.part] == 1) {
-      auto [it, added] =
-          sharedByTransform.try_emplace({placement.toWorld, settlingOf[placement.part]}, uint32_t(layout.blases.size()));
+      const SharedKey key{.prop     = placement.prop,
+                          .toWorld  = placement.toWorld,
+                          .settling = settlingOf[placement.part],
+                          .posed    = posed ? int64_t(set) : -1};
+      auto [it, added] = sharedByTransform.try_emplace(key, uint32_t(layout.blases.size()));
       if(added) {
         layout.blases.push_back({.settles = settles});
         layout.instances.push_back({.blas = it->second, .toWorld = placement.toWorld, .placement = p});
@@ -61,6 +76,22 @@ BlasLayout layOutBlases(const scene::RenderScene& scene) {
     layout.entries.insert(layout.entries.end(), blas.parts.begin(), blas.parts.end());
   }
   return layout;
+}
+
+bool movedFar(const std::vector<glm::vec3>& built, const std::vector<glm::vec3>& now) {
+  if(built.empty() || built.size() != now.size())
+    return false;
+  glm::vec3 lo = built[0], hi = built[0], together(0.0f);
+  for(size_t v = 0; v < built.size(); ++v) {
+    lo = glm::min(lo, built[v]);
+    hi = glm::max(hi, built[v]);
+    together += now[v] - built[v];
+  }
+  together /= float(built.size());
+  float apart = 0.0f;
+  for(size_t v = 0; v < built.size(); ++v)
+    apart += glm::length(now[v] - built[v] - together);
+  return apart / float(built.size()) > glm::length(hi - lo) * kRefitFarShare;
 }
 
 HitOwners hitOwners(const BlasLayout& layout, const scene::RenderScene& scene) {

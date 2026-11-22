@@ -61,6 +61,8 @@ public:
   void showUnattended();
   /// File › Save Image's: what saves the picture the viewport shows
   ImageSaver& imageSaver() { return *m_imageSaver; }
+  /// The document and what draws it (a smoke run's steps drive it)
+  session::Session& session() { return *m_session; }
   /// File › Export glTF's: what writes the scene, or the selection, as a .glb
   ModelExporter& modelExporter() { return *m_modelExporter; }
   /// File › Save Turntable's: what saves the view turned about its target, a frame at a time

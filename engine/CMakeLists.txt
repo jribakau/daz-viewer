@@ -21,6 +21,7 @@ fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
     scene/color.cpp scene/color.hpp
+    scene/flat_prop.cpp scene/flat_prop.hpp
     scene/gizmo.cpp scene/gizmo.hpp
     scene/surroundings.cpp scene/surroundings.hpp
     scene/look.hpp
@@ -30,6 +31,7 @@ fv_module(scene
     scene/photometry.hpp
     scene/scene.cpp scene/scene.hpp
     scene/shared_vector.hpp
+    scene/skinning.cpp scene/skinning.hpp
     scene/stage.hpp
     scene/strands.cpp scene/strands.hpp
     scene/subdivision.cpp scene/subdivision.hpp
@@ -38,7 +40,7 @@ fv_module(scene
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
-  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/gizmo_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
+  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/flat_prop_test.cpp scene/tests/gizmo_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
   DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
@@ -184,9 +186,9 @@ fv_module(session
     session/gizmo_options.hpp
     session/orbit_camera.cpp session/orbit_camera.hpp
     session/pose_gizmo.cpp session/pose_gizmo.hpp
-    session/session.cpp session/session.hpp session/session_pose.cpp
+    session/session.cpp session/session.hpp session/session_draw.cpp session/session_draw.hpp session/session_pose.cpp
     session/session_materials.cpp session/session_materials.hpp
     session/view_presets.cpp session/view_presets.hpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/view_presets_test.cpp DEPS fv_session fv_io fv_daz)
+fv_test(session SOURCES session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/view_presets_test.cpp DEPS fv_session fv_io fv_daz)

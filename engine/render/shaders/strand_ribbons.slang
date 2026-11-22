@@ -12,7 +12,7 @@ void main(uint3 id: SV_DispatchThreadID)
 {
   if(id.x >= g_push.strandCount)
     return;
-  const GpuRibbonStrand strand = g_push.strands[id.x];
+  const GpuRibbonStrand strand = g_push.strands[g_push.firstStrand + id.x];
   expandRibbon(strand, g_push.sets[strand.set], g_push.cage, g_push.pointCage, g_push.halfWidth, g_push.shift, g_push.positions,
                g_push.normals);
 }

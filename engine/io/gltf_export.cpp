@@ -595,8 +595,8 @@ private:
     for(const uint32_t p : parts) {
       const scene::Part& part      = drawn.parts[p];
       Json               primitive = {{"attributes", attributesOf(index, part.vertices)}, {"mode", 4}};
-      const int indices     = accessor(m_gltf, m_binary.view(m_gltf, bytesOf(std::span(part.indices)), kElementArray),
-                                       kUnsignedInt, part.indices.size(), "SCALAR");
+      const int indices = accessor(m_gltf, m_binary.view(m_gltf, bytesOf(std::span(part.indices.items())), kElementArray),
+                                   kUnsignedInt, part.indices.size(), "SCALAR");
       primitive["indices"]  = indices;
       primitive["material"] = materialBase + int(part.material);
       mesh["primitives"].push_back(std::move(primitive));

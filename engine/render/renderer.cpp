@@ -123,6 +123,12 @@ constexpr float kMinSceneRadius = 1e-3f;
 // fell, its BLASes refitted each frame, 7TEST's frames took ten times the settle's own GPU time.
 constexpr double   kSettleSeconds     = 4.0;
 constexpr uint32_t kSettleStepsAFrame = 64;
+// How long after a scene that settles its hair anew is drawn its settle starts, unless another comes
+// first: a drag's edits come faster (a dial's, a bone's, a figure moved), and each would settle its hair
+// again, the next edit's build waiting for the GPU behind a second of the settle's frames (7TEST's two
+// hairs take 60 ms of GPU a frame for 15 frames). Its hair is drawn as styled meanwhile, as it is while
+// it settles.
+constexpr auto kSettleAfter = std::chrono::milliseconds(300);
 // A settle's time, added up a frame's steps at a time, has run its kSettleSeconds within this many
 // seconds: its rounding, far below a step's
 constexpr double kSettleEndSlack = 1e-9;
@@ -255,6 +261,8 @@ void Renderer::deinit() {
   m_gizmo.deinit();
   m_scene.reset();
   m_retired.clear();
+  m_retiring.clear();
+  m_compactAfter.reset();
   m_sceneWait.reset();
   m_alloc->destroyImage(m_light);
   m_alloc->destroyImage(m_output);
@@ -281,18 +289,52 @@ void Renderer::deinit() {
 }
 
 void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame) {
+  const GpuScene::Change change = scene ? scene->change() : GpuScene::Change{};
+  if(scene && m_scene)
+    scene->takeSettleScratch(*m_scene);  // a settle still under way goes on in it
   if(m_scene)
     m_retired.push_back({.held = std::move(m_scene), .lastFrame = lastFrame});
   m_scene       = std::move(scene);
   m_sceneWait   = ready;
   m_sceneBounds = bounds;
   m_holding     = false;
-  // its strand hair is drawn as styled: it settles from there, if it settles at all
-  m_settledSeconds = 0.0;
-  m_settleOn       = m_settings.settleHair;
-  m_settleDone     = !m_settleOn || !m_scene || !m_scene->settles();
-  m_settleStarted  = std::chrono::steady_clock::now();
-  lightChanged(true);
+  // its strand hair is the last scene's and nothing it collides with moved: as far as it settled, still
+  // settling if it was. Otherwise it is drawn as styled (put back so, where the last scene's settled), and
+  // settles from there, if it settles at all.
+  if(!change.settleKept) {
+    m_settledSeconds = 0.0;
+    m_settleOn       = m_settings.settleHair;
+    m_settleDone     = !m_settleOn || !m_scene || !m_scene->settles();
+    m_settleStarted  = std::chrono::steady_clock::now();
+    m_settleAsked    = m_settleStarted;
+    m_compactAfter.reset();  // what was to be compacted settles anew first
+    m_compactArmed = false;
+    if(m_scene && m_scene->settles()) {
+      m_scene->setSettled(m_settleDone);
+      m_compactArmed = m_settleDone;  // drawn as styled: the settle's scratch goes once it is drawn
+    }
+  }
+  // the picture changed (nearly always): the still starts over and the network's history goes; a
+  // polish draws the same, traced faster, and the still goes on
+  if(!change.samePicture)
+    lightChanged(true);
+  else
+    m_selection.viewChanged();  // each pixel's prop traced against the new TLAS, the same
+}
+
+void Renderer::submitted(uint64_t signal) {
+  m_selection.submitted(signal);
+  for(std::shared_ptr<void>& held : m_retiring)
+    m_retired.push_back({.held = std::move(held), .lastFrame = signal});
+  m_retiring.clear();
+  if(std::exchange(m_compactArmed, false))
+    m_compactAfter = signal;
+}
+
+void Renderer::retireReplaced() {
+  if(m_scene)
+    if(std::shared_ptr<void> replaced = m_scene->takeReplaced())
+      m_retiring.push_back(std::move(replaced));
 }
 
 void Renderer::dropScene(uint64_t lastFrame, bool holdPicture) {
@@ -301,6 +343,8 @@ void Renderer::dropScene(uint64_t lastFrame, bool holdPicture) {
   m_scene.reset();
   m_holding    = holdPicture;
   m_settleDone = true;  // nothing settles without a scene: the next scene's starts anew
+  m_compactAfter.reset();
+  m_compactArmed = false;
   if(!holdPicture)
     lightChanged(true);  // the empty stage, traced anew
 }
@@ -388,6 +432,7 @@ void Renderer::setFraming(const scene::Framing& framing) {
 }
 
 void Renderer::releaseRetired(uint64_t completedFrame) {
+  m_completedFrame = std::max(m_completedFrame, completedFrame);
   std::erase_if(m_retired, [&](const Retired& retired) { return retired.lastFrame <= completedFrame; });
   m_selection.poll(completedFrame);
 }
@@ -428,7 +473,8 @@ uint64_t Renderer::imagesToCome(VkExtent2D extent) const {
 }
 
 bool Renderer::settled() const {
-  if(m_settings.keepDrawing || !m_ready || !m_retired.empty() || !m_selection.idle())
+  // a settled hair's compaction waits on a frame too
+  if(m_settings.keepDrawing || !m_ready || !m_retired.empty() || !m_selection.idle() || m_compactAfter || m_compactArmed)
     return false;
   if(m_holding)
     return true;  // the picture held is traced no further: only a setter (its look) changes it
@@ -479,12 +525,22 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_stillStarted)
     m_still.poll();
   m_profiler.poll();
+  // a scene's TLAS is built the first frame it is drawn, before anything reads it: over BLASes built on the
+  // build thread, and its settling hair's as the frames before left it
+  if(hasScene() && !m_scene->tlasBuilt())
+    m_scene->recordTlasBuild(cmd);
   if(hasScene() && m_scene->settles()) {
     if(!m_settleDone || m_settings.settleHair != m_settleOn) {
       const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Settle);
       recordSettle(cmd);
     } else if(m_settleLog)
       recordSettle(cmd);  // done: it records no more, but reads its timers until the log can say what it took
+    // settled in a frame now done: its BLASes compacted, its scratch let go (the picture as it was)
+    if(m_compactAfter && *m_compactAfter <= m_completedFrame && m_settleDone) {
+      m_compactAfter.reset();
+      m_scene->compactSettled(cmd);
+    }
+    retireReplaced();
   }
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
@@ -570,7 +626,11 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
   } else if(m_settleDone)
     return;
   const bool fresh = m_settledSeconds == 0.0;
+  // a settle anew waits for the edits to pause (one turned off goes back as drawn at once)
+  if(fresh && on && std::chrono::steady_clock::now() - m_settleAsked < kSettleAfter)
+    return;
   if(fresh) {
+    m_settleStarted = std::chrono::steady_clock::now();
     m_strandSettle.resetTimes();
     m_settleFrames = 0;
   }
@@ -579,6 +639,8 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
   if(!on) {
     m_strandSettle.record(cmd, *m_scene, 0, 0.0f, ground, true, true);
     m_settleDone = true;
+    m_scene->setSettled(true);
+    m_compactArmed = true;
     lightChanged(false);
     return;
   }
@@ -588,12 +650,16 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
   const auto steps = uint32_t(std::clamp(std::ceil(left / double(shaderio::kSettleStep)), 1.0, double(kSettleStepsAFrame)));
   m_settledSeconds += double(steps) * double(shaderio::kSettleStep);
   m_settleDone = m_settledSeconds >= kSettleSeconds - kSettleEndSlack;
+  if(fresh)
+    m_scene->setSettled(false);  // the next scene built on it makes room for its builds
   m_strandSettle.record(cmd, *m_scene, steps, shaderio::kSettleStep, ground, fresh, m_settleDone);
   // the view as drawn is about to change: the moving view's frames, not samples of a still it drops
   lightChanged(false);
   if(m_settleDone) {
     m_settleSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_settleStarted).count();
     m_settleLog     = true;
+    m_scene->setSettled(true);
+    m_compactArmed = true;  // once this frame is done
   }
 }
 

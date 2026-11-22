@@ -76,11 +76,33 @@ The document (`engine/doc`) is its stage and a version of its scene: every prop 
 a group, one hidden or unreadable too; a hidden one is read once it is shown), each placed in its parent. A
 version is never changed: an edit (`Session::setPlacement`, `setShown`) makes a new one sharing the models,
 and undo and redo move between versions (`doc::History`; quick edits of a kind merge into one step). The
-stage is saved but isn't an undo step. The newest version is drawn whole, one at a time (flattened, then a
-new `GpuScene`); edits made meanwhile coalesce into the next draw. A save (`io::writeSceneFile`) writes over
+stage is saved but isn't an undo step. The newest version is drawn one at a time, sharing with the one drawn
+what didn't change (below); edits made meanwhile coalesce into the next draw. A save (`io::writeSceneFile`) writes over
 the JSON the file was read as, so what the app doesn't read is kept, and writes only what changed since it
 was read: a field of the look is a line in `writeLook`, beside `readLook`. The Scene tab (`app/scene_panel.*`)
 lists and places props; File › Save, Save As and Edit › Undo, Redo are the main window's.
+
+A draw makes only what changed, end to end. The session flattens a version on a draw worker of its own
+(`m_drawer`, not the loader; `session/session_draw.*`, `detail::DrawCache`), each prop by `scene::flattenProp`
+(`scene/flat_prop.*`) sharing with its last flatten: a prop as it was is placed anew, and a figure's vertex set is
+made again only where its model's set (the `SharedItems` object a reshape kept) or the joints that move it changed
+(`skinning.*`, posed on the pool's threads). Skinned sets are posed in the prop's own space and placed by its
+transform (`FlattenOptions::skinInPlace`), so a move moves no vertex (settling hair stays posed in the world); a set
+drawn as it is is its model's own object. `RenderScene::vertices` (`SharedItems`) and `Part::indices` (`SharedVector`)
+are shared objects, which the GPU knows a set and its triangles by, and each set's bounds are kept
+(`scene::BoundsCache`). On the GPU a version is a `GpuScene` planned on the one built last (`SceneBuilder::m_previous`,
+its scene kept for a polish) and sharing with it by those objects: vertex sets (`Geometry`, a buffer of what moves and
+a `Still` one of texture coordinates and triangles, shared by a set posed again), BLASes (each prop's own and each
+posed set's own: `layOutBlases`), images (each version's texture set over shared images), and settling hair
+(`GpuScene::Settle`, kept settled unless it or what it collides with moved: `Change::settleKept`). A BLAS an edit
+changed is built to be refitted and refitted from then on (`movedFar` builds it again), and a polish
+(`SceneBuilder::polish`, `Viewport::kPolishDelay` after the last edit) builds those again compacted, drawing the same
+picture (`Change::samePicture`: the still goes on). The tables are each version's; its TLAS is built by the first frame
+that draws it (`GpuScene::recordTlasBuild`), so nothing a frame reads is written by the build thread. The memory
+check counts what an update makes (`need`); one that doesn't fit beside the scenes held is built whole, as before.
+Settled hair's BLASes are compacted and its scratch let go (`compactSettled`), made again by what settles it anew.
+`--drag-steps n` drags a dial, a bone, a material value and the figure, each step waiting for the last to be drawn,
+and logs how soon each was drawn (`app/drag_steps.*`).
 
 The Library (`app/library_dock.*`, a dock of its own beside the viewport, View › Library) browses the content library by
 product or by file, by kind and by search, from `library::buildIndex` (`engine/library/*`): each content folder listed a

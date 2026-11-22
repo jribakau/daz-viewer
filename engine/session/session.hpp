@@ -44,6 +44,10 @@ namespace fv::session {
 
 struct BoneGizmo;
 class GizmoDrag;
+namespace detail {
+class DrawCache;
+struct DrawStats;
+}  // namespace detail
 
 /// What a session draws its document with: the window's viewport (render::Viewport, through the
 /// app), or a stand-in in the tests, so the session itself needs no GPU. Called on the UI thread.
@@ -64,6 +68,8 @@ public:
     double      buildMs      = 0;
     /// On a failure: the scene drawn was let go first to make room for it, and the stage is empty now
     bool dropped = false;
+    /// How it updated the scene drawn, for the log: what it shared and made (empty for a scene built whole)
+    std::string update;
   };
 
   /// What a pick found under a point of the view
@@ -159,6 +165,7 @@ public:
     m_loads.request_stop();
     m_restyleStop.request_stop();
     m_picker.stop();
+    m_drawer.stop();
     m_shaper.stop();
     m_imageLoader.stop();
     m_loader.stop();
@@ -426,15 +433,15 @@ private:
   /// Has the document's version drawn, unless it is drawn already or on its way: once the version on
   /// its way is drawn, the newest goes. Reads what it shows that isn't read yet (readUnread).
   void drawScene();
-  /// Poses and places the document's version on the loader (scene::flatten), then has the display
-  /// build it, unless the document has gone elsewhere by then: a version made since that draws the
-  /// same takes it as its own, and one edits went on to from it (a drag of a slider or of a prop)
-  /// has it drawn on the way, the newest after it
+  /// Poses and places the document's version on the draw worker (detail::DrawCache: each prop shares
+  /// with its last flatten what didn't change), then has the display build it, unless the document has
+  /// gone elsewhere by then: a version made since that draws the same takes it as its own, and one edits
+  /// went on to from it (a drag of a slider or of a prop) has it drawn on the way, the newest after it
   void startDraw();
   /// A version has been drawn, or has failed on its way to the GPU
   void sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
                   const scene::Bounds&                     bounds,
-                  double                                   flattenMs,
+                  const detail::DrawStats&                 stats,
                   std::chrono::steady_clock::time_point    since,
                   const Display::Built&                    built);
   /// Reads, on the loader, each prop the document draws that wasn't read when it was opened
@@ -608,11 +615,15 @@ private:
   bool                       m_restyleUnderWay = false;
   // stops the restyles of a document left: once another is in its place, not when an open starts
   std::stop_source m_restyleStop;
+  // what the draw worker keeps from one draw to the next (each prop's last flatten): read and written there alone
+  std::unique_ptr<detail::DrawCache> m_drawCache;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
-  // their own, so a slider's drag doesn't wait behind one either; and a click's bone is looked for on
-  // another, so it doesn't wait behind a reshape.
+  // their own, so a slider's drag doesn't wait behind one either; versions are flattened for drawing on
+  // another, so a draw doesn't wait behind an import; and a click's bone is looked for on another, so it
+  // doesn't wait behind a reshape.
   core::Worker m_shaper;
+  core::Worker m_drawer;
   core::Worker m_imageLoader;
   core::Worker m_loader;
   core::Worker m_picker;

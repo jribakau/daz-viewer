@@ -100,6 +100,10 @@ public:
   /// (Built::dropped). `done` gets what came of it once it is drawn or has failed: on the render thread
   /// or the build's. A viewport that isn't running, or has failed, never calls it.
   void setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done);
+  /// How long after a version with BLASes built to be refitted (a drag's) is drawn, with none after it, a
+  /// polish builds them again compacted (SceneBuilder::polish): a drag's steps come faster than this, and
+  /// a slider let go is traced at full speed soon after
+  static constexpr auto kPolishDelay = std::chrono::milliseconds(400);
   /// Draws with `stage` (the view, the look, the light) from the next frame on
   void setStage(const scene::Stage& stage);
   /// Lights an environment of scene::Environment::Source::Image with `image` from the next frame on,
@@ -164,6 +168,9 @@ private:
   /// On the render thread: lets go of the scene drawn, the last picture held on screen, and frees it and
   /// those replaced once the frames in flight are done with them
   void dropScenesHeld();
+  /// On the render thread: a polish of the version drawn is due (kPolishDelay since it was, no build on its
+  /// way): it is built on the build thread, and drawn in its place if it is still the version drawn
+  void polishWhenDue();
   /// Stops the drawing for good: logs `why`, keeps it for failure(), and drops what is posted from now on
   void fail(std::string why);
   /// The frame timeline's value the last frame submitted signals
@@ -221,6 +228,11 @@ private:
   FrameHistory          m_history;  // the frames presented, for the stats overlay's graph
   /// When the earliest stage not yet presented was sent: the render thread's
   std::optional<std::chrono::steady_clock::time_point> m_stageSent;
+  /// The scenes on their way to the build thread, not yet drawn: a polish waits for none
+  std::atomic<uint32_t> m_buildsOnTheWay{0};
+  /// When the version drawn is polished, if it has BLASes to polish (render thread's), and its bounds
+  std::optional<std::chrono::steady_clock::time_point> m_polishAt;
+  scene::Bounds                                        m_drawnBounds;
 };
 
 }  // namespace fv::render

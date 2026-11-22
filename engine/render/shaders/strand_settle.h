@@ -142,7 +142,7 @@ struct GpuRibbonStrand {
 /// A settling strand set as its ribbons are drawn (scene::Strands)
 struct GpuRibbonSet {
   float4   centre;     ///< xyz: its roots' middle, which its ribbons face away from
-  uint32_t positions;  ///< its first drawn vertex in the scene's positions, in vertices
+  uint32_t positions;  ///< its first drawn vertex in RibbonPush::positions, in vertices
   uint32_t normals;    ///< and in its normals
   uint32_t pieces;     ///< each segment drawn in this many, 1 or 2
   uint32_t first;      ///< its first point among the ribbons' points: its point c is drawn as pair c - first
@@ -156,10 +156,11 @@ struct RibbonPush {
   FV_SETTLE_ADDRESS(uint32_t) pointCage;  ///< each ribbon point's place in the cage
   FV_SETTLE_ADDRESS(float) halfWidth;     ///< each ribbon point's half width
   FV_SETTLE_ADDRESS(float2) shift;        ///< each ribbon point's shift across and out (scene::Strands::shift)
-  FV_SETTLE_ADDRESS(float) positions;     ///< the scene's, three floats a vertex
-  FV_SETTLE_ADDRESS(float) normals;       ///< the scene's, three floats a vertex
-  uint32_t strandCount;
-  uint32_t pad0;
+  FV_SETTLE_ADDRESS(float)
+  positions;                         ///< the set's vertex set's, three floats a vertex (GpuRibbonSet::positions in it)
+  FV_SETTLE_ADDRESS(float) normals;  ///< and its normals, three floats a vertex
+  uint32_t strandCount;              ///< the strands this dispatch draws: one set's
+  uint32_t firstStrand;              ///< the first of them, of `strands`
 };
 
 /// What a strand point met on its way from its parent: where it is kept (its collision offset off the

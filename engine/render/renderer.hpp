@@ -64,9 +64,11 @@ public:
   [[nodiscard]] std::string init(Device& device);
   void                      deinit();
 
-  /// Draws `scene` from the next frame on, in place of the last one, its ground under `bounds`. The
-  /// next submission waits for `ready` first (takeSceneWait). The last scene is kept until no frame in
-  /// flight reads it: frames up to `lastFrame`, the frame timeline's value last submitted.
+  /// Draws `scene` from the next frame on, in place of the last one, its ground under `bounds`: its TLAS
+  /// built first, in that frame. The next submission waits for `ready` first (takeSceneWait). The last
+  /// scene is kept until no frame in flight reads it: frames up to `lastFrame`, the frame timeline's value
+  /// last submitted. What its change from the last says still holds is kept (GpuScene::Change): the still
+  /// where it draws the same picture, the settled hair where it and what it collides with stayed.
   void setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame);
   /// Lets go of the scene drawn, which is freed once no frame in flight reads it (frames up to
   /// `lastFrame`, as setScene's): a scene about to be built needs its memory. With `holdPicture` the
@@ -145,8 +147,9 @@ public:
   /// picture record() returned, which it leaves as record() did: after the caller has copied what a
   /// capture takes of the picture, so a saved picture has none of them
   void recordSelection(VkCommandBuffer cmd);
-  /// The frame recorded last is submitted, done when the frame timeline reaches `signal`: its picks'
-  void submitted(uint64_t signal) { m_selection.submitted(signal); }
+  /// The frame recorded last is submitted, done when the frame timeline reaches `signal`: its picks', and
+  /// what it replaced (the settled hair's BLASes compacted) is freed once it is done
+  void submitted(uint64_t signal);
   /// What each stretch of a frame takes (the stats overlay's): the caller begins and ends each frame
   /// round what it records, the renderer times its passes inside
   FrameProfiler&       profiler() { return m_profiler; }
@@ -162,8 +165,11 @@ private:
   void recordSample(VkCommandBuffer cmd, VkExtent2D extent);
   /// Settles the scene's strand hair by a frame's share of its steps, out of sight, while it settles,
   /// and draws it where it came to rest on the last; puts it back as drawn when the settings turn
-  /// settling off, and settles it anew when on. The light changes as it is drawn.
+  /// settling off, and settles it anew when on. The light changes as it is drawn. Once the frame that
+  /// drew it is done, its BLASes are compacted and its scratch let go (GpuScene::compactSettled).
   void recordSettle(VkCommandBuffer cmd);
+  /// What the scene replaced as it was recorded (GpuScene::takeReplaced), freed once this frame is done
+  void retireReplaced();
   /// Whether NGX has started (on its thread, since init): said in the log the frame it's known
   bool startedRayReconstruction();
   /// Whether the still denoiser's pipelines have been made (on their thread, since init): said in the
@@ -207,11 +213,16 @@ private:
   std::shared_ptr<GpuScene>            m_scene;
   std::optional<VkSemaphoreSubmitInfo> m_sceneWait;
   std::vector<Retired>                 m_retired;
-  scene::Bounds                        m_sceneBounds;
-  scene::Stage                         m_stage;
-  scene::Framing                       m_framing;
-  RenderSettings                       m_settings;           ///< as setSettings was given them, within their ranges
-  float                                m_viewAspect = 0.0f;  // this frame's width over height
+  std::vector<std::shared_ptr<void>>   m_retiring;  // replaced in the frame being recorded, until it is submitted
+  uint64_t                             m_completedFrame = 0;  // the frame timeline's value last known done
+  /// The frame whose settle ended, once submitted: once it is done, the settled hair is compacted
+  std::optional<uint64_t> m_compactAfter;
+  bool                    m_compactArmed = false;  // a settle ended in the frame being recorded
+  scene::Bounds           m_sceneBounds;
+  scene::Stage            m_stage;
+  scene::Framing          m_framing;
+  RenderSettings          m_settings;           ///< as setSettings was given them, within their ranges
+  float                   m_viewAspect = 0.0f;  // this frame's width over height
 
   StrandSettlePass m_strandSettle;
   double           m_settledSeconds = 0.0;    ///< how long the scene's strand hair has settled, of kSettleSeconds
@@ -221,6 +232,9 @@ private:
   double           m_settleSeconds  = 0.0;    ///< and how long that took
   bool             m_settleLog      = false;  ///< the log is yet to say so, once the GPU's times are read back
   std::chrono::steady_clock::time_point m_settleStarted;  ///< for the log
+  /// When a scene that settles its hair anew was drawn: its settle waits for the edits to pause
+  /// (kSettleAfter), so a drag's steps don't each wait behind one
+  std::chrono::steady_clock::time_point m_settleAsked;
   PathTracePass                         m_pathTrace;
   GpuTimer                              m_timer;           ///< the path tracer's samples, a stretch a frame
   StillPace                             m_pace;            ///< how many of them a frame traces

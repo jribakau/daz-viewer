@@ -1033,7 +1033,7 @@ private:
       return;
     std::vector<std::span<const uint32_t>> lists;
     for(const uint32_t p : mappedParts)
-      lists.push_back(m_model.parts[p].indices);
+      lists.push_back(m_model.parts[p].indices.items());
     vertices.tangents = scene::tangentsOf(vertices, lists);
   }
 
