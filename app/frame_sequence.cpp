@@ -1,5 +1,6 @@
 #include "app/frame_sequence.hpp"
 
+#include "app/notices.hpp"
 #include "app/timeline.hpp"
 #include "engine/session/session.hpp"
 
@@ -9,7 +10,6 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QMainWindow>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
@@ -43,9 +43,8 @@ void FrameSequence::dialog() {
   if(running())
     return;
   if(!m_session.animated()) {
-    QMessageBox::information(&m_window, tr("Save Animation Frames"),
-                             tr("Nothing in the scene moves: a model's clip, a DAZ animation on a figure or a key gives "
-                                "the frames to save."));
+    notify(m_window, tr("Nothing in the scene moves: a model's clip, a DAZ animation on a figure or a key gives the "
+                        "frames to save."));
     return;
   }
   QSettings   settings;

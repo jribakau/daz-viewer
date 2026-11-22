@@ -803,6 +803,35 @@ TEST(Session, ASavedSceneFileKeepsWhatTheAppDoesntReadAndWritesOnlyWhatChanged) 
   EXPECT_EQ(readText(path), text);
 }
 
+TEST(Session, TheDocumentsSubdivisionIsItsFilesElseTheLoadingsAndASaveWritesIt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  // a file that doesn't say: the level figures are read at, written by a save as the old app wrote it
+  openSceneAndBuild(session, display, ui, writeTwoTriangles());
+  EXPECT_EQ(session.subdivision(), Session::Loading{}.subdivision);
+  const std::filesystem::path unsaid = folder() / "subdivision unsaid.fvscene";
+  ASSERT_EQ(session.save(unsaid), "");
+  EXPECT_EQ(fv::io::readSceneFile(unsaid).subdivision, Session::Loading{}.subdivision);
+
+  // one that says: its own, whatever figures are read at elsewhere
+  std::string text = readText(writeTwoTriangles());
+  text.replace(text.find(R"("app": "Figure Viewer",)"), std::string(R"("app": "Figure Viewer",)").size(),
+               R"("app": "Figure Viewer", "subdivision": 2,)");
+  openSceneAndBuild(session, display, ui, writeText("subdivision two.fvscene", text));
+  EXPECT_EQ(session.subdivision(), 2);
+  session.setLoading({.maxTextureSize = 1024, .subdivision = Session::Loading{}.subdivision});
+  EXPECT_EQ(session.subdivision(), 2);  // the level wasn't changed: the file's holds
+  EXPECT_EQ(session.loading().maxTextureSize, 1024u);
+  // a level chosen takes over the file's, as the old app's Render tab did, and is saved
+  session.setLoading({.subdivision = 0});
+  EXPECT_EQ(session.subdivision(), 0);
+  const std::filesystem::path chosen = folder() / "subdivision chosen.fvscene";
+  ASSERT_EQ(session.save(chosen), "");
+  EXPECT_EQ(fv::io::readSceneFile(chosen).subdivision, 0);
+  EXPECT_EQ(session.subdivision(), 0);  // the file saved says it now
+}
+
 TEST(Session, ASaveThatFailsSaysWhyAndLeavesTheDocumentModified) {
   FakeDisplay display;
   UiQueue     ui;

@@ -132,7 +132,9 @@ struct SceneJson;
 /// yet is listed in `notes`.
 struct SceneFile {
   std::vector<SceneProp> props;  ///< in the file's order
-  int subdivision = 0;  ///< how many times its SubD figures are subdivided (the app's Subdivision); 0 when it doesn't say
+  /// How many times its SubD figures are subdivided (the old app's Subdivision, which its figures were
+  /// saved at); none when it doesn't say, or says what the app doesn't offer
+  std::optional<int> subdivision;
   /// The view: through the camera prop it looks through, else its free view; none when the file has neither
   std::optional<scene::CameraView>     view;
   Changes<scene::Look>                 look;          ///< the exposure, the tone map and the grade
@@ -179,6 +181,9 @@ struct SceneSave {
   std::vector<SceneProp> props;
   /// The timeline (io/scene_animation.hpp), written over the file's; none leaves the file's as it is
   std::shared_ptr<const ScenePlayback> playback;
+  /// How many times its SubD figures are subdivided (`subdivision`, as the old app wrote it each save),
+  /// written over the file's; none leaves the file's as it is
+  std::optional<int> subdivision;
 };
 
 /// Writes a .fvscene (the app's src/lib/scene/sceneFile.ts) to `path`, whole or not at all: into a file

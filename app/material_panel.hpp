@@ -42,6 +42,8 @@ public:
 
   /// Shows the document and its selection again: the selected prop's surfaces, the one a click met picked
   void refresh();
+  /// The content folders from now on (Preferences): where a map picked outside them is copied to
+  void setLibraries(std::vector<std::filesystem::path> libraries) { m_libraries = std::move(libraries); }
   /// Puts the Library's material preset at library path `file` (its kind told by `type`, its manifest's
   /// or its own) on the selected figure: in the part of it a Change button asked for, else the part its
   /// name says (presetPartOf: a tattoo, makeup, eyes, a shader on the surface picked), else where it lands

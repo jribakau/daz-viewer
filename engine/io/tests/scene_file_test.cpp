@@ -203,9 +203,10 @@ TEST(SceneFile, TheToneMapIsReadAndOneTheFileDoesntGiveStaysAsItWas) {
 
 TEST(SceneFile, ItsSubdivisionIsOneTheAppOffersElseNone) {
   EXPECT_EQ(readSceneFile(writeFile("subd2.fvscene", R"({"version": 3, "subdivision": 2})")).subdivision, 2);
-  EXPECT_EQ(readSceneFile(writeFile("subd5.fvscene", R"({"version": 3, "subdivision": 5})")).subdivision, 0);
-  EXPECT_EQ(readSceneFile(writeFile("subdhalf.fvscene", R"({"version": 3, "subdivision": 1.5})")).subdivision, 0);
-  EXPECT_EQ(readSceneFile(writeFile("subdnone.fvscene", R"({"version": 3})")).subdivision, 0);
+  EXPECT_EQ(readSceneFile(writeFile("subd0.fvscene", R"({"version": 3, "subdivision": 0})")).subdivision, 0);
+  EXPECT_FALSE(readSceneFile(writeFile("subd5.fvscene", R"({"version": 3, "subdivision": 5})")).subdivision);
+  EXPECT_FALSE(readSceneFile(writeFile("subdhalf.fvscene", R"({"version": 3, "subdivision": 1.5})")).subdivision);
+  EXPECT_FALSE(readSceneFile(writeFile("subdnone.fvscene", R"({"version": 3})")).subdivision);
 }
 
 TEST(SceneFile, AFileWithoutAViewALookOrLightingChangesNothing) {
@@ -579,6 +580,23 @@ TEST(SceneFile, AFileWrittenAsItWasReadIsTheSameFile) {
   EXPECT_EQ(applied(again.look), applied(read.look));
   EXPECT_EQ(applied(again.surroundings), applied(read.surroundings));
   EXPECT_EQ(again.notes, read.notes);
+}
+
+TEST(SceneFile, ASaveWritesItsSubdivisionAsTheOldAppDidAndKeepsTheFilesOtherwise) {
+  // a new file says the level its figures were made at, as every file the old app saved did
+  const std::filesystem::path made = writeFile("subd new.fvscene", "");
+  ASSERT_TRUE(fv::io::writeSceneFile(made, {.subdivision = 1}));
+  EXPECT_EQ(jsonOf(made).at("subdivision"), 1);
+  EXPECT_EQ(readSceneFile(made).subdivision, 1);
+  // written over one that said another
+  const fv::io::SceneFile read = readSceneFile(writeFile("subd old.fvscene", R"({"version": 3, "subdivision": 2})"));
+  ASSERT_TRUE(read.ok()) << read.error;
+  const std::filesystem::path path = writeFile("subd old again.fvscene", "");
+  ASSERT_TRUE(fv::io::writeSceneFile(path, {.original = read.json, .subdivision = 0}));
+  EXPECT_EQ(readSceneFile(path).subdivision, 0);
+  // none given: the file's stays as it was
+  ASSERT_TRUE(fv::io::writeSceneFile(path, {.original = read.json}));
+  EXPECT_EQ(readSceneFile(path).subdivision, 2);
 }
 
 TEST(SceneFile, WhatChangedIsWrittenOverAndTheRestIsKept) {

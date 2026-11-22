@@ -1,5 +1,6 @@
 #include "app/image_saver.hpp"
 
+#include "app/notices.hpp"
 #include "engine/io/image_write.hpp"
 #include "engine/render/viewport.hpp"
 
@@ -10,7 +11,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMainWindow>
-#include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -26,8 +26,8 @@ namespace {
 // The settings' keys for the folder and the format last saved in
 constexpr char kFolderKey[] = "saveImage/folder";
 constexpr char kFormatKey[] = "saveImage/format";
-// How long the status bar shows that a picture was saved: long enough to read its path
-constexpr int kSavedNoteMs = 10000;
+// How long a notice says that a picture was saved: long enough to read its path
+constexpr auto kSavedNote = std::chrono::seconds(10);
 
 // The formats the dialog offers, the first the default
 struct FileType {
@@ -133,7 +133,7 @@ void ImageSaver::report(const Outcome& outcome) {
       LOGE("Save Image: %s\n", text.toStdString().c_str());
     else {
       m_window.statusBar()->clearMessage();
-      QMessageBox::warning(&m_window, tr("Save Image"), text);
+      notify(m_window, text, NoticeKind::Error);
     }
     emit finished(false);
     return;
@@ -146,8 +146,10 @@ void ImageSaver::report(const Outcome& outcome) {
     text += tr(", before the still was done: %1 of its %2 samples").arg(outcome.samples).arg(outcome.maxSamples);
   if(m_unattended)
     LOGI("Save Image: %s\n", text.toStdString().c_str());
-  else
-    m_window.statusBar()->showMessage(text, kSavedNoteMs);
+  else {
+    m_window.statusBar()->clearMessage();
+    notify(m_window, text, NoticeKind::Info, kSavedNote);
+  }
   emit finished(true);
 }
 

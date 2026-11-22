@@ -181,6 +181,10 @@ struct PathTracePush {
   FV_ADDRESS(PathFrame) frame;
   uint32_t sample;
   uint32_t guideSample;  ///< the still denoiser's guides' own (0 starts them over): they may begin after the light
+  /// The first row this dispatch traces: a large picture's sample is traced a band of rows a dispatch
+  /// (Renderer's kMostDispatchPixels), the dispatch's rows from here down; 0 for a whole picture
+  uint32_t firstRow;
+  uint32_t pad;
 };
 
 /// DevelopPush::toneMap's values (scene::Look::ToneMap's)

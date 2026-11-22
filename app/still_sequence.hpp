@@ -5,11 +5,13 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QSize>
 #include <QString>
 #include <QTimer>
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 class QComboBox;
@@ -26,13 +28,15 @@ class Session;
 
 namespace fv::app {
 
-/// Stills saved one by one as numbered files in a folder the user picks: what File › Save Turntable and
-/// File › Save Animation Frames share (the old app's runSequence). Each frame is put in place (put(): a
-/// view turned, a time shown), drawn (drawn()), refined to its still and saved as File › Save Image saves
-/// one (PNG, JPEG or EXR: the picture shown, at the view's size, cropped to the frame guide), the picture
-/// read back on the render thread and written on a thread of the sequence's own, then the next. It steps
-/// on the UI thread's timer, never waiting on it. A progress window says which frame it is on and cancels
-/// it; once it ends what it moved goes back (putBack()), and the status bar says what came of it.
+/// Stills saved one by one as numbered files in a folder the user picks: what File › Save Turntable,
+/// File › Save Animation Frames and File › Render Image share (the old app's runSequence). Each frame is
+/// put in place (put(): a view turned, a time shown), drawn (drawn()), refined to its still and saved as
+/// File › Save Image saves one (PNG, JPEG or EXR: the picture shown, at the view's size, cropped to the
+/// frame guide; or at a size of its own, setPictureSize, framed by its own shape), the picture read back
+/// on the render thread and written on a thread of the sequence's own, then the next. It steps on the UI
+/// thread's timer, never waiting on it. A progress window says which frame it is on and how far its
+/// still has come, and cancels it; once it ends what it moved goes back (putBack()), the picture to the
+/// view's size, and a notice says what came of it.
 class StillSequence : public QObject {
   Q_OBJECT
 
@@ -46,6 +50,9 @@ public:
   /// From now on what comes of one goes to the log, never to a dialog, and no progress is shown (an
   /// unattended run's)
   void setUnattended(bool unattended) { m_unattended = unattended; }
+  /// Draws the next one begun at `size` rather than the view's (render::Viewport::setPictureSize: File ›
+  /// Render Image's), framed by its own shape; once it ends, the view's again. None: the view's size.
+  void setPictureSize(std::optional<QSize> size) { m_pictureSize = size; }
 
   /// A box of the formats offered (PNG first, then JPEG and EXR), the one of extension `chosen` current
   static QComboBox* formatBox(const QString& chosen, QWidget* parent);
@@ -74,6 +81,8 @@ protected:
   /// Saves `count` frames into `folder` as `format`, named `<base>_0001.<ext>` on (four digits at least):
   /// each put in place by put()
   void begin(const QString& folder, const QString& base, size_t count, io::ImageFileFormat format);
+  /// Saves one picture to `file` as `format`, put in place by put(0); cancelled, nothing is saved
+  void beginOne(const QString& file, io::ImageFileFormat format);
   /// Frame `index` put in place
   virtual void put(size_t index) = 0;
   /// Whether what put() asked for is drawn, so that its still is the one waited for: at once by default
@@ -92,6 +101,8 @@ protected:
   QString baseName(const QString& kind) const;
   /// Asks for the folder its files go in, beginning in the one under settings key `key` (Pictures at first)
   QString askFolder(const QString& caption, const char* key) const;
+  /// Whether what comes of one goes to the log alone (setUnattended)
+  bool unattended() const { return m_unattended; }
 
   QMainWindow&      m_window;
   session::Session& m_session;
@@ -120,6 +131,10 @@ private:
 
   Words                                 m_words;
   bool                                  m_unattended = false;
+  std::optional<QSize>                  m_pictureSize;  // setPictureSize's, for the next one begun
+  std::optional<QSize>                  m_drawnAt;      // the one under way's picture size, when not the view's
+  QString                               m_single;       // beginOne's file; empty for a sequence
+  QSize                                 m_lastSize;     // the last frame's picture, as written
   QTimer                                m_timer;
   QPointer<QProgressDialog>             m_progress;
   size_t                                m_count = 0;  // its frames; none when none is under way

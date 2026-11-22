@@ -176,6 +176,9 @@ public:
   void setUnattended(bool unattended);
   /// What the stats panel says now, a line each
   QStringList statsLines() const;
+  /// How much of the viewport's bottom right the stats panel takes, px with its margin: none while it
+  /// is hidden (what stands there, the notices, stands above it)
+  int takenBelow() const;
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;

@@ -30,7 +30,7 @@ std::string writeCapture(const std::filesystem::path& path, io::ImageFileFormat 
 /// applied, 8-bit sRGB) or an OpenEXR (the light it was developed from, exposed and white balanced, in
 /// linear half floats), cropped to the frame guide when there is one, at the view's own resolution. The
 /// viewport reads it back on its render thread, a thread of the saver's own converts, encodes and writes
-/// it, and the window is told what came of it: a note in its status bar, or a message box when it
+/// it, and the window is told what came of it: a notice (Notices), an error's staying until dismissed, when it
 /// failed. The folder and the format last chosen are kept in the settings.
 class ImageSaver final : public QObject {
   Q_OBJECT

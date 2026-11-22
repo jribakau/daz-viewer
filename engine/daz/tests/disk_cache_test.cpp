@@ -57,3 +57,16 @@ TEST(DazDiskCache, AFileIsWrittenWholeIntoAFolderMadeForItAndReadBack) {
   EXPECT_EQ(stamp, fv::daz::stampOf(std::filesystem::directory_entry(file)));
   EXPECT_FALSE(fv::daz::stampOf(folder / "missing.bin"));
 }
+
+TEST(DazDiskCache, ACacheFileIsOneItNamesOrWritesThroughAndNothingElse) {
+  const std::filesystem::path folder = std::filesystem::path(testing::TempDir()) / "fv_daz_cache" / "named";
+  const std::filesystem::path file   = fv::daz::cacheFile(folder, "morphs", "data/x");
+  EXPECT_TRUE(fv::daz::isCacheFile(file));
+  EXPECT_TRUE(fv::daz::isCacheFile(fv::daz::cacheFile(folder, "library", "roots")));
+  std::filesystem::path writing = file;
+  writing += ".1234-7.tmp";  // writeCache's on its way
+  EXPECT_TRUE(fv::daz::isCacheFile(writing));
+  // what else a folder the user chose holds
+  for(const char* other : {"notes.txt", "fit-01c8.bin", "fit-01c81c5620d485c3.bin.bak", "Fit-01c81c5620d485c3.bin", "photo.jpg", ""})
+    EXPECT_FALSE(fv::daz::isCacheFile(folder / other)) << other;
+}

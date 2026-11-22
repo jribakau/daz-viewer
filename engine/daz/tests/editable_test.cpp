@@ -390,7 +390,7 @@ TEST(DazEditable, LeylaIsReshapedFastEnoughToFollowASlider) {
         {.bone = value.bone, .motion = fv::daz::Motion(value.kind), .axis = value.axis, .value = value.value});
   AssetStore   store(Library({*root}));
   const auto   started = std::chrono::steady_clock::now();
-  const auto   loaded  = loadAsset(store, request, {.subdivision = scene.subdivision});
+  const auto   loaded  = loadAsset(store, request, {.subdivision = scene.subdivision.value_or(0)});
   const double loadMs  = msSince(started);
   ASSERT_TRUE(loaded) << loaded.error();
   ASSERT_TRUE(loaded->figure);

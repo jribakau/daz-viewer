@@ -304,6 +304,27 @@ public:
   void setSurroundings(const scene::Surroundings& surroundings);
   /// The view's lens: the camera stays where it stands, and its field follows
   void setLens(const scene::Lens& lens);
+  /// How DAZ assets are read (the app's Preferences)
+  struct Loading {
+    /// The widest a texture is kept, pixels (daz::LoadOptions::maxTextureSize): a larger one keeps its
+    /// levels from this size down. 2048: a figure's maps at a quarter of their 4096's memory, and a figure
+    /// filling a 1080p view shows no difference.
+    uint32_t maxTextureSize = 2048;
+    /// How many times a SubD geometry (a figure, most clothes) is subdivided where the scene file doesn't
+    /// say: in a document no scene file levels (an asset added to a new one, a file that doesn't name it).
+    /// Once, as DAZ Studio draws a figure in its viewport: smooth at a whole figure's distance, with a
+    /// quarter of the triangles of twice.
+    int  subdivision                      = 1;
+    bool operator==(const Loading&) const = default;
+  };
+  /// Reads DAZ assets as `loading` says from the next one on; a level of subdivision changed is the
+  /// document's from then on too (the old app's: the Render tab's Subdivision took over the scene's), so
+  /// a save writes it. What is drawn already stays as it was read.
+  void           setLoading(const Loading& loading);
+  const Loading& loading() const { return m_loading; }
+  /// How many times the document's SubD figures are subdivided: its scene file's level, else
+  /// loading()'s; what a figure added to it is read at, and what a save writes
+  int subdivision() const { return m_file.subdivision.value_or(m_loading.subdivision); }
   /// The DAZ content library a scene file's figures are read from: its folders, searched in order.
   /// Files opened after it read from it; none at first, when a figure is reported missing. What is
   /// slow to make of its files (its Morphs folders' indexes, what clothes are fitted by) is kept in
@@ -484,6 +505,7 @@ private:
     std::optional<scene::Look>         look;
     std::optional<scene::Surroundings> surroundings;
     std::optional<scene::CameraView>   view;
+    std::optional<int>                 subdivision;  // the level the file says its figures are at
   };
 
   void openModel(const std::filesystem::path& path);
@@ -707,6 +729,7 @@ private:
   std::map<uint32_t, std::shared_ptr<const Unread>> m_unread;   // props not read yet, by id
   std::set<uint32_t>                                m_reading;  // of those, the ones being read
   uint32_t                                          m_nextPropId = 1;
+  Loading                                           m_loading;  // setLoading's
   std::shared_ptr<daz::AssetStore> m_daz;        // the content library's files, read on the loader; none without one
   std::stop_source                 m_loads;      // the document's loads under way (leaveDocumentLoads)
   std::set<uint32_t>               m_reshaping;  // the figures being reshaped, by prop id

@@ -1429,34 +1429,36 @@ void addStillGuides(PathFrame frame, uint2 pixel, uint n, Guide guide, float3 sa
 void main(uint3 id: SV_DispatchThreadID)
 {
   const PathFrame frame = g_push.frame[0];
-  if(id.x >= frame.size.x || id.y >= frame.size.y)
+  // the dispatch's band of the picture's rows (all of them, from row 0, but for a large picture)
+  const uint2 pixel = uint2(id.x, id.y + g_push.firstRow);
+  if(pixel.x >= frame.size.x || pixel.y >= frame.size.y)
     return;
 
 #if FV_DLSS_FRAME
   // the frame's one sample, and what the network denoises it by; no shadow-ray roulette, as there is
   // no mean to go by
-  uint         seed   = xxhash32(uint3(id.xy, g_push.sample));
+  uint         seed   = xxhash32(uint3(pixel, g_push.sample));
   Guide        guide  = {};
-  const float3 sample = keptSample(tracePath(frame, id.xy, 0.0, seed, guide));
-  g_color[id.xy]           = float4(sample, 1.0);
-  g_diffuseAlbedo[id.xy]   = float4(finiteGuide(guide.diffuseAlbedo), 1.0);
-  g_specularAlbedo[id.xy]  = float4(finiteGuide(guide.specularAlbedo), 1.0);
-  g_normalRoughness[id.xy] = float4(finiteGuide(guide.normal), finiteGuide(guide.roughness));
-  g_motion[id.xy]          = finiteGuide(motionOf(frame, guide));
-  g_depth[id.xy]           = guideDepth(frame, guide);
+  const float3 sample = keptSample(tracePath(frame, pixel, 0.0, seed, guide));
+  g_color[pixel]           = float4(sample, 1.0);
+  g_diffuseAlbedo[pixel]   = float4(finiteGuide(guide.diffuseAlbedo), 1.0);
+  g_specularAlbedo[pixel]  = float4(finiteGuide(guide.specularAlbedo), 1.0);
+  g_normalRoughness[pixel] = float4(finiteGuide(guide.normal), finiteGuide(guide.roughness));
+  g_motion[pixel]          = finiteGuide(motionOf(frame, guide));
+  g_depth[pixel]           = guideDepth(frame, guide);
 #else
   // the pixel's mean so far: what this sample adds to, and what its shadow rays' roulette goes by once
   // there are a few samples in it (the earlier samples', which this one has no part in: unbiased)
   const uint   n    = g_push.sample;
-  const float3 mean = n == 0 ? float3(0.0) : g_light[id.xy].rgb;
+  const float3 mean = n == 0 ? float3(0.0) : g_light[pixel].rgb;
   const float  rest = n >= kShadowRouletteFrom && frame.shadowShare > 0.0 ? luminance(mean) : 0.0;
 
-  uint         seed   = xxhash32(uint3(id.xy, n));
+  uint         seed   = xxhash32(uint3(pixel, n));
   Guide        guide  = {};
-  const float3 sample = keptSample(tracePath(frame, id.xy, rest, seed, guide));
-  g_light[id.xy]      = float4((mean * float(n) + sample) / float(n + 1), 1.0);
+  const float3 sample = keptSample(tracePath(frame, pixel, rest, seed, guide));
+  g_light[pixel]      = float4((mean * float(n) + sample) / float(n + 1), 1.0);
 #if FV_STILL_GUIDES
-  addStillGuides(frame, id.xy, g_push.guideSample, guide, sample);
+  addStillGuides(frame, pixel, g_push.guideSample, guide, sample);
 #endif
 #endif
 }

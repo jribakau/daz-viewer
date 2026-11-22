@@ -60,6 +60,13 @@ public:
     double   inputMs      = 0;
     double   inputLastMs  = 0;
     uint64_t inputSamples = 0;  ///< how many it is of
+    /// The picture's size as last drawn: the window's, or setPictureSize's while it is set (drawn even while
+    /// the window is minimised)
+    uint32_t pictureWidth  = 0;
+    uint32_t pictureHeight = 0;
+    /// The picture's images couldn't be made at setPictureSize's size (the GPU's memory ran out): nothing is
+    /// drawn at it, and the log says why
+    bool pictureFailed = false;
   };
 
   /// What came of putting a scene on the GPU (setScene)
@@ -109,6 +116,12 @@ public:
   void setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage> image, std::function<void(std::string)> done);
   /// Composes the view for `framing`, drawn as a guide
   void setFraming(const scene::Framing& framing);
+  /// Draws the picture `size` big from the next frame on rather than the window's size (an image rendered
+  /// at a size of its own: File › Render Image), composed for its own shape without the frame guide, and
+  /// shows it scaled to fit the window; drawn offscreen while the window is minimised. Only its still is
+  /// drawn (Renderer::setStillOnly), without the outline, the grid or the gizmo over it; a pick waits.
+  /// None: the window's size and framing again.
+  void setPictureSize(std::optional<VkExtent2D> size);
   /// Reads back the next picture drawn as `kind` says, cropped to the frame guide, or the pixel under
   /// `at` alone (CaptureReadback::request): copied in that frame's commands, and handed to `done` on the
   /// render thread once the GPU is done with it, never waited for. A viewport that isn't running, or
@@ -150,12 +163,17 @@ private:
     Failed,  ///< failure() says why; the render thread stops
   };
 
-  void         post(std::function<void()> command);
-  void         run(std::stop_token stop);
-  VkExtent2D   surfaceExtent() const;
-  FrameOutcome drawFrame(double timeSeconds);
-  /// Copies the renderer's `picture` into the acquired swapchain image and leaves it ready to present
-  void recordPresent(VkCommandBuffer cmd, VkImage picture);
+  void       post(std::function<void()> command);
+  void       run(std::stop_token stop);
+  VkExtent2D surfaceExtent() const;
+  /// Draws a frame and presents it; one not `presented` is drawn offscreen alone (a picture of a size of
+  /// its own while the window is minimised)
+  FrameOutcome drawFrame(double timeSeconds, bool presented = true);
+  /// What a frame drawn tells the stats, `drawn` its present (or its submission, offscreen)
+  void countFrame(std::chrono::steady_clock::time_point drawn);
+  /// Copies the renderer's `picture`, `pictureExtent` big, into the acquired swapchain image (scaled to fit
+  /// it when it is another size) and leaves it ready to present
+  void recordPresent(VkCommandBuffer cmd, VkImage picture, VkExtent2D pictureExtent);
   /// Draws the test pattern into the acquired swapchain image, for a frame the renderer has nothing for
   void recordTestPattern(VkCommandBuffer cmd, double timeSeconds);
   /// Frees the scenes the renderer holds (SceneBuilder::DropDrawn) for a build that needs their memory:
@@ -218,7 +236,17 @@ private:
   std::atomic<double>   m_statInputMs{0};
   std::atomic<double>   m_statInputLastMs{0};
   std::atomic<uint64_t> m_statInputSamples{0};
-  FrameHistory          m_history;  // the frames presented, for the stats overlay's graph
+  std::atomic<uint32_t> m_statPictureWidth{0};
+  std::atomic<uint32_t> m_statPictureHeight{0};
+  std::atomic<bool>     m_statPictureFailed{false};
+  // the render thread's: setPictureSize's, and the framing setFraming last sent, which a picture of a size
+  // of its own draws without
+  std::optional<VkExtent2D> m_pictureSize;
+  scene::Framing            m_framing;
+  // the time the last frame was presented, and the longest gap after the warm-up (the log's at the end)
+  std::chrono::steady_clock::time_point m_lastPresent;
+  double                                m_longestMs = 0;
+  FrameHistory                          m_history;  // the frames presented, for the stats overlay's graph
   /// When the earliest stage not yet presented was sent: the render thread's
   std::optional<std::chrono::steady_clock::time_point> m_stageSent;
 };

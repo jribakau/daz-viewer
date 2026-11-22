@@ -2,6 +2,7 @@
 
 #include "app/folders.hpp"
 #include "app/morph_list.hpp"
+#include "app/notices.hpp"
 #include "app/section.hpp"
 #include "app/timeline.hpp"
 #include "engine/daz/library.hpp"
@@ -17,7 +18,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -593,9 +593,9 @@ void AnimationPanel::importAnimation() {
   // above it, as the old app found it
   const auto place = daz::Library(library).placeOf(std::filesystem::path(chosen.toStdWString()));
   if(!place) {
-    QMessageBox::warning(
-        this, tr("Import animation"),
-        tr("%1 isn't in a DAZ content library: no folder above it holds a data folder").arg(QDir::toNativeSeparators(chosen)));
+    notify(*window(),
+           tr("%1 isn't in a DAZ content library: no folder above it holds a data folder").arg(QDir::toNativeSeparators(chosen)),
+           NoticeKind::Error);
     return;
   }
   m_session.openAnimation(on, place->path, place->ours ? std::filesystem::path() : place->root);

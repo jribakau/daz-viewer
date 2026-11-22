@@ -1,6 +1,7 @@
 #include "app/still_sequence.hpp"
 
 #include "app/image_saver.hpp"
+#include "app/notices.hpp"
 #include "app/timeline.hpp"
 #include "engine/render/viewport.hpp"
 #include "engine/session/session.hpp"
@@ -13,7 +14,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMainWindow>
-#include <QMessageBox>
 #include <QProgressDialog>
 #include <QSettings>
 #include <QStandardPaths>
@@ -32,8 +32,9 @@ constexpr int kStepMs = 100;
 // How long a frame is waited for at each step before it is saved as it is (the old app's): a still that
 // never settles (Render › Keep drawing) still gives its frames
 constexpr auto kStillTimeout = std::chrono::minutes(10);
-// How long the status bar shows what came of a sequence: long enough to read its folder
-constexpr int kDoneNoteMs = 15000;
+// How long a notice says what came of a sequence: long enough to read its folder (the old app's 15 s
+// for one stopped short, its 10 s for a picture saved before it was done)
+constexpr auto kDoneNote = std::chrono::seconds(15);
 
 // The formats offered, the first the default: the extension each file gets
 struct Format {
@@ -108,9 +109,18 @@ QString StillSequence::askFolder(const QString& caption, const char* key) const 
   return folder;
 }
 
+void StillSequence::beginOne(const QString& file, io::ImageFileFormat format) {
+  if(running())
+    return;
+  const QFileInfo info(file);
+  m_single = file;
+  begin(info.absolutePath(), info.completeBaseName(), 1, format);
+}
+
 void StillSequence::begin(const QString& folder, const QString& base, size_t count, io::ImageFileFormat format) {
   if(running() || count == 0)
     return;
+  m_drawnAt     = std::exchange(m_pictureSize, std::nullopt);
   m_count       = count;
   m_folder      = folder;
   m_base        = base;
@@ -120,7 +130,11 @@ void StillSequence::begin(const QString& folder, const QString& base, size_t cou
   m_saved       = 0;
   m_unconverged = 0;
   m_cancelled   = false;
-  LOGI("%s: %zu frames into %s\n", m_words.log.c_str(), m_count, QDir::toNativeSeparators(folder).toStdString().c_str());
+  LOGI("%s: %zu frames into %s%s\n", m_words.log.c_str(), m_count, QDir::toNativeSeparators(folder).toStdString().c_str(),
+       m_drawnAt ? QStringLiteral(", %1 x %2").arg(m_drawnAt->width()).arg(m_drawnAt->height()).toStdString().c_str() : "");
+  // at a size of its own from its first frame: the view goes on at its own once it ends
+  if(m_drawnAt)
+    m_viewport.setPictureSize(VkExtent2D{uint32_t(m_drawnAt->width()), uint32_t(m_drawnAt->height())});
   if(!m_unattended) {
     m_progress = new QProgressDialog(m_words.putting, tr("Cancel"), 0, int(m_count), &m_window);
     m_progress->setWindowTitle(m_words.title);
@@ -149,10 +163,20 @@ void StillSequence::step() {
     return;
   }
   const render::Viewport::Stats stats = m_viewport.stats();
-  const auto tooLong                  = [this] { return std::chrono::steady_clock::now() - m_since >= kStillTimeout; };
-  const auto said                     = [this](const QString& doing) {
+  // the picture's images couldn't be made at its size
+  if(m_drawnAt && stats.pictureFailed) {
+    end(QStringLiteral("the GPU hasn't the memory for a %1 × %2 picture")
+            .arg(m_drawnAt->width())
+            .arg(m_drawnAt->height())
+            .toStdString());
+    return;
+  }
+  const bool atItsSize =
+      !m_drawnAt || (int(stats.pictureWidth) == m_drawnAt->width() && int(stats.pictureHeight) == m_drawnAt->height());
+  const auto tooLong = [this] { return std::chrono::steady_clock::now() - m_since >= kStillTimeout; };
+  const auto said    = [this](const QString& doing) {
     if(m_progress)
-      m_progress->setLabelText(tr("Frame %1 of %2: %3").arg(m_frame + 1).arg(m_count).arg(doing));
+      m_progress->setLabelText(!m_single.isEmpty() ? doing : tr("Frame %1 of %2: %3").arg(m_frame + 1).arg(m_count).arg(doing));
   };
   switch(m_step) {
     case Step::Put:
@@ -183,15 +207,18 @@ void StillSequence::step() {
       m_step = Step::Showing;
       break;
     case Step::Showing:
-      if(stats.inputSamples > m_shownFrom)
+      if(stats.inputSamples > m_shownFrom && atItsSize)
         m_step = Step::Refining;
       else if(tooLong())
-        save();  // never presented (a minimised window): what shows, all the same
+        save();  // never presented: what shows, all the same
       break;
     case Step::Refining:
+      // how far its still has come
+      if(stats.maxSamples > 0)
+        said(tr("refining, %1 of %2 samples…").arg(stats.samples).arg(stats.maxSamples));
       // a picture held while a scene builds is idle too, but of the scene before: its still comes once the
       // build lands
-      if(stats.idle && !stats.held)
+      if(stats.idle && !stats.held && atItsSize)
         save();
       else if(tooLong()) {
         ++m_unconverged;
@@ -211,7 +238,14 @@ void StillSequence::save() {
   m_viewport.capture(captureKindOf(m_format), [this, file, format = m_format](render::Capture capture) {
     m_writer.post([this, file, format, read = std::move(capture)] {
       std::string error = writeCapture(file, format, read);
-      QMetaObject::invokeMethod(this, [this, error = std::move(error)] { written(error); }, Qt::QueuedConnection);
+      const QSize size(int(read.width), int(read.height));
+      QMetaObject::invokeMethod(
+          this,
+          [this, error = std::move(error), size] {
+            m_lastSize = size;
+            written(error);
+          },
+          Qt::QueuedConnection);
     });
   });
 }
@@ -236,35 +270,53 @@ void StillSequence::end(const std::string& error) {
   m_timer.stop();
   m_count = 0;
   putBack();
+  if(std::exchange(m_drawnAt, std::nullopt))
+    m_viewport.setPictureSize(std::nullopt);  // the view's size and framing again
   if(m_progress) {
     m_progress->disconnect(this);  // closed, it says it was cancelled
     m_progress->close();
     m_progress->deleteLater();
   }
   const QString folder = QDir::toNativeSeparators(m_folder);
-  const QString saved  = (m_saved == 1 ? tr("1 frame in %1") : tr("%1 frames in %2").arg(m_saved)).arg(folder);
+  const QString saved  = !m_single.isEmpty() ? QDir::toNativeSeparators(m_single) :
+                         m_saved == 1        ? tr("1 frame in %1").arg(folder) :
+                                               tr("%1 frames in %2").arg(m_saved).arg(folder);
   QString       text;
-  if(!error.empty())
+  // as the old app's export told them: an error stays until dismissed, as does a picture saved before
+  // it was done; a cancel is a warning
+  NoticeKind kind = NoticeKind::Info;
+  if(!error.empty()) {
     text = m_words.stopped.arg(saved, QString::fromStdString(error));
-  else if(m_cancelled)
+    kind = NoticeKind::Error;
+  } else if(m_cancelled) {
     text = m_words.cancelled.arg(saved);
-  else if(m_unconverged > 0)
+    kind = NoticeKind::Warning;
+  } else if(!m_single.isEmpty()) {
+    text = m_lastSize.isEmpty() ? tr("Saved %1").arg(saved) :
+                                  tr("Saved %1 (%2 × %3)").arg(saved).arg(m_lastSize.width()).arg(m_lastSize.height());
+    if(m_unconverged > 0) {
+      text += tr(" before the image finished refining");
+      kind = NoticeKind::Error;
+    }
+  } else if(m_unconverged > 0) {
     text = tr("Saved %1; %2 before they finished refining").arg(saved).arg(m_unconverged);
-  else
+    kind = NoticeKind::Error;
+  } else
     text = tr("Saved %1").arg(saved);
   if(m_unattended) {
     if(error.empty())
       LOGI("%s: %s\n", m_words.log.c_str(), text.toStdString().c_str());
     else
       LOGE("%s: %s\n", m_words.log.c_str(), text.toStdString().c_str());
-  } else if(!error.empty())
-    QMessageBox::warning(&m_window, m_words.title, text);
-  else
-    m_window.statusBar()->showMessage(text, kDoneNoteMs);
+  } else
+    notify(m_window, text, kind, kDoneNote);
+  m_single = {};
   emit finished(m_saved, !error.empty());
 }
 
 QString StillSequence::fileOf(size_t index) const {
+  if(!m_single.isEmpty())
+    return m_single;
   return frameFile(m_folder, m_base, int(index), int(m_count), QLatin1String(extensionOf(m_format)));
 }
 

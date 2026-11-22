@@ -94,6 +94,7 @@ fv_module(render
     render/jitter.hpp
     render/local_exposure_pass.cpp render/local_exposure_pass.hpp
     render/memory_budget.hpp
+    render/picture.hpp
     render/path_trace_pass.cpp render/path_trace_pass.hpp
     render/ray_reconstruction.cpp render/ray_reconstruction.hpp
     render/readback.cpp render/readback.hpp
@@ -123,6 +124,7 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp
   render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp render/tests/bloom_test.cpp render/tests/local_exposure_test.cpp
   render/tests/selection_test.cpp render/tests/memory_budget_test.cpp render/tests/gizmo_test.cpp render/tests/frame_history_test.cpp render/tests/surface_read_test.cpp render/tests/grid_test.cpp
+  render/tests/picture_test.cpp
   DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones

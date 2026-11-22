@@ -30,6 +30,15 @@ public:
   void restore();
   /// Shows the tab saved as `id`, unfolded, as a smoke run asks for it: not kept as the one in use
   void showTab(const QString& id);
+  /// A tab as the rail shows it
+  struct Tab {
+    QString id, label, tip;
+  };
+  /// The tabs, in the rail's order
+  std::vector<Tab> tabs() const;
+  /// Shows the tab saved as `id` as a click on it does, the sidebar too when it is hidden, and keeps it as
+  /// the one in use; never folds it away (the command palette's)
+  void openTab(const QString& id);
   /// What to call with the id of the tab that shows whenever it changes: empty while none shows (the
   /// panel folded away, the sidebar hidden)
   void setTabListener(std::function<void(const QString&)> listener) { m_tabListener = std::move(listener); }

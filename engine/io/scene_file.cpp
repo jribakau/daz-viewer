@@ -920,6 +920,8 @@ Json sceneJson(const SceneSave& save) {
   writeSurroundings(save.stage.surroundings, save.wasSurroundings ? &*save.wasSurroundings : nullptr, file);
   writeLook(save.stage.look, save.wasLook ? &*save.wasLook : nullptr, file);
   animation::writePlayback(save.playback.get(), file);
+  if(save.subdivision)
+    file["subdivision"] = *save.subdivision;
   return file;
 }
 

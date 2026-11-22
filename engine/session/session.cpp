@@ -42,10 +42,6 @@ std::string libraryPathOf(const std::filesystem::path& path) {
 
 using Clock = std::chrono::steady_clock;
 
-// How many times an added DAZ asset's SubD geometry (a figure, most clothes) is subdivided: once, as
-// DAZ Studio draws a figure in its viewport; smooth at a whole figure's distance, with a quarter of the
-// triangles of twice. A scene file says its own (io::SceneFile::subdivision).
-constexpr int kAddedSubdivision = 1;
 // A figure's reshape longer than this, ms, is logged with its steps: it is more than a slider's drag
 // can follow a frame at a time
 constexpr double kSlowReshapeMs = 100.0;
@@ -566,7 +562,8 @@ void Session::readUnread() {
     m_reading.insert(prop.id);
     m_info.loadingName = prop.name;
     ++m_importsUnderWay;
-    postLoad(prop.name, [this, id = prop.id, unread = found->second, daz = m_daz](std::stop_token stop) {
+    postLoad(prop.name, [this, id = prop.id, unread = found->second, daz = m_daz,
+                         textures = m_loading.maxTextureSize](std::stop_token stop) {
       const io::SceneProp& prop = unread->prop;
       Read                 read;
       if(prop.kind == io::SceneProp::Kind::Daz) {
@@ -575,7 +572,7 @@ void Session::readUnread() {
                                      unread->fileName, prop.name);
         else {
           std::expected<daz::LoadedAsset, std::string> loaded =
-              daz::loadAsset(*daz, requestOf(prop), {.subdivision = unread->subdivision, .stop = stop});
+              daz::loadAsset(*daz, requestOf(prop), {.maxTextureSize = textures, .subdivision = unread->subdivision, .stop = stop});
           read = takeAsset(loaded, prop, unread->fileName);
         }
       } else if(prop.file.empty())
@@ -668,8 +665,10 @@ void Session::openSceneFile(const std::filesystem::path& path) {
   m_info.loadingName = path.filename().string();
   ++m_importsUnderWay;
   updateLoading();
-  postLoad(path.filename().string(), [this, path, daz = m_daz](std::stop_token stop) {
+  postLoad(path.filename().string(), [this, path, daz = m_daz, loading = m_loading](std::stop_token stop) {
     io::SceneFile file = io::readSceneFile(path);
+    // its figures at the level it says, else the one figures are read at where none is said
+    const int subdivision = file.subdivision.value_or(loading.subdivision);
     if(!file.ok()) {
       LOGW("Session: %s\n", file.error.c_str());
       toUiUnlessStopped(stop, [this, error = std::move(file.error)]() mutable {
@@ -702,7 +701,8 @@ void Session::openSceneFile(const std::filesystem::path& path) {
     std::vector<io::ImportResult>                             importedFiles(files.size());
     core::parallelFor(assets.size() + files.size(), core::backgroundThreads(), [&](size_t k) {
       if(k < assets.size())
-        loadedAssets[k] = daz::loadAsset(*daz, requestOf(file.props[assets[k]]), {.subdivision = file.subdivision, .stop = stop});
+        loadedAssets[k] = daz::loadAsset(*daz, requestOf(file.props[assets[k]]),
+                                         {.maxTextureSize = loading.maxTextureSize, .subdivision = subdivision, .stop = stop});
       else
         importedFiles[k - assets.size()] = io::importGltf(files[k - assets.size()], stop);
     });
@@ -728,7 +728,7 @@ void Session::openSceneFile(const std::filesystem::path& path) {
                                                                .animation  = detail::animationOf(prop)});
       const bool           read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
       if(read && !prop.shown) {
-        unread[i] = std::make_shared<const Unread>(Unread{.prop = prop, .subdivision = file.subdivision, .fileName = name});
+        unread[i] = std::make_shared<const Unread>(Unread{.prop = prop, .subdivision = subdivision, .fileName = name});
         continue;
       }
       if(prop.kind == io::SceneProp::Kind::Light && prop.light)
@@ -780,7 +780,7 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       }
       for(std::string& notice : notices)
         m_notices.push_back({.about = Notice::About::Open, .text = std::move(notice)});
-      File opened{.path = path, .opened = path, .json = file.json};
+      File opened{.path = path, .opened = path, .json = file.json, .subdivision = file.subdivision};
       takeSceneFile(file, opened);
       // a file that lists props is the document; one that lists none sets the stage alone (and what
       // the open stopped of the document goes on)
@@ -828,9 +828,11 @@ void Session::addDazAsset(const std::string& file, const std::string& kindName) 
   updateLoading();
   // added to a scene, the view on it stays; to none, it is framed (two added at once to none, too)
   const bool keepView = !m_doc.scene->props.empty();
-  postLoad(name, [this, file, kindName, name, keepView, daz = m_daz](std::stop_token stop) {
+  // at the document's level: its scene file's, else the one figures are read at
+  postLoad(name, [this, file, kindName, name, keepView, daz = m_daz, textures = m_loading.maxTextureSize,
+                  subdivision = subdivision()](std::stop_token stop) {
     const auto started = Clock::now();
-    auto       loaded  = daz::loadAsset(*daz, {.asset = file}, {.subdivision = kAddedSubdivision, .stop = stop});
+    auto loaded = daz::loadAsset(*daz, {.asset = file}, {.maxTextureSize = textures, .subdivision = subdivision, .stop = stop});
     core::throwIfStopped(stop);
     const auto importMs = msSince(started);
     if(!loaded) {
@@ -907,7 +909,8 @@ std::string Session::save(const std::filesystem::path& path) {
                      .stage           = m_doc.stage,
                      .wasLook         = m_file.look,
                      .wasSurroundings = m_file.surroundings,
-                     .wasView         = m_file.view};
+                     .wasView         = m_file.view,
+                     .subdivision     = subdivision()};
   // while an environment image is on its way, the light asked for is what was asked last
   if(!m_imageLoading.empty()) {
     scene::Environment& environment = save.stage.surroundings.environment;
@@ -978,7 +981,8 @@ std::string Session::save(const std::filesystem::path& path) {
              .json         = *written,
              .look         = save.stage.look,
              .surroundings = save.stage.surroundings,
-             .view         = save.stage.view};
+             .view         = save.stage.view,
+             .subdivision  = save.subdivision};
   m_saved = m_doc.scene;
   m_savedShown.reset();
   m_stageEdited = false;
@@ -1336,6 +1340,14 @@ void Session::setViewSize(float width, float height) {
 void Session::setFraming(const scene::Framing& framing) {
   m_framing = framing;
   m_display.setFraming(framing);
+}
+
+void Session::setLoading(const Loading& loading) {
+  // a level chosen is the document's from now on, its file's or not (the old app's Render tab took
+  // over the scene's): what it adds is read at it, and a save writes it
+  if(loading.subdivision != m_loading.subdivision)
+    m_file.subdivision.reset();
+  m_loading = loading;
 }
 
 void Session::setContentLibrary(std::vector<std::filesystem::path> folders, std::filesystem::path cacheFolder) {

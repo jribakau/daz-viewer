@@ -25,13 +25,16 @@ namespace fv::app {
 
 class AnimationPanel;
 class CameraPanel;
+class CommandPalette;
 class FrameSequence;
+class ImageRender;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
 class MaterialPanel;
 class ModelExporter;
 class MorphsPanel;
+class Notices;
 class PosePanel;
 class RenderPanel;
 class ScenePanel;
@@ -69,6 +72,10 @@ public:
   Turntable& turntable() { return *m_turntable; }
   /// File › Save Animation Frames': what saves the timeline's frames, each refined to its still
   FrameSequence& frameSequence() { return *m_frameSequence; }
+  /// File › Render Image's: what renders the picture at a size of its own
+  ImageRender& imageRender() { return *m_imageRender; }
+  /// The notices over the viewport: what the session and the window's parts tell the user
+  Notices& notices() { return *m_notices; }
   /// The Animation tab: the clips, the transport, the keys
   AnimationPanel& animationPanel() { return *m_animationPanel; }
   /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
@@ -110,6 +117,13 @@ private:
   void buildMenus();
   void buildFrameMenu(QMenu* menu);
   void buildEditMenu(QMenu* menu);
+  /// File › Preferences: the dialog, each change applied as it is made
+  void preferences();
+  /// The content library's folders or its cache's changed: the session, the Library and the Material tab
+  /// read them again
+  void libraryChanged();
+  /// Help › Commands: the command palette, every menu action and sidebar tab by name
+  void showCommands();
   void openDialog();
   /// Saves the document to its scene file, or asks where when it has none
   /// @return whether it was saved
@@ -164,6 +178,9 @@ private:
   PosePanel*                                   m_posePanel      = nullptr;  // m_sidebar's
   AnimationPanel*                              m_animationPanel = nullptr;  // m_sidebar's
   FrameSequence*                               m_frameSequence  = nullptr;  // a child: File › Save Animation Frames
+  ImageRender*                                 m_imageRender    = nullptr;  // a child: File › Render Image
+  Notices*                                     m_notices        = nullptr;  // a child: the notices over the viewport
+  CommandPalette*                              m_palette        = nullptr;  // a child: Help › Commands
   // setPoseWhenDrawn's: the bone, the channel's kind and axis, and the value, until it is drawn
   struct PoseWhenDrawn {
     std::string bone, kind, axis;

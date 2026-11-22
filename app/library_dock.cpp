@@ -7,6 +7,7 @@
 #include <nvutils/logger.hpp>
 
 #include <QButtonGroup>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -22,6 +23,7 @@
 #include <QVBoxLayout>
 
 #include <format>
+#include <utility>
 
 namespace fv::app {
 
@@ -210,11 +212,14 @@ QListView* LibraryDock::makeGrid(CardModel* model) {
 }
 
 void LibraryDock::setLibrary(std::vector<std::filesystem::path> roots, std::filesystem::path cacheFolder) {
-  m_roots       = std::move(roots);
-  m_cacheFolder = std::move(cacheFolder);
+  const bool changed = roots != m_roots || cacheFolder != m_cacheFolder;
+  m_roots            = std::move(roots);
+  m_cacheFolder      = std::move(cacheFolder);
   if(m_roots.empty())
-    m_status->setText(tr("There is no DAZ content library: set its folders in the settings' daz/libraries"));
-  if(isVisible() && !m_started)
+    m_status->setText(tr("There is no DAZ content library: add its folders in File › Preferences"));
+  if(m_indexing)
+    m_reindex = changed;  // the index under way is of the folders before
+  else if((isVisible() && !m_started) || (m_started && changed))
     startIndex();
 }
 
@@ -241,6 +246,10 @@ void LibraryDock::startIndex() {
 void LibraryDock::takeIndex(std::shared_ptr<const library::Index> index) {
   m_indexing = false;
   m_rescan->setEnabled(true);
+  if(std::exchange(m_reindex, false)) {
+    startIndex();  // of the folders as they are now
+    return;
+  }
   // a product's page stays open on the same product, if the new index has it
   if(m_product != library::kNoProduct) {
     const library::Product& open  = m_index->products[m_product];
@@ -393,6 +402,16 @@ void LibraryDock::showSelection() {
                     shape ? tr("Put %1 on the figure the %2 tab edits (or double-click it)")
                                 .arg(textOf(file.name), file.kind == library::Kind::Pose ? tr("Pose") : tr("Morphs")) :
                             tr("%1 goes on a figure: the Library can't put it on one yet").arg(textOf(file.name)));
+}
+
+bool LibraryDock::event(QEvent* event) {
+  if(event->type() == QEvent::DevicePixelRatioChange) {
+    m_gridModel->setPixelRatio(devicePixelRatioF());
+    m_filesModel->setPixelRatio(devicePixelRatioF());
+    m_grid->viewport()->update();
+    m_files->viewport()->update();
+  }
+  return QDockWidget::event(event);
 }
 
 void LibraryDock::keyPressEvent(QKeyEvent* event) {
