@@ -4,6 +4,7 @@
 #include "engine/doc/document.hpp"
 #include "engine/doc/history.hpp"
 #include "engine/scene/gizmo.hpp"
+#include "engine/scene/material_edits.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/transform.hpp"
 #include "engine/session/gizmo_options.hpp"
@@ -12,6 +13,7 @@
 #include <glm/glm.hpp>
 
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -31,6 +33,7 @@ struct SceneJson;
 namespace fv::daz {
 class AssetStore;
 class EditableFigure;
+class MaterialSource;
 struct Shape;
 struct ShapeValues;
 struct Reshaped;
@@ -68,6 +71,7 @@ public:
     bool      hit  = false;    ///< the camera's ray met the scene there
     uint32_t  prop = 0;        ///< the prop it met (doc::Prop::id; scene::Placement::prop), 0 for none
     uint32_t  node = 0;        ///< the node of that prop's model the part it met is placed at
+    uint32_t  part = 0;        ///< the part of that prop's model it met (scene::Placement::modelPart)
     glm::vec3 position{0.0f};  ///< where it met it, in the world
     /// The picture was held while a scene is built, with nothing to pick in it: the selection stays
     bool held = false;
@@ -153,10 +157,12 @@ public:
   /// Stops what the loaders are doing (an import stops where it next looks) and joins them
   void stop() {
     m_loads.request_stop();
+    m_restyleStop.request_stop();
     m_picker.stop();
     m_shaper.stop();
     m_imageLoader.stop();
     m_loader.stop();
+    m_restyler.stop();
   }
 
   const doc::Document& document() const { return m_doc; }
@@ -275,6 +281,9 @@ public:
   void orbit(float dx, float dy);
   void pan(float dx, float dy);
   void dolly(float steps);
+  /// Stands the camera where `view` says (a standard view, session/view_presets.hpp), upright: a move
+  /// of the camera, as a drag is
+  void setView(const scene::CameraView& view);
   /// Frames the scene drawn (the empty stage before one), as soon as the view's size is known
   void frameScene();
   /// The view's size, in the pixels the moves are given in: a fit and a pan need its shape
@@ -300,6 +309,9 @@ public:
   /// environment image has come in, so what shows them reads them again; the setters above don't
   /// call it
   void setStageListener(std::function<void()> listener) { m_stageListener = std::move(listener); }
+  /// What to call, on the UI thread, each time the camera has moved (a drag, a standard view, a fit, a
+  /// scene file's view), so what follows it reads it again (the axis gizmo)
+  void setViewListener(std::function<void()> listener) { m_viewListener = std::move(listener); }
   /// What to call, on the UI thread, once the document's version of what is in it, its selection, its
   /// file or whether it is modified may have changed (an open, an edit, an undo, a prop read, a save),
   /// so what shows them reads them again
@@ -319,6 +331,56 @@ public:
   /// What to call, on the UI thread, once the selection has changed (setSelected, pickAt, or its prop
   /// leaving the document)
   void setSelectionListener(std::function<void()> listener) { m_selectionListener = std::move(listener); }
+  /// The part of the selected prop's model that the click which selected it met, whose material is the
+  /// surface the Material tab shows; none when it was selected otherwise
+  std::optional<uint32_t> selectedPart() const { return m_selectedPart; }
+  /// How many picks have come back: one that met what was selected already is a pick all the same (the
+  /// Material tab picks its surface again)
+  uint32_t pickCount() const { return m_picks; }
+
+  // ---- materials (session_materials.cpp)
+  /// Where a DAZ material preset goes on a figure (applyMaterialPreset)
+  enum class PresetSlot : uint8_t {
+    Auto,  ///< where it lands: on the eyes alone, its eyes; else one of its presets (over the skin and eyes chosen, where it reaches them)
+    Eyes,  ///< its eyes, in place of those chosen before
+    Skin,  ///< its skin, likewise, its makeup back to the skin's own
+    Makeup,   ///< its skin's makeup, likewise
+    Shader,   ///< the surfaces given, whatever shader they are
+    Tattoo,   ///< over its skin, one more of its tattoos
+    Layered,  ///< a layered image: a tattoo where it reaches the skin, else as Auto
+  };
+  /// A material value set, or taken off (none)
+  using MaterialValue = std::pair<std::string, std::optional<scene::EditValue>>;
+  /// Sets `values` on the materials `materials` (by index, of its model's) of prop `id`: an undo step
+  /// named `label`, one with those before it of the same prop, materials and keys within
+  /// doc::History::kMergeWindow (a slider dragged). A map swapped on a DAZ figure's surface has its
+  /// materials made again on a thread of the session's own, without reading the figure again; it is a
+  /// step once they are.
+  /// @return what is wrong with a value, for the user (a DAZ surface's on a glTF's); empty once set
+  std::string setMaterialValues(uint32_t id, std::vector<uint32_t> materials, std::vector<MaterialValue> values, std::string label);
+  /// Sets each of `materials` its own `values` (values[i] on materials[i], each the same keys), as one
+  /// step that setMaterialValues' of those keys and materials merge with: each surface its own colour
+  /// back as a colour dialog is cancelled
+  /// @return as setMaterialValues'
+  std::string setMaterialValuesEach(uint32_t                                id,
+                                    std::vector<uint32_t>                   materials,
+                                    std::vector<std::vector<MaterialValue>> values,
+                                    std::string                             label);
+  /// Takes every edit off prop `id`'s materials `materials` (all of them when none): an undo step
+  void resetMaterials(uint32_t id, std::vector<uint32_t> materials = {});
+  /// Puts the DAZ material preset at library path `file` (UTF-8) on prop `id`, a DAZ figure, in `slot` (a
+  /// shader on its `materials`): its materials are made again with it (daz::restyle) on a thread of the
+  /// session's own, without reading the figure again, then a new version, an undo step. An empty
+  /// `file` takes the slot's choice off: its own eyes, skin or makeup, no shader on `materials`.
+  /// Choosing its eyes, skin or makeup takes the colours edited on them off, as the old app did. If it
+  /// can't be put on, takeErrors says why.
+  void applyMaterialPreset(uint32_t id, std::string file, PresetSlot slot = PresetSlot::Auto, std::vector<uint32_t> materials = {});
+  /// Shows or hides prop `id`'s tattoo `file`, or takes it off (`remove`): an undo step
+  void setTattoo(uint32_t id, const std::string& file, bool on, bool remove = false);
+  /// Takes the material preset `file` off prop `id`'s presets (those opened onto it, and laid over them)
+  void removeMaterialPreset(uint32_t id, const std::string& file);
+  /// Whether prop `id`'s materials are being made again
+  bool restyling(uint32_t id) const;
 
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
@@ -373,11 +435,12 @@ private:
                   const Display::Built&                    built);
   /// Reads, on the loader, each prop the document draws that wasn't read when it was opened
   void readUnread();
-  /// Prop `id` is read: its model (and pose; a DAZ figure's editable figure and shape) into every
-  /// version that has it without one
+  /// Prop `id` is read: its model (and pose; its materials as its file has them; a DAZ figure's editable
+  /// figure and shape) into every version that has it without one
   void takeModel(uint32_t                                   id,
                  std::shared_ptr<const scene::Model>        model,
                  scene::NodePose                            pose,
+                 std::shared_ptr<const doc::PropMaterials>  materials,
                  std::shared_ptr<const daz::EditableFigure> figure = {},
                  std::shared_ptr<const daz::Shape>          shape  = {});
   /// Reshapes, on the shaper, each DAZ figure the document draws whose model is behind its dials,
@@ -385,7 +448,8 @@ private:
   void reshapeStale();
   /// Figure `id` reshaped at `shaping` (none: stopped; `failed` says why it failed): into every version
   /// at those values, and into the document's as the newest it has while it is still behind them, if
-  /// it went on from them by edits (`jumps`, m_jumps when it was asked for, is still m_jumps)
+  /// it went on from them by edits (`jumps`, m_jumps when it was asked for, is still m_jumps). Its
+  /// materials stay each version's: a restyle's, made beside it, isn't lost.
   void reshaped(uint32_t                                   id,
                 std::shared_ptr<const daz::EditableFigure> figure,
                 std::shared_ptr<const daz::ShapeValues>    shaping,
@@ -419,8 +483,33 @@ private:
   /// Has the UI thread call `then`, what a load made, unless its loads (`stop`) were stopped before
   /// it runs: then its import is let go and what it made dropped
   void toUiUnlessStopped(std::stop_token stop, std::function<void()> then);
-  /// Makes `prop` (0 for none), met at `node` by a click, the selection, and has it outlined
-  void select(uint32_t prop, std::optional<uint32_t> node);
+  /// Makes `prop` (0 for none), met at `node` and `part` by a click, the selection, and has it outlined
+  void select(uint32_t prop, std::optional<uint32_t> node, std::optional<uint32_t> part = std::nullopt);
+  /// What a change of a prop's materials does to its choices and edits (one a material of its model)
+  using MaterialChange = std::function<void(scene::MaterialChoices&, std::vector<scene::MaterialEdits>&)>;
+  /// Makes `change` to prop `id`'s materials: a new version and an undo step (`kind` its merge), at once
+  /// when only their values change, or once restyled when its presets or maps do (a DAZ figure's)
+  void changeMaterials(uint32_t id, MaterialChange change, std::string label, std::string kind = {});
+  /// Makes the next restyle asked for, unless one is under way
+  void startRestyle();
+  /// Prop `id`'s materials as `choices`, `made` and `edits` now: a new version, an undo step
+  void takeMaterials(uint32_t                                  id,
+                     scene::MaterialChoices                    choices,
+                     std::shared_ptr<const scene::MaterialSet> made,
+                     std::vector<scene::MaterialEdits>         edits,
+                     std::string                               label,
+                     std::string                               kind);
+  /// What `prop`'s materials are made from: a DAZ asset's read as its model, or a figure's read with its
+  /// editable figure, whose every reshaped model has the materials it was read with; none for another
+  std::shared_ptr<daz::MaterialSource> materialSource(const doc::Prop& prop) const;
+  /// Keeps what prop `id`'s materials are made from, read as `model` (with `figure`, what reshapes it:
+  /// a model of it reshaped since has them too)
+  void keepMaterialSource(uint32_t                                          id,
+                          const std::shared_ptr<const scene::Model>&        model,
+                          const std::shared_ptr<const daz::EditableFigure>& figure,
+                          std::shared_ptr<daz::MaterialSource>              source);
+  /// Lets go of what the materials of props no longer in the document were made from (their images)
+  void pruneMaterialSources();
   /// Whether the document has the prop `prop`
   bool hasProp(uint32_t prop) const;
   /// A shape preset (`pose` false) or a pose preset put on figure `id` (applyShapePreset, applyPosePreset),
@@ -454,6 +543,7 @@ private:
   std::vector<std::string> m_errors;                            // failed opens not yet taken
   std::vector<Notice>      m_notices;                           // what to tell, not yet taken
   std::function<void()>    m_stageListener;                     // setStageListener's
+  std::function<void()>    m_viewListener;                      // setViewListener's
   std::function<void()>    m_documentListener;                  // setDocumentListener's
   std::function<void()>    m_selectionListener;                 // setSelectionListener's
   uint32_t                 m_importsUnderWay = 0;               // files asked for and not yet in the document
@@ -461,6 +551,8 @@ private:
   bool                                  m_stageEdited = false;  // the stage set since then
   uint32_t                              m_selected    = 0;      // the prop selected, 0 for none
   std::optional<uint32_t>               m_selectedNode;         // the node of it a click met
+  std::optional<uint32_t>               m_selectedPart;         // and the part of its model
+  uint32_t                              m_picks = 0;            // pickCount's
   std::shared_ptr<const doc::Scene>     m_drawing;              // the version on its way to the display, until drawn
   std::shared_ptr<const doc::Scene>     m_sent;                 // the version last sent to the display, drawn or failed
   std::chrono::steady_clock::time_point m_versionSince;         // when the document's version was made
@@ -489,6 +581,28 @@ private:
   // how often the selection was asked for (a click, a choice, Esc): a bone's pick lands only if nothing
   // was asked since its click
   uint64_t m_selectionAsked = 0;
+  // a DAZ figure's materials made again (session_materials.cpp): what each prop's are made from, as
+  // its model was read, and the changes asked for, made one at a time, the first under way
+  struct Restyle {
+    uint32_t       prop = 0;
+    MaterialChange change;  // none until `resolve` gives it, on the restyler
+    std::string    label;
+    // what it is to the figure with these choices, found on the restyler once its preset is read: its
+    // change, the step's name it may tell better (the eyes), or why it can't go on
+    std::function<MaterialChange(daz::AssetStore&, const daz::MaterialSource&, const scene::MaterialChoices&, std::string& error, std::string& label)> resolve;
+  };
+  // what a prop's materials are made from, and what it was read as: its model, and a figure's editable
+  // figure, whose reshaped models share its materials (a reshape changes the geometry alone)
+  struct Source {
+    std::weak_ptr<const scene::Model>        model;
+    std::weak_ptr<const daz::EditableFigure> figure;
+    std::shared_ptr<daz::MaterialSource>     source;
+  };
+  std::map<uint32_t, Source> m_materialSources;
+  std::deque<Restyle>        m_restyles;
+  bool                       m_restyleUnderWay = false;
+  // stops the restyles of a document left: once another is in its place, not when an open starts
+  std::stop_source m_restyleStop;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
   // their own, so a slider's drag doesn't wait behind one either; and a click's bone is looked for on
@@ -497,6 +611,7 @@ private:
   core::Worker m_imageLoader;
   core::Worker m_loader;
   core::Worker m_picker;
+  core::Worker m_restyler;  // a DAZ figure's materials made again, beside what the loader reads
 };
 
 }  // namespace fv::session

@@ -89,6 +89,11 @@ static const uint32_t kLightPoint       = 0;
 static const uint32_t kLightSpot        = 1;
 static const uint32_t kLightDirectional = 2;
 
+/// GpuLight::profile's value for a light without a photometric web
+static const uint32_t kNoProfile = 0xFFFFFFFFu;
+/// A photometric web's samples (scene::LightProfile::kSamples): one a degree from the axis to straight back
+static const uint32_t kProfileSamples = 181;
+
 /// A light of the scene (scene::PlacedLight): a point or a spot, a sphere seen from afar as a point; or
 /// a directional light, a disk in the sky
 struct GpuLight {
@@ -98,7 +103,7 @@ struct GpuLight {
   float    cosOuter;   ///< a spot's cone's, where its light is gone
   float    cosInner;   ///< and where it starts to fall off
   uint32_t type;
-  uint32_t pad;
+  uint32_t profile;  ///< its photometric web's first sample in PathFrame::lightProfiles, about `direction`; kNoProfile for none
 };
 
 /// PathFrame::instanceEmitters' value for an instance that gives off no light
@@ -166,8 +171,8 @@ struct PathFrame {
   /// Each TLAS instance's first emitting triangle among `emitters` (kNoEmitter for none): a hit's is
   /// that plus its part's GpuPart::emitterOffset plus its triangle's index
   FV_ADDRESS(uint32_t) instanceEmitters;
-  float pad1;
-  float pad2;
+  /// The lights' photometric webs (GpuLight::profile), kProfileSamples each, peak 1
+  FV_ADDRESS(float) lightProfiles;
 };
 
 /// The path tracer's push constants: where this frame's PathFrame is, and which sample of the
@@ -234,13 +239,25 @@ struct LocalExposurePush {
   float bloomStar;             ///< and the star's of the glow
 };
 
+/// A surface's material where a pick met it, as the path tracer reads it there (surface_read.h)
+struct GpuSurface {
+  float4 baseColor;      ///< rgb: its base colour, linear; w: how opaque it is there (1 for an opaque material)
+  float4 specularColor;  ///< rgb: KHR_materials_specular's colour; w: its factor
+  float4 emission;       ///< rgb: what it gives off toward the eye, in the scene's light; w: its index of refraction
+  float4 factors;        ///< x: metallic; y: roughness; z: the second specular lobe's weight; w: its roughness
+};
+
 /// What a pick found (selection.slang's pick): written by the GPU, read back by SelectionPass
 struct GpuPick {
-  float4   position;   ///< xyz: where the camera's ray met the scene; w: how far along it, < 0 where it met nothing
-  uint32_t instance;   ///< the TLAS instance it met
-  uint32_t geometry;   ///< and the geometry of its BLAS
-  uint32_t primitive;  ///< and the triangle of that
-  uint32_t prop;       ///< the part's GpuPart::prop
+  float4     position;   ///< xyz: where the camera's ray met the scene; w: how far along it, < 0 where it met nothing
+  uint32_t   instance;   ///< the TLAS instance it met
+  uint32_t   geometry;   ///< and the geometry of its BLAS
+  uint32_t   primitive;  ///< and the triangle of that
+  uint32_t   prop;       ///< the part's GpuPart::prop
+  float2     barycentrics;  ///< where on the triangle: its second and third corners' shares
+  float2     uv;            ///< its texture coordinates there (TEXCOORD_0's)
+  float4     normal;   ///< xyz: its smooth normal in the world, turned to the eye; w: 1 seen from its front, else 0
+  GpuSurface surface;  ///< its material there
 };
 
 /// The selection pass's push constants (selection.slang): a camera ray a pixel through the eye's frame

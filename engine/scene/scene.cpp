@@ -3,9 +3,40 @@
 #include "engine/scene/strands.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <numbers>
 
 namespace fv::scene {
+
+namespace {
+constexpr double kDegreesPerSample = 1.0;  // LightProfile's samples' spacing
+}  // namespace
+
+float LightProfile::at(float cosAngle) const {
+  if(samples.empty())
+    return 1.0f;
+  const double degrees = std::acos(std::clamp(double(cosAngle), -1.0, 1.0)) * 180.0 / std::numbers::pi;
+  const double place   = std::clamp(degrees / kDegreesPerSample, 0.0, double(samples.size() - 1));
+  const auto   below   = size_t(place);
+  const size_t above   = std::min(below + 1, samples.size() - 1);
+  const double share   = place - double(below);
+  return float(double(samples[below]) + share * (double(samples[above]) - double(samples[below])));
+}
+
+float LightProfile::solidAngle() const {
+  if(samples.size() < 2)
+    return float(4.0 * std::numbers::pi);
+  // 2 pi times the integral of the curve times sin over the angle: each sample's band of the sphere,
+  // the curve taken linear across it (the trapezoid rule on f sin)
+  const double step = kDegreesPerSample * std::numbers::pi / 180.0;
+  double       sum  = 0.0;
+  for(size_t i = 0; i + 1 < samples.size(); ++i) {
+    const double a = double(i) * step, b = a + step;
+    sum += 0.5 * (double(samples[i]) * std::sin(a) + double(samples[i + 1]) * std::sin(b)) * step;
+  }
+  return float(2.0 * std::numbers::pi * sum);
+}
 
 Bounds RenderScene::bounds() const {
   Bounds bounds;

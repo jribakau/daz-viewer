@@ -9,6 +9,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace fv::daz {
 
@@ -32,6 +34,8 @@ public:
   const std::string& shader() const { return m_shader; }
   /// How many channels it has
   size_t size() const { return m_channels.size(); }
+  /// Every image its channels read, by the channel's name, in the names' order
+  std::vector<std::pair<std::string, std::string>> images() const;
 
   /// Sets a channel to a preset's `value`, a number, a yes or no or a colour (an option's text is
   /// left as it is). `id` is an extra block's channel id or a top-level field's ("diffuse"), which
@@ -81,6 +85,9 @@ struct EmittedFlux {
 /// The emissive of a material that gives off `flux` from a surface of `areaM2` square metres, off one
 /// side or both: in the scene's light (kScenePerNit)
 glm::vec3 emissiveOf(const EmittedFlux& flux, double areaM2, bool frontOnly);
+/// Gives `material` the light of `flux` spread over `areaM2` square metres (emissiveOf), off the sides
+/// it gives light off, its colour and its strength apart (scene::setEmission)
+void spreadFlux(scene::Material& material, const EmittedFlux& flux, double areaM2);
 
 /// A hair's colour from root to tip: the hair bricks' Hair Root and Tip Color, blended by their Root
 /// To Tip Bias and Gain (Perlin's bias and gain, as the old renderer blends them). OmniHair's are a dye

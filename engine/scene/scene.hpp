@@ -30,6 +30,9 @@ struct Image {
   /// shader decodes it, after filtering
   bool                                decodeSrgb = false;
   std::vector<std::vector<std::byte>> levels;
+  /// Where it was read from, as the Material tab names it: a library path, a glTF's image's name or
+  /// file; empty for one made (a hair's colours)
+  std::string source;
 };
 
 /// A material's use of an image: which, and how its texture coordinates are moved first
@@ -87,7 +90,10 @@ struct Material {
   TextureRef specular2RoughnessTexture;  ///< green: times `specular2Roughness`
   /// The light it gives off (glTF's emissive, times KHR_materials_emissive_strength's): radiance in
   /// the scene's light, times its texture's (sRGB) where it has one. 0: none.
-  glm::vec3  emissive = glm::vec3(0.0f);
+  glm::vec3 emissive = glm::vec3(0.0f);
+  /// How much of `emissive` is its strength (KHR_materials_emissive_strength's, a DAZ emitter's
+  /// brightness): its colour is `emissive` over it, as the Material tab splits it (scene::setEmission)
+  float      emissiveStrength = 1.0f;
   TextureRef emissiveTexture;
   /// It gives light off its front alone, the side its triangles wind counter-clockwise toward (an Iray
   /// emitter that isn't Two Sided); else off both
@@ -104,6 +110,26 @@ struct Material {
     return {&baseColorTexture, &metallicRoughnessTexture,  &normalTexture,  &specularTexture, &specularColorTexture,
             &specular2Texture, &specular2RoughnessTexture, &emissiveTexture};
   }
+};
+
+/// How a light's intensity falls off away from its axis, as a photometric web gives it (an IES
+/// LM-63 file, io::parseIesProfile: EXT_lights_ies's, a DAZ light's Light Profile): one curve over the
+/// angle from the light's axis (its node's -Z, the web's nadir), every azimuth's averaged into it, its
+/// peak 1. The light's intensity is its peak's.
+struct LightProfile {
+  /// Samples of the curve, one a degree from the axis (0) to straight back (180)
+  static constexpr uint32_t kSamples = 181;
+
+  std::vector<float> samples = std::vector<float>(kSamples, 1.0f);  ///< kSamples, the largest 1
+  std::string        name;                                          ///< its file's name, as an export names it
+  /// The file as it was read, which an export carries on (EXT_lights_ies's); empty for one made
+  std::vector<std::byte> file;
+
+  /// The curve at `cosAngle`, the cosine of the angle from the axis: between its samples, linearly
+  float at(float cosAngle) const;
+  /// The solid angle a light of it lights as a point of its peak would all round, steradians (4 pi for
+  /// an even one): its peak intensity times this is its flux
+  float solidAngle() const;
 };
 
 /// A light that isn't a surface (glTF's KHR_lights_punctual, with a size as the old renderer gave
@@ -132,6 +158,9 @@ struct Light {
   float size      = 0.0f;
   float innerCone = 0.0f;               ///< a spot's: radians from its axis to where its light starts to fall off
   float outerCone = kDefaultOuterCone;  ///< and to where it is gone (glTF's)
+  /// A point's or a spot's photometric web, which shapes its light about its -Z (times a spot's
+  /// cone); none: even all round
+  std::shared_ptr<const LightProfile> profile;
 
   bool operator==(const Light&) const = default;
 };
@@ -173,6 +202,9 @@ struct Placement {
   /// document's prop (doc::Prop::id; FlattenOptions::prop), 0 for none, and its model's node
   uint32_t prop = 0;
   uint32_t node = 0;
+  /// The part's place among its model's parts (Model::parts), which a pick reports: the surface a
+  /// click met is that part's material
+  uint32_t modelPart = 0;
 };
 
 struct Strands;

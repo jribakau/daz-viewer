@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -129,8 +130,12 @@ public:
   /// none of them called back
   void deinit();
 
-  /// Asks for the next frame drawn, read back as `kind`; `done` gets it on the render thread
-  void request(CaptureKind kind, Done done) { m_waiting.push_back({kind, std::move(done)}); }
+  /// Asks for the next frame drawn, read back as `kind`; `done` gets it on the render thread. With
+  /// `at`, a point across the picture from (0, 0) at its top left corner to (1, 1) at its bottom right,
+  /// only the pixel under it (SelectionPass's pickPixel: the pixel readout's), the frame guide or not.
+  void request(CaptureKind kind, Done done, std::optional<glm::vec2> at = std::nullopt) {
+    m_waiting.push_back({kind, std::move(done), at});
+  }
   /// No capture waits for a frame or for its frame to be done
   bool idle() const { return m_waiting.empty() && m_inFlight.empty(); }
   /// Records the copies the waiting requests ask for of `frame` into `cmd`, after the frame's picture
@@ -147,8 +152,9 @@ private:
   static constexpr uint64_t kNotSubmitted = std::numeric_limits<uint64_t>::max();
 
   struct Waiting {
-    CaptureKind kind;
-    Done        done;
+    CaptureKind              kind;
+    Done                     done;
+    std::optional<glm::vec2> at;  ///< the pixel under it alone; none: the frame
   };
   /// One image's texels in an in-flight buffer, and which of the capture's they are
   struct Part {

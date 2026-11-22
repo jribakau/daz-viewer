@@ -9,18 +9,25 @@ qt_add_executable(figure_viewer WIN32
   library_cards.cpp library_cards.hpp
   library_dock.cpp library_dock.hpp
   light_presets.cpp light_presets.hpp
+  library_images.cpp library_images.hpp
   main_window.cpp main_window.hpp
+  material_panel.cpp material_panel.hpp
+  material_values.cpp material_values.hpp
+  model_exporter.cpp model_exporter.hpp
   morph_list.cpp morph_list.hpp
   morphs_panel.cpp morphs_panel.hpp
   pose_bones.cpp pose_bones.hpp
   pose_list.cpp pose_list.hpp
   pose_panel.cpp pose_panel.hpp
+  readout_text.cpp readout_text.hpp
   render_panel.cpp render_panel.hpp
   scene_panel.cpp scene_panel.hpp
   section.cpp section.hpp
   sidebar.cpp sidebar.hpp
   stage_panels.cpp stage_panels.hpp
   thumbnails.cpp thumbnails.hpp
+  turntable.cpp turntable.hpp
+  viewport_overlays.cpp viewport_overlays.hpp
   viewport_widget.cpp viewport_widget.hpp)
 fv_target_defaults(figure_viewer)
 target_link_libraries(figure_viewer PRIVATE Qt6::Widgets fv_daz fv_io fv_library fv_render fv_session)
@@ -41,8 +48,13 @@ add_custom_command(TARGET figure_viewer POST_BUILD
 
 # The app's widgets, never shown: Qt's DLLs are those put beside figure_viewer, in the same folder
 fv_test(app
-  SOURCES tests/click_test.cpp tests/controls_test.cpp tests/light_presets_test.cpp tests/morph_list_test.cpp tests/pose_bones_test.cpp tests/pose_list_test.cpp click.hpp controls.cpp controls.hpp folders.cpp folders.hpp light_presets.cpp light_presets.hpp morph_list.cpp morph_list.hpp pose_bones.cpp pose_bones.hpp pose_list.cpp pose_list.hpp
-  DEPS Qt6::Widgets fv_scene fv_daz)
+  SOURCES tests/click_test.cpp tests/controls_test.cpp tests/library_images_test.cpp tests/light_presets_test.cpp tests/material_values_test.cpp
+    tests/model_exporter_test.cpp tests/morph_list_test.cpp tests/pose_bones_test.cpp tests/pose_list_test.cpp tests/readout_text_test.cpp
+    click.hpp controls.cpp controls.hpp
+    folders.cpp folders.hpp library_images.cpp library_images.hpp light_presets.cpp light_presets.hpp material_values.cpp material_values.hpp
+    model_exporter.cpp model_exporter.hpp morph_list.cpp morph_list.hpp pose_bones.cpp pose_bones.hpp pose_list.cpp pose_list.hpp
+    readout_text.cpp readout_text.hpp
+  DEPS Qt6::Widgets fv_core fv_daz fv_doc fv_io fv_scene fv_session nvpro2::nvutils)
 if(TARGET fv_app_tests)
   target_include_directories(fv_app_tests PRIVATE "${CMAKE_SOURCE_DIR}")
   add_dependencies(fv_app_tests figure_viewer)

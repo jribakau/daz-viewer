@@ -1,14 +1,19 @@
 // The selection's pass (SelectionPass): what the camera sees at a pixel, by a ray through its centre
 // as the path tracer makes it (camera_ray.h; no jitter, and a pinhole for a lens), against the scene's
 // TLAS, where a surface stops it that is opaque enough there (selection.h's selectionStops; its
-// opacity as the path tracer's still reads it, path_trace.slang's opacityAt). Three entry points:
-// pick, one ray for the CPU to read back what it met; ids, each pixel's prop; and outline, the selected
-// prop's outline drawn over the picture from the ids (selection.h's outlineCover).
+// opacity as the path tracer's still reads it, path_trace.slang's opacityAt). Five entry points:
+// pick, one ray for the CPU to read back what it met and its material there (surface_read.h); ids, each
+// pixel's prop; outline, the selected prop's outline drawn over the picture from the ids (selection.h's
+// outlineCover); grid, the ground grid drawn over the picture where nothing stands in front of it
+// (grid.h); and gridOpen, the grid over the empty stage, with no scene to stand in front of it.
 
 #include "camera_ray.h"
+#include "grid.h"
 #include "selection.h"
 #include "shader_io.h"
+#include "surface_read.h"
 #include "woven_opacity.h"
+#include "nvshaders/tonemap_functions.h.slang"  // toLinear
 
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure    g_tlas;
 [[vk::binding(1, 0)]] [format("r32ui")] RWTexture2D<uint> g_ids;  // each pixel's prop, 0 for none
@@ -24,6 +29,11 @@ static const float kRayFar = 1e30;
 static const int kGroupSide = 16;
 // outline's tile of the ids: its group's pixels and the window's reach about them
 static const int kTileSide = kGroupSide + 2 * kOutlineReach;
+// grid: a ray running more nearly along the floor than this (its direction's y) never meets it on screen
+static const float kGridGrazing = 1e-5;
+// grid: a pixel whose neighbour's ray misses the floor is taken as this many metres across: none of
+// the grid's lines but the axes show there
+static const float kGridFarFootprint = 1e3;
 
 // The pixels of outline's tile that show the selected prop, 1 each
 groupshared uint s_selected[kTileSide * kTileSide];
@@ -31,12 +41,15 @@ groupshared uint s_selected[kTileSide * kTileSide];
 // What a ray met: the nearest surface that stops it
 struct Seen
 {
-  bool  hit;
-  uint  instance;
-  uint  geometry;
-  uint  primitive;
-  float t;
-  uint  prop;  // its part's GpuPart::prop
+  bool     hit;
+  uint     instance;
+  uint     geometry;
+  uint     primitive;
+  float    t;
+  uint     prop;          // its part's GpuPart::prop
+  float2   barycentrics;  // its second and third corners' shares of the point met
+  uint     part;          // its part's place in the part table
+  float3x4 toObject;      // the world into its part's own space
 };
 
 float2 texCoordOf(GpuPart part, uint index)
@@ -49,15 +62,25 @@ float3 vertex3(float* base, uint index)
   return float3(base[index * 3], base[index * 3 + 1], base[index * 3 + 2]);
 }
 
-// A texture's alpha at `uv`, moved as KHR_texture_transform moves it (path_trace.slang's uvMove: scaled,
-// rotated, then offset), at its finest level; 1 where the material has none
-float textureAlpha(GpuTexture texture, float2 uv)
+// A texture read at `uv`, moved as KHR_texture_transform moves it (path_trace.slang's uvMove: scaled,
+// rotated, then offset), at its finest level, its colour in linear light (path_trace.slang's
+// readTexture); white where the material has none
+float4 readFinest(GpuTexture texture, float2 uv)
 {
   if(texture.image == kNoTexture)
-    return 1.0;
-  const float    c    = cos(texture.rotation), s = sin(texture.rotation);
-  const float2x2 move = float2x2(c * texture.scale.x, s * texture.scale.y, -s * texture.scale.x, c * texture.scale.y);
-  return g_textures[NonUniformResourceIndex(texture.image)].SampleLevel(mul(move, uv) + texture.offset, 0.0).a;
+    return float4(1.0);
+  const float    c     = cos(texture.rotation), s = sin(texture.rotation);
+  const float2x2 move  = float2x2(c * texture.scale.x, s * texture.scale.y, -s * texture.scale.x, c * texture.scale.y);
+  float4         value = g_textures[NonUniformResourceIndex(texture.image)].SampleLevel(mul(move, uv) + texture.offset, 0.0);
+  if(texture.decodeSrgb != 0)
+    value.rgb = toLinear(value.rgb);
+  return value;
+}
+
+// A texture's alpha at `uv`, at its finest level; 1 where the material has none
+float textureAlpha(GpuTexture texture, float2 uv)
+{
+  return readFinest(texture, uv).a;
 }
 
 // How opaque part `partIndex`'s triangle `primitive` is at barycentrics `b` (its second and third
@@ -123,12 +146,16 @@ Seen nearestSeen(SelectionPush push, RayDesc ray)
   seen.instance  = query.CommittedInstanceIndex();
   seen.geometry  = query.CommittedGeometryIndex();
   seen.primitive = query.CommittedPrimitiveIndex();
-  seen.t         = query.CommittedRayT();
-  seen.prop      = push.parts[query.CommittedInstanceID() + query.CommittedGeometryIndex()].prop;
+  seen.t            = query.CommittedRayT();
+  seen.part         = query.CommittedInstanceID() + query.CommittedGeometryIndex();
+  seen.prop         = push.parts[seen.part].prop;
+  seen.barycentrics = query.CommittedTriangleBarycentrics();
+  seen.toObject     = query.CommittedWorldToObject3x4();
   return seen;
 }
 
-// What the ray through the centre of pixel `push.pixel` meets, for the CPU (GpuPick)
+// What the ray through the centre of pixel `push.pixel` meets, for the CPU (GpuPick): where, and its
+// surface there as the path tracer reads it, for the pixel readout
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void pick(uint3 id: SV_DispatchThreadID)
@@ -140,11 +167,42 @@ void pick(uint3 id: SV_DispatchThreadID)
   found.position            = float4(0.0, 0.0, 0.0, -1.0);
   if(seen.hit)
   {
-    found.position  = float4(ray.Origin + ray.Direction * seen.t, seen.t);
-    found.instance  = seen.instance;
-    found.geometry  = seen.geometry;
-    found.primitive = seen.primitive;
-    found.prop      = seen.prop;
+    found.position     = float4(ray.Origin + ray.Direction * seen.t, seen.t);
+    found.instance     = seen.instance;
+    found.geometry     = seen.geometry;
+    found.primitive    = seen.primitive;
+    found.prop         = seen.prop;
+    found.barycentrics = seen.barycentrics;
+
+    const GpuPart     part     = push.parts[seen.part];
+    const GpuMaterial material = push.materials[part.material];
+    const uint        first    = seen.primitive * 3;
+    const uint3       triangle = uint3(part.indices[first], part.indices[first + 1], part.indices[first + 2]);
+    const float3      bary     = float3(1.0 - seen.barycentrics.x - seen.barycentrics.y, seen.barycentrics);
+    if(part.texCoords != nullptr)
+      found.uv = texCoordOf(part, triangle.x) * bary.x + texCoordOf(part, triangle.y) * bary.y + texCoordOf(part, triangle.z) * bary.z;
+    // its normals into the world by the inverse transpose of its placement: the world to it, transposed
+    const float3   p0     = vertex3(part.positions, triangle.x);
+    const float3   wound  = cross(vertex3(part.positions, triangle.y) - p0, vertex3(part.positions, triangle.z) - p0);
+    const float3x3 normal = float3x3(seen.toObject[0].xyz, seen.toObject[1].xyz, seen.toObject[2].xyz);
+    const float3   facing = mul(wound, normal);
+    float3         smooth = facing;
+    if(part.normals != nullptr)
+      smooth = mul(vertex3(part.normals, triangle.x) * bary.x + vertex3(part.normals, triangle.y) * bary.y
+                       + vertex3(part.normals, triangle.z) * bary.z,
+                   normal);
+    smooth                = dot(smooth, smooth) > 0.0 ? normalize(smooth) : float3(0.0, 1.0, 0.0);
+    const bool front      = dot(facing, ray.Direction) <= 0.0;
+    found.normal          = float4(dot(smooth, ray.Direction) > 0.0 ? -smooth : smooth, front ? 1.0 : 0.0);
+    SurfaceTexels texels  = {};
+    texels.baseColor          = readFinest(material.baseColorTexture, found.uv);
+    texels.metallicRoughness  = readFinest(material.metallicRoughnessTexture, found.uv);
+    texels.specular           = readFinest(material.specularTexture, found.uv);
+    texels.specularColor      = readFinest(material.specularColorTexture, found.uv);
+    texels.specular2          = readFinest(material.specular2Texture, found.uv);
+    texels.specular2Roughness = readFinest(material.specular2RoughnessTexture, found.uv);
+    texels.emissive           = readFinest(material.emissiveTexture, found.uv);
+    found.surface             = readSurface(material, texels, front);
   }
   push.pick[0] = found;
 }
@@ -159,6 +217,96 @@ void ids(uint3 id: SV_DispatchThreadID)
     return;
   const Seen seen = nearestSeen(push, cameraRay(push, float2(id.xy) + 0.5));
   g_ids[id.xy]    = seen.hit ? seen.prop : 0;
+}
+
+// What the ground grid lays over a pixel (grid.h), and where along its camera ray, for a surface in front
+// of it to hide it: the floor's lines where the ray meets the floor ahead of the eye, a pixel's footprint
+// there how far apart its neighbours' rays meet it; and the Y axis where the ray passes it, on the eye's
+// side of the floor, a pixel's footprint there how far apart its neighbours' rays are that far along
+struct GridSeen
+{
+  float4 floor;  // rgb its colour, a how much of the pixel it covers: 0 none
+  float  floorT;
+  float4 axis;
+  float  axisT;
+};
+
+GridSeen gridSeen(SelectionPush push, float2 pixel)
+{
+  GridSeen     seen = {};
+  const RayDesc ray = cameraRay(push, pixel);
+  const float3 across = cameraRay(push, pixel + float2(1.0, 0.0)).Direction;
+  const float3 down   = cameraRay(push, pixel + float2(0.0, 1.0)).Direction;
+  const float  rise   = kGridFloor - ray.Origin.y;
+  if(abs(ray.Direction.y) >= kGridGrazing && rise / ray.Direction.y > 0.0)
+  {
+    seen.floorT      = rise / ray.Direction.y;
+    const float3 met = ray.Origin + ray.Direction * seen.floorT;
+    float footprint  = 0.0;
+    for(int n = 0; n < 2; ++n)
+    {
+      const float3 d = n == 0 ? across : down;
+      const float  s = abs(d.y) < kGridGrazing ? -1.0 : rise / d.y;
+      footprint      = max(footprint, s > 0.0 ? length(ray.Origin + d * s - met) : kGridFarFootprint);
+    }
+    seen.floor = gridColor(met.xz, footprint);
+  }
+  const float3 nearest = gridYAxisNearest(ray.Origin, ray.Direction);
+  const bool   eyeSide = ray.Origin.y >= kGridFloor ? nearest.z >= kGridFloor : nearest.z <= kGridFloor;
+  if(nearest.y > 0.0 && eyeSide)
+  {
+    const float footprint = nearest.y * max(length(across - ray.Direction), length(down - ray.Direction));
+    seen.axis             = float4(kGridYColor, gridAxisCover(nearest.x, footprint) * kGridAxisAlpha);
+    seen.axisT            = nearest.y;
+  }
+  return seen;
+}
+
+// `line` laid over the picture's pixel `at`
+void layOver(uint2 at, float4 line)
+{
+  const float4 shown = g_picture[at];
+  g_picture[at]      = float4(lerp(shown.rgb, line.rgb, line.w), shown.a);
+}
+
+// The ground grid over the picture, where no surface that stops a ray stands in front of it
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void grid(uint3 id: SV_DispatchThreadID)
+{
+  const SelectionPush push = g_push;
+  if(any(id.xy >= push.size))
+    return;
+  const float2   pixel = float2(id.xy) + 0.5;
+  const GridSeen seen  = gridSeen(push, pixel);
+  RayDesc        ray   = cameraRay(push, pixel);
+  if(seen.floor.w > 0.0)
+  {
+    ray.TMax = seen.floorT;
+    if(!nearestSeen(push, ray).hit)
+      layOver(id.xy, seen.floor);
+  }
+  if(seen.axis.w > 0.0)
+  {
+    ray.TMax = seen.axisT;
+    if(!nearestSeen(push, ray).hit)
+      layOver(id.xy, seen.axis);
+  }
+}
+
+// The ground grid over the empty stage: nothing to stand in front of it
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void gridOpen(uint3 id: SV_DispatchThreadID)
+{
+  const SelectionPush push = g_push;
+  if(any(id.xy >= push.size))
+    return;
+  const GridSeen seen = gridSeen(push, float2(id.xy) + 0.5);
+  if(seen.floor.w > 0.0)
+    layOver(id.xy, seen.floor);
+  if(seen.axis.w > 0.0)
+    layOver(id.xy, seen.axis);
 }
 
 // The outline of `push.selected` over the picture: each group reads its tile of the ids once, then

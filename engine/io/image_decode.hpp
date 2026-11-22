@@ -29,6 +29,8 @@ constexpr uint32_t kFullSize = std::numeric_limits<uint32_t>::max();
 /// start at the largest no wider or taller than `maxSize` (or its smallest): a larger one's are made
 /// from the decoded pixels and dropped, those pixels never copied.
 [[nodiscard]] DecodedImage decodeImage(std::span<const std::byte> bytes, bool srgb, uint32_t maxSize = kFullSize);
+/// Whether `bytes` begin as a file decodeImage reads (KTX2, PNG, JPEG, TIFF), by their signature alone
+bool isDecodableImage(std::span<const std::byte> bytes);
 
 /// Gives back the memory this thread keeps for decoding its next image: decodeImage keeps its
 /// decoder's large blocks on the thread that used them (up to a 4K JPEG's), which a thread that ends

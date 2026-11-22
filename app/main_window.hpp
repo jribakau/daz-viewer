@@ -27,11 +27,15 @@ class CameraPanel;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
+class MaterialPanel;
+class ModelExporter;
 class MorphsPanel;
 class PosePanel;
 class RenderPanel;
 class ScenePanel;
 class Sidebar;
+class Turntable;
+class ViewportOverlays;
 class ViewportWidget;
 
 /// Figure Viewer's window: the viewport, the menus, the sidebar (Sidebar: the Scene, Light, Camera and
@@ -57,6 +61,15 @@ public:
   void showUnattended();
   /// File › Save Image's: what saves the picture the viewport shows
   ImageSaver& imageSaver() { return *m_imageSaver; }
+  /// File › Export glTF's: what writes the scene, or the selection, as a .glb
+  ModelExporter& modelExporter() { return *m_modelExporter; }
+  /// File › Save Turntable's: what saves the view turned about its target, a frame at a time
+  Turntable& turntable() { return *m_turntable; }
+  /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
+  ViewportOverlays& overlays() { return *m_overlays; }
+  /// Once the scene opened is drawn, exports it whole to `path` (File › Export glTF): an unattended
+  /// run's (--export-glb); the log says what came of it
+  void exportWhenDrawn(const QString& path);
   /// Once the scene opened is drawn, times an edit (timeEdit) and its undo, each drawn, then closes:
   /// what an edit costs, in the log (--time-edit)
   void timeEditOnceDrawn();
@@ -78,6 +91,10 @@ public:
   void addDazAsset(const QString& file, const QString& kindName = "prop");
   /// Shows the Library, an unattended run's too (which hides it), so it indexes the content library
   void showLibrary();
+  /// Once the scene opened is drawn, puts the DAZ material preset at library path `file` on its first DAZ
+  /// figure as the Library does (where it lands), sets a value on its first surface, undoes it, and says in
+  /// the log what each did: what the Material tab does, for an unattended run (--material-preset)
+  void putMaterialPresetWhenDrawn(const QString& file);
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -112,20 +129,24 @@ private:
   QString selectionName() const;
 
   render::Device&                              m_device;
-  ViewportWidget*                              m_viewport    = nullptr;
-  Sidebar*                                     m_sidebar     = nullptr;
-  ScenePanel*                                  m_scenePanel  = nullptr;  // m_sidebar's
-  LightPanel*                                  m_lightPanel  = nullptr;  // m_sidebar's
-  CameraPanel*                                 m_cameraPanel = nullptr;  // m_sidebar's
-  RenderPanel*                                 m_renderPanel = nullptr;  // m_sidebar's
-  LibraryDock*                                 m_library     = nullptr;
+  ViewportWidget*                              m_viewport      = nullptr;
+  Sidebar*                                     m_sidebar       = nullptr;
+  ScenePanel*                                  m_scenePanel    = nullptr;  // m_sidebar's
+  LightPanel*                                  m_lightPanel    = nullptr;  // m_sidebar's
+  CameraPanel*                                 m_cameraPanel   = nullptr;  // m_sidebar's
+  RenderPanel*                                 m_renderPanel   = nullptr;  // m_sidebar's
+  MaterialPanel*                               m_materialPanel = nullptr;  // m_sidebar's
+  LibraryDock*                                 m_library       = nullptr;
   std::unique_ptr<session::Session>            m_session;           // draws with m_viewport
   QAction*                                     m_undo   = nullptr;  // the Edit menu's
   QAction*                                     m_redo   = nullptr;
   QLabel*                                      m_status = nullptr;
   QTimer                                       m_statusTimer;
-  ImageSaver*                                  m_imageSaver      = nullptr;  // a child: File › Save Image
-  bool                                         m_unattended      = false;
+  ImageSaver*                                  m_imageSaver    = nullptr;  // a child: File › Save Image
+  ModelExporter*                               m_modelExporter = nullptr;  // a child: File › Export glTF
+  ViewportOverlays*                            m_overlays      = nullptr;  // a child: the stats, the gizmo, the readout
+  Turntable*                                   m_turntable     = nullptr;  // a child: File › Save Turntable
+  bool                                         m_unattended    = false;
   bool                                         m_reportedFailure = false;  // the viewport's failure() has been shown
   QTimer                                       m_timingTimer;              // timeEditOnceDrawn's
   int                                          m_timingStep = 0;

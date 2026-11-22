@@ -41,7 +41,12 @@ constexpr FileType kFileTypes[] = {
     {io::ImageFileFormat::Exr, "exr", QT_TRANSLATE_NOOP("fv::app::ImageSaver", "OpenEXR image, linear HDR (*.exr)")},
 };
 
-// The picture `capture` holds encoded as `format`, written to `path`: on the writer's thread
+}  // namespace
+
+render::CaptureKind captureKindOf(io::ImageFileFormat format) {
+  return format == io::ImageFileFormat::Exr ? render::CaptureKind::Linear : render::CaptureKind::Developed;
+}
+
 std::string writeCapture(const std::filesystem::path& path, io::ImageFileFormat format, const render::Capture& capture) {
   if(!capture.error.empty())
     return "the picture couldn't be read back: " + capture.error;
@@ -53,7 +58,6 @@ std::string writeCapture(const std::filesystem::path& path, io::ImageFileFormat 
     return encoded.error;
   return io::writeImageFile(path, encoded.bytes);
 }
-}  // namespace
 
 ImageSaver::ImageSaver(QMainWindow& window, render::Viewport& viewport)
     : QObject(&window)
@@ -108,8 +112,7 @@ void ImageSaver::save(const QString& path) {
   if(!m_unattended)
     m_window.statusBar()->showMessage(tr("Saving %1…").arg(QDir::toNativeSeparators(path)));
   // the picture comes back on the render thread, goes on to the writer's, and what came of it to the UI's
-  const render::CaptureKind kind = *format == io::ImageFileFormat::Exr ? render::CaptureKind::Linear : render::CaptureKind::Developed;
-  m_viewport.capture(kind, [this, path, file, fileFormat = *format](render::Capture capture) {
+  m_viewport.capture(captureKindOf(*format), [this, path, file, fileFormat = *format](render::Capture capture) {
     m_writer.post([this, path, file, fileFormat, read = std::move(capture)] {
       const Outcome outcome{.path       = path,
                             .error      = writeCapture(file, fileFormat, read),

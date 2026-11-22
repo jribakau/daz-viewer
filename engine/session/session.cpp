@@ -9,6 +9,7 @@
 #include "engine/io/image_decode.hpp"
 #include "engine/io/scene_file.hpp"
 #include "engine/session/pose_gizmo.hpp"
+#include "engine/session/session_materials.hpp"
 
 #include <nvutils/logger.hpp>
 
@@ -85,7 +86,7 @@ std::shared_ptr<const scene::Model> lightModel(const std::string& name, const sc
 
 // What the DAZ loader is asked for a scene file's DAZ asset: it, what it wears, its presets, its pose and its dials
 daz::AssetRequest requestOf(const io::SceneProp& prop) {
-  daz::AssetRequest request{.asset = prop.asset, .presets = prop.presets, .morphs = prop.morphs};
+  daz::AssetRequest request{.asset = prop.asset, .morphs = prop.morphs, .choices = prop.choices, .edits = prop.materials};
   for(const io::SceneProp::Worn& worn : prop.worn)
     request.worn.push_back({.asset = worn.asset, .color = worn.color});
   // the file's kinds of motion are the DAZ channels', in the same order
@@ -104,11 +105,14 @@ static_assert(int(doc::Prop::Kind::Model) == int(io::SceneProp::Kind::Model)
               && int(doc::Prop::Kind::Light) == int(io::SceneProp::Kind::Light)
               && int(doc::Prop::Kind::Group) == int(io::SceneProp::Kind::Group));
 
-// What reading a prop's model brought: it and its pose (a DAZ figure's, what shapes it again and what
-// it was shaped at), or why it couldn't be read; and what the user should hear of it
+// What reading a prop's model brought: it, its pose and its materials as the file has them (a DAZ
+// figure's, what shapes it again and what it was shaped at; a DAZ asset's, what its materials are made
+// from), or why it couldn't be read; and what the user should hear of it
 struct Read {
   std::shared_ptr<const scene::Model>        model;
   scene::NodePose                            pose;
+  std::shared_ptr<const doc::PropMaterials>  materials;
+  std::shared_ptr<daz::MaterialSource>       source;  // what a DAZ asset's materials are made from
   std::shared_ptr<const daz::EditableFigure> figure;
   std::shared_ptr<const daz::Shape>          shape;
   std::string                                problem;
@@ -130,23 +134,24 @@ bool behind(const doc::Prop& prop) {
   return prop.figure && prop.shaping && prop.model && (!prop.shape || !(prop.shape->values == *prop.shaping));
 }
 
-// Whether two versions draw the same: the same props, each where it stands, as shown, its model and pose
-// the same (a figure's new dials, its model not reshaped yet, draw nothing new)
+// Whether two versions draw the same: the same props, each where it stands, as shown, its model, pose and
+// materials the same (a figure's new dials, its model not reshaped yet, draw nothing new; a material
+// edited does)
 bool drawnAlike(const doc::Scene& a, const doc::Scene& b) {
   if(a.props.size() != b.props.size())
     return false;
   for(size_t i = 0; i < a.props.size(); ++i) {
     const doc::Prop &p = a.props[i], &q = b.props[i];
     if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || !(p.placement == q.placement) || p.model != q.model
-       || p.pose != q.pose || p.settleHair != q.settleHair)
+       || p.pose != q.pose || p.settleHair != q.settleHair || doc::drawnMaterials(p) != doc::drawnMaterials(q))
       return false;
   }
   return true;
 }
 
 // Whether `b` goes on from `a` as a drag goes: the same props, standing in the same parents and shown as
-// they were, but placed elsewhere or a figure reshaped (another model of the same figure). `a` drawn on
-// the way to `b` shows the drag going.
+// they were, but placed elsewhere, a figure reshaped (another model of the same figure) or a material's
+// value moved. `a` drawn on the way to `b` shows the drag going.
 bool onTheWay(const doc::Scene& a, const doc::Scene& b) {
   if(a.props.size() != b.props.size())
     return false;
@@ -160,13 +165,13 @@ bool onTheWay(const doc::Scene& a, const doc::Scene& b) {
   return true;
 }
 
-// A DAZ asset loaded for `prop` of the scene file `fileName`, the file's material edits on it and its
-// notes logged
+// A DAZ asset loaded for `prop` of the scene file `fileName`, the file's presets and material edits on
+// it and its notes logged
 Read takeAsset(std::expected<daz::LoadedAsset, std::string>& loaded, const io::SceneProp& prop, const std::string& fileName) {
   if(!loaded)
     return {.problem = std::format("{}: {}", fileName, loaded.error())};
-  for(std::string& note : io::applyMaterialEdits(loaded->model, prop.materials))
-    loaded->notes.push_back(std::move(note));
+  auto                                      model     = std::make_shared<const scene::Model>(std::move(loaded->model));
+  std::shared_ptr<const doc::PropMaterials> materials = detail::fileMaterials(*model, prop, loaded->notes);
   for(const std::string& note : loaded->notes)
     LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
   // the old app's notice; they stay in its dials, and a save writes them back
@@ -178,22 +183,22 @@ Read takeAsset(std::expected<daz::LoadedAsset, std::string>& loaded, const io::S
       "Session: %s: read in %.0f ms, subdivided and its hair drawn in %.0f ms, shaped and fitted in %.0f ms; its images "
       "decoded beside them in %.0f ms, %.0f ms longer\n",
       prop.name.c_str(), steps.read, steps.drawn, steps.shaped, steps.images, steps.waited);
-  return {.model  = std::make_shared<const scene::Model>(std::move(loaded->model)),
-          .pose   = std::move(loaded->pose),
-          .figure = std::move(loaded->figure),
-          .shape  = std::move(loaded->shape),
-          .notice = std::move(notice)};
+  return {.model     = std::move(model),
+          .pose      = std::move(loaded->pose),
+          .materials = std::move(materials),
+          .source    = std::move(loaded->materials),
+          .figure    = std::move(loaded->figure),
+          .shape     = std::move(loaded->shape),
+          .notice    = std::move(notice)};
 }
 
-// `model` with the material edits of `prop`: a copy of it the other props of its file share, where the
-// file edits its materials
-std::shared_ptr<const scene::Model> withEdits(std::shared_ptr<const scene::Model> model, const io::SceneProp& prop) {
-  if(prop.materials.empty())
-    return model;
-  auto edited = std::make_shared<scene::Model>(*model);
-  for(const std::string& note : io::applyMaterialEdits(*edited, prop.materials))
+// A model file's materials as `prop` of a scene file has them, what it edits that isn't there logged
+std::shared_ptr<const doc::PropMaterials> modelMaterials(const scene::Model& model, const io::SceneProp& prop) {
+  std::vector<std::string>                  notes;
+  std::shared_ptr<const doc::PropMaterials> materials = detail::fileMaterials(model, prop, notes);
+  for(const std::string& note : notes)
     LOGW("Session: %s: %s\n", prop.name.c_str(), note.c_str());
-  return edited;
+  return materials;
 }
 }  // namespace
 
@@ -215,6 +220,7 @@ Session::Session(Display& display, ToUi toUi)
   m_loader.post([] { core::lowerThisThreadsPriority(); });
   m_imageLoader.post([] { core::lowerThisThreadsPriority(); });
   m_shaper.post([] { core::lowerThisThreadsPriority(); });
+  m_restyler.post([] { core::lowerThisThreadsPriority(); });
   frameScene();
 }
 
@@ -317,6 +323,10 @@ void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
   m_saved     = m_doc.scene;
   ++m_jumps;
   m_history.clear();
+  // the document before is gone: its restyles stop, and what its figures' materials were made from goes
+  m_restyleStop.request_stop();
+  m_restyleStop = std::stop_source();
+  pruneMaterialSources();
   m_file         = std::move(file);
   m_stageEdited  = false;
   m_frameOnDraw  = !std::exchange(m_keepNextView, false);  // a scene file's view holds
@@ -398,20 +408,25 @@ void Session::pickAt(glm::vec2 at) {
       const bool met = pick.hit && hasProp(pick.prop);
       if(met && m_posing && pickBone(pick))
         return;
-      select(met ? pick.prop : 0, met ? std::optional(pick.node) : std::nullopt);
+      ++m_picks;
+      const bool again = (met ? pick.prop : 0) == m_selected && (met ? std::optional(pick.part) : std::nullopt) == m_selectedPart;
+      select(met ? pick.prop : 0, met ? std::optional(pick.node) : std::nullopt, met ? std::optional(pick.part) : std::nullopt);
+      if(again)
+        documentChanged();  // what was selected, met again: what shows it looks again
     });
   });
 }
 
-void Session::select(uint32_t prop, std::optional<uint32_t> node) {
+void Session::select(uint32_t prop, std::optional<uint32_t> node, std::optional<uint32_t> part) {
   ++m_selectionAsked;  // a bone's pick still on its way is older than this: it no longer lands
-  if(prop == m_selected && node == m_selectedNode)
+  if(prop == m_selected && node == m_selectedNode && part == m_selectedPart)
     return;
   const bool outlined = prop != m_selected;
   if(outlined)
     m_selectedBone.reset();  // another figure's, or none
   m_selected     = prop;
   m_selectedNode = node;
+  m_selectedPart = part;
   if(outlined)
     m_display.setSelection(prop);
   if(m_selectionListener)
@@ -442,7 +457,7 @@ void Session::startDraw() {
     for(const doc::Prop& prop : version->props)
       if(prop.model && doc::drawn(*version, prop))
         scene::flatten(*prop.model, prop.pose, doc::toWorld(*version, prop), *flattened,
-                       {.settleStrands = prop.settleHair, .prop = prop.id});
+                       {.settleStrands = prop.settleHair, .prop = prop.id, .materials = doc::drawnMaterials(prop)});
     const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
     const double        flattenMs = msSince(started);
     m_toUi([this, version, flattened, bounds, flattenMs, since, jumps] {
@@ -550,7 +565,8 @@ void Session::readUnread() {
       else {
         for(const std::string& note : imported.notes)
           LOGW("Session: %s: %s\n", prop.file.filename().string().c_str(), note.c_str());
-        read.model = withEdits(std::make_shared<const scene::Model>(std::move(imported.model)), prop);
+        read.model     = std::make_shared<const scene::Model>(std::move(imported.model));
+        read.materials = modelMaterials(*read.model, prop);
       }
       core::throwIfStopped(stop);
       toUiUnlessStopped(stop, [this, id, read = std::move(read)]() mutable {
@@ -565,7 +581,10 @@ void Session::readUnread() {
           updateLoading();
           return;
         }
-        takeModel(id, std::move(read.model), std::move(read.pose), std::move(read.figure), std::move(read.shape));
+        if(read.source)
+          keepMaterialSource(id, read.model, read.figure, std::move(read.source));
+        takeModel(id, std::move(read.model), std::move(read.pose), std::move(read.materials), std::move(read.figure),
+                  std::move(read.shape));
       });
     });
   }
@@ -574,6 +593,7 @@ void Session::readUnread() {
 void Session::takeModel(uint32_t                                   id,
                         std::shared_ptr<const scene::Model>        model,
                         scene::NodePose                            pose,
+                        std::shared_ptr<const doc::PropMaterials>  materials,
                         std::shared_ptr<const daz::EditableFigure> figure,
                         std::shared_ptr<const daz::Shape>          shape) {
   doc::Prop figured;  // its figure's, the same in every version
@@ -590,6 +610,7 @@ void Session::takeModel(uint32_t                                   id,
       doc::Prop with = *prop;
       with.model     = model;
       with.pose      = pose;
+      with.materials = materials;
       with.figure    = figured.figure;
       with.shaping   = figured.shaping;
       with.shape     = figured.shape;
@@ -670,8 +691,9 @@ void Session::openSceneFile(const std::filesystem::path& path) {
     std::map<std::filesystem::path, std::shared_ptr<const scene::Model>> models;
     std::vector<doc::Prop>                                               props;
     std::vector<std::shared_ptr<const Unread>>                           unread(file.props.size());  // the hidden ones
-    std::vector<std::string>                                             problems, notices;
-    size_t                                                               nextAsset = 0;
+    std::vector<std::shared_ptr<daz::MaterialSource>> sources(file.props.size());  // what the DAZ assets' materials are made from
+    std::vector<std::string> problems, notices;
+    size_t                   nextAsset = 0;
     for(size_t i = 0; i < file.props.size(); ++i) {
       const io::SceneProp& prop = file.props[i];
       doc::Prop&           out  = props.emplace_back(doc::Prop{.kind       = doc::Prop::Kind(prop.kind),
@@ -700,8 +722,10 @@ void Session::openSceneFile(const std::filesystem::path& path) {
           problems.push_back(std::move(loaded.problem));
         if(!loaded.notice.empty())
           notices.push_back(std::move(loaded.notice));
-        out.model = std::move(loaded.model);
-        out.pose  = std::move(loaded.pose);
+        out.model     = std::move(loaded.model);
+        out.pose      = std::move(loaded.pose);
+        out.materials = std::move(loaded.materials);
+        sources[i]    = std::move(loaded.source);
         takeFigure(out, std::move(loaded.figure), std::move(loaded.shape));
       } else if(prop.kind == io::SceneProp::Kind::Model) {
         if(prop.file.empty()) {
@@ -719,12 +743,14 @@ void Session::openSceneFile(const std::filesystem::path& path) {
             LOGW("Session: %s: %s\n", prop.file.filename().string().c_str(), note.c_str());
           model = std::make_shared<const scene::Model>(std::move(imported.model));
         }
-        out.model = withEdits(model, prop);  // its own materials where the file edits them
+        out.model     = model;  // shared by the props of its file, each with its own edits
+        out.materials = modelMaterials(*model, prop);
       }
     }
     const double importMs = msSince(started);
     toUiUnlessStopped(stop, [this, path, file = std::move(file), props = std::move(props), unread = std::move(unread),
-                             problems = std::move(problems), notices = std::move(notices), importMs]() mutable {
+                             sources = std::move(sources), problems = std::move(problems), notices = std::move(notices),
+                             importMs]() mutable {
       --m_importsUnderWay;
       for(std::string& problem : problems) {
         LOGW("Session: %s\n", problem.c_str());
@@ -756,6 +782,8 @@ void Session::openSceneFile(const std::filesystem::path& path) {
           prop.parent = parent->second;
         if(unread[i])
           m_unread.emplace(prop.id, std::move(unread[i]));
+        if(sources[i] && prop.model)
+          keepMaterialSource(prop.id, prop.model, prop.figure, std::move(sources[i]));
         scene->props.push_back(std::move(prop));
       }
       m_info.importMs = importMs;
@@ -795,7 +823,8 @@ void Session::addDazAsset(const std::string& file, const std::string& kindName) 
       LOGW("Session: %s: %s\n", name.c_str(), note.c_str());
     auto model = std::make_shared<const scene::Model>(std::move(loaded->model));
     toUiUnlessStopped(stop, [this, file, kindName, name, model, pose = std::move(loaded->pose),
-                             figure = std::move(loaded->figure), shape = std::move(loaded->shape), importMs, keepView]() mutable {
+                             figure = std::move(loaded->figure), shape = std::move(loaded->shape),
+                             source = std::move(loaded->materials), importMs, keepView]() mutable {
       --m_importsUnderWay;
       m_info.importMs = importMs;
       // added to a scene, the view stays; to none, it is framed once drawn
@@ -803,8 +832,11 @@ void Session::addDazAsset(const std::string& file, const std::string& kindName) 
         m_frameOnDraw = true;
       // a new version, an undo step: what was there, shared, and the asset after it, saved by its
       // library path as a scene file's DAZ prop is
-      auto scene = std::make_shared<doc::Scene>(*m_doc.scene);
-      scene->props.push_back({.id       = m_nextPropId++,
+      auto           scene = std::make_shared<doc::Scene>(*m_doc.scene);
+      const uint32_t id    = m_nextPropId++;
+      if(source)
+        keepMaterialSource(id, model, figure, std::move(source));
+      scene->props.push_back({.id       = id,
                               .kind     = doc::Prop::Kind::Daz,
                               .kindName = kindName,
                               .name     = name,
@@ -835,6 +867,8 @@ void Session::takeSceneFile(const io::SceneFile& read, File& file) {
   m_display.setStage(m_doc.stage);
   if(m_stageListener)
     m_stageListener();
+  if(read.view && m_viewListener)
+    m_viewListener();
 }
 
 std::string Session::documentName() const {
@@ -883,6 +917,7 @@ std::string Session::save(const std::filesystem::path& path) {
                       .transform = prop.placement,
                       .file      = prop.kind == doc::Prop::Kind::Daz ? std::filesystem::path() : prop.source,
                       .asset     = prop.kind == doc::Prop::Kind::Daz ? libraryPathOf(prop.source) : std::string()});
+    detail::saveMaterials(prop, saved);
     // a figure's dials as the old app saved them, those off where its file stands them, and those it
     // hasn't as they came (a product not installed here); its bones' channels the scene or a shape
     // preset set, as its pose. Each over the record's only where it changed since it was opened or saved.
@@ -1210,6 +1245,11 @@ void Session::dolly(float steps) {
   viewMoved();
 }
 
+void Session::setView(const scene::CameraView& view) {
+  m_camera.setView(view);
+  viewMoved();
+}
+
 void Session::frameScene() {
   m_keepNextView = false;  // framed on purpose: a view set before no longer holds the next scene
   if(!(m_viewSize.x > 0.0f && m_viewSize.y > 0.0f)) {
@@ -1330,6 +1370,8 @@ void Session::setLens(const scene::Lens& lens) {
 void Session::viewMoved() {
   m_doc.stage.view = m_camera.view();
   m_display.setStage(m_doc.stage);
+  if(m_viewListener)
+    m_viewListener();
 }
 
 }  // namespace fv::session

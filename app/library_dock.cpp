@@ -165,7 +165,7 @@ LibraryDock::LibraryDock(QMainWindow* window, AddToScene addToScene)
   connect(m_byProduct, &QToolButton::toggled, this, [this] { refresh(); });
   connect(m_rescan, &QToolButton::clicked, this, [this] { startIndex(); });
   connect(m_kindList, &QListWidget::currentRowChanged, this, [this](int row) {
-    m_kinds = row <= kAllRow ? library::kAllKinds : library::kindBit(library::Kind(row - 1));
+    m_kinds = row <= kAllRow ? library::kAllKinds : library::kindBit(library::Kind(row - kAllRow - 1));
     refresh();
   });
   connect(back, &QToolButton::clicked, this, [this] { closeProduct(); });
@@ -363,16 +363,30 @@ uint32_t LibraryDock::selectedFile() const {
   return model->at(card.row());
 }
 
+void LibraryDock::showMaterials(const QString& text) {
+  show();
+  raise();
+  m_kindList->setCurrentRow(kAllRow + 1 + int(library::Kind::Material));  // each kind's row after All's
+  m_search->setText(text);
+}
+
 void LibraryDock::showSelection() {
   const uint32_t selected = selectedFile();
   if(selected == library::kNoProduct) {
     m_add->setEnabled(false);
+    m_add->setText(tr("Add to scene"));
     m_add->setToolTip(tr("Select a figure, a prop, a set or a light preset to add it to the scene"));
     return;
   }
-  const library::File& file  = m_index->files[selected];
-  const bool           adds  = library::addsToScene(file.kind);
-  const bool           shape = goesOnFigure(file.kind);  // put on the selected figure
+  const library::File& file = m_index->files[selected];
+  if(putsOn(file.kind)) {
+    m_add->setEnabled(true);
+    m_add->setText(tr("Put on"));
+    m_add->setToolTip(tr("Put %1 on the figure selected, where the Material tab asks (or double-click it)").arg(textOf(file.name)));
+    return;
+  }
+  const bool adds  = library::addsToScene(file.kind);
+  const bool shape = goesOnFigure(file.kind);  // put on the selected figure
   m_add->setEnabled(adds || shape);
   m_add->setText(shape ? tr("Put on figure") : tr("Add to scene"));
   m_add->setToolTip(adds  ? tr("Add %1 to the scene, at its middle (or double-click it)").arg(textOf(file.name)) :
@@ -402,8 +416,11 @@ void LibraryDock::cardMenu(QListView* view, const QPoint& at) {
   } else {
     const library::File& file  = m_index->files[model->at(card.row())];
     const bool           shape = goesOnFigure(file.kind);
-    QAction* adder = menu.addAction(shape ? tr("Put on figure") : tr("Add to scene"), this, [this] { addSelected(); });
-    adder->setEnabled(library::addsToScene(file.kind) || shape);
+    QAction*             adder = menu.addAction(putsOn(file.kind) ? tr("Put on") :
+                                                shape             ? tr("Put on figure") :
+                                                                    tr("Add to scene"),
+                                                this, [this] { addSelected(); });
+    adder->setEnabled(library::addsToScene(file.kind) || shape || putsOn(file.kind));
     if(m_product == library::kNoProduct && file.product != library::kNoProduct)
       menu.addAction(tr("Open its product"), this, [this, product = file.product] { openProduct(product); });
   }
@@ -418,8 +435,12 @@ void LibraryDock::addSelected() {
   const uint32_t selected = selectedFile();
   if(selected == library::kNoProduct)
     return;
-  const library::File& file  = m_index->files[selected];
-  const bool           shape = goesOnFigure(file.kind);
+  const library::File& file = m_index->files[selected];
+  if(putsOn(file.kind)) {
+    m_status->setText(m_putOn(file));
+    return;
+  }
+  const bool shape = goesOnFigure(file.kind);
   if(!library::addsToScene(file.kind) && !shape) {
     m_status->setText(
         tr("%1 is %2: it goes on a figure, which the Library can't do yet").arg(textOf(file.name), kindText(file.kind).toLower()));

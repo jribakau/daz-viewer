@@ -2,6 +2,7 @@
 
 #include "engine/render/develop_pass.hpp"
 #include "engine/render/environment.hpp"
+#include "engine/render/frame_profiler.hpp"
 #include "engine/render/gpu_scene.hpp"
 #include "engine/render/gpu_timer.hpp"
 #include "engine/render/path_trace_pass.hpp"
@@ -133,14 +134,20 @@ public:
   void pick(glm::vec2 at, SelectionPass::Done done) { m_selection.request(at, std::move(done)); }
   /// Outlines `prop` (scene::Placement::prop) from the next frame on; 0 none
   void select(uint32_t prop) { m_selection.select(prop); }
-  /// Draws `gizmo` over the picture from the next frame on, as the outline is drawn (GizmoPass)
+  /// Draws `gizmo` over the picture from the next frame on, after the outline (GizmoPass)
   void setGizmo(scene::Gizmo gizmo) { m_gizmo.set(std::move(gizmo)); }
-  /// Records the picks asked for, and the selection's outline over the picture record() returned, which
-  /// it leaves as record() did: after the caller has copied what a capture takes of the picture, so a
-  /// saved picture has no outline
+  /// Draws the ground grid over the picture from the next frame on, on the scene's floor, or not
+  void showGrid(bool shown) { m_selection.showGrid(shown); }
+  /// Records the picks asked for, and the ground grid, the selection's outline and the gizmo over the
+  /// picture record() returned, which it leaves as record() did: after the caller has copied what a
+  /// capture takes of the picture, so a saved picture has none of them
   void recordSelection(VkCommandBuffer cmd);
   /// The frame recorded last is submitted, done when the frame timeline reaches `signal`: its picks'
   void submitted(uint64_t signal) { m_selection.submitted(signal); }
+  /// What each stretch of a frame takes (the stats overlay's): the caller begins and ends each frame
+  /// round what it records, the renderer times its passes inside
+  FrameProfiler&       profiler() { return m_profiler; }
+  const FrameProfiler& profiler() const { return m_profiler; }
 
 private:
   /// Makes the light and the picture `extent`'s size, when they aren't
@@ -266,6 +273,7 @@ private:
   DevelopedFrame m_developed;  ///< the last picture's sources (developed)
   SelectionPass  m_selection;  ///< picks, and the selection's outline over the picture
   GizmoPass      m_gizmo;      ///< a posed bone's handles over the picture, after the outline
+  FrameProfiler  m_profiler;   ///< each stretch of a frame's time
 };
 
 }  // namespace fv::render

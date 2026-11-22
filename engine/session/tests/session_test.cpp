@@ -501,10 +501,14 @@ TEST(Session, AScenesModelsAreItsPropsWhereItPutsThem) {
   EXPECT_EQ(glm::vec3(fv::doc::toWorld(scene, props[5])[3]), glm::vec3(1, 0, 0));
   EXPECT_NEAR(glm::distance(glm::vec3(fv::doc::toWorld(scene, props[1])[3]), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
   EXPECT_EQ(props[1].placement.translation, glm::vec3(0, 0, 2));  // in its parent
-  // its material as the file edits it (the importer's own for a mesh that names none)
-  ASSERT_EQ(props[1].model->materials.size(), 1u);
-  EXPECT_EQ(props[1].model->materials[0].baseColor, glm::vec4(0, 0, 1, 1));
-  EXPECT_FLOAT_EQ(props[1].model->materials[0].roughness, 0.25f);
+  // its material as the file edits it (the importer's own for a mesh that names none), over the
+  // model's own, which stays as it was read
+  const auto drawn = fv::doc::materialsOf(props[1]);
+  ASSERT_EQ(drawn.size(), 1u);
+  EXPECT_EQ(drawn[0].baseColor, glm::vec4(0, 0, 1, 1));
+  EXPECT_FLOAT_EQ(drawn[0].roughness, 0.25f);
+  EXPECT_NE(props[1].model->materials[0].baseColor, glm::vec4(0, 0, 1, 1));
+  EXPECT_EQ(fv::doc::editsOf(props[1], 0).number(fv::scene::edit::kRoughness), 0.25f);
   // the lost model, and the figure with no content library to read it from
   const std::vector<std::string> errors = session.takeErrors();
   ASSERT_EQ(errors.size(), 2u);

@@ -1,11 +1,14 @@
 #pragma once
 
 #include "engine/core/worker.hpp"
+#include "engine/io/image_write.hpp"
+#include "engine/render/readback.hpp"
 
 #include <QObject>
 #include <QString>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 class QMainWindow;
@@ -15,6 +18,13 @@ class Viewport;
 }
 
 namespace fv::app {
+
+/// How a picture saved as `format` is read back: the developed picture for a PNG or a JPEG, the light
+/// it was developed from for an EXR
+render::CaptureKind captureKindOf(io::ImageFileFormat format);
+/// The picture `capture` holds encoded as `format` and written to `path`: on a writer's thread
+/// @return what went wrong, for the user; empty once it is written
+std::string writeCapture(const std::filesystem::path& path, io::ImageFileFormat format, const render::Capture& capture);
 
 /// File › Save Image: the picture the viewport shows, as a PNG or a JPEG (as shown: tone mapped, the look
 /// applied, 8-bit sRGB) or an OpenEXR (the light it was developed from, exposed and white balanced, in

@@ -77,7 +77,7 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
 
 void ViewportWidget::pick(glm::vec2 at, std::function<void(Pick)> done) {
   m_viewport.pick(at, [done = std::move(done)](render::Pick pick) {
-    done({.hit = pick.hit, .prop = pick.prop, .node = pick.node, .position = pick.position, .held = pick.held});
+    done({.hit = pick.hit, .prop = pick.prop, .node = pick.node, .part = pick.part, .position = pick.position, .held = pick.held});
   });
 }
 
@@ -142,7 +142,9 @@ void ViewportWidget::mouseReleaseEvent(QMouseEvent* event) {
     return;
   }
   const glm::vec2 at(float(event->position().x()), float(event->position().y()));
-  if(m_left.release(at) && m_session && width() > 0 && height() > 0)
+  if(!m_left.release(at) || (m_clickTaker && m_clickTaker(event->position())))
+    return;
+  if(m_session && width() > 0 && height() > 0)
     m_session->pickAt(at / glm::vec2(float(width()), float(height())));
 }
 

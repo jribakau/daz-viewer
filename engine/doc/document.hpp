@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/doc/materials.hpp"
 #include "engine/scene/model.hpp"
 #include "engine/scene/stage.hpp"
 #include "engine/scene/transform.hpp"
@@ -57,6 +58,9 @@ struct Prop {
   std::shared_ptr<const daz::EditableFigure> figure;
   std::shared_ptr<const daz::ShapeValues>    shaping;
   std::shared_ptr<const daz::Shape>          shape;
+  /// What the user made of its materials (the Material tab's edits, a DAZ figure's presets chosen),
+  /// shared by every version that has it; none: its model's own
+  std::shared_ptr<const PropMaterials> materials;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an

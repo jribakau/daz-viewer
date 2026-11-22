@@ -180,3 +180,19 @@ TEST(Selection, ASquaresOutlineRingsItAndLeavesItAndTheRestAlone) {
   EXPECT_EQ(at(3, 3), 1.0f);  // its corners rounded: the diagonal's first pixel whole,
   EXPECT_LT(at(2, 2), 1.0f);  // the second fading
 }
+
+TEST(Selection, APickMeetsTheGroundWhereThePathTracerDrawsIt) {
+  // looking down at 45 degrees from 2 m up, a square view: its centre's ray meets the floor 2 m ahead
+  const fv::scene::CameraView view{.eye = {0, 2, 2}, .target = {0, 0, 0}};
+  const fv::scene::RayFrame   frame  = fv::scene::rayFrame(view, {}, 101, 101);
+  const glm::uvec2            centre = pickPixel({0.5f, 0.5f}, 101, 101);
+  const auto                  met    = fv::render::groundMet(frame, centre, 101, 101, glm::vec4(0, 0, 0, 0));
+  ASSERT_TRUE(met);
+  expectNear(glm::vec3(*met), glm::vec3(0, 0, 0), 1e-4f);
+  EXPECT_NEAR(met->w, 2.0f * std::sqrt(2.0f), 1e-4f);
+  // past its fade disk's rim, or from below it, or looking up: none
+  EXPECT_FALSE(fv::render::groundMet(frame, centre, 101, 101, glm::vec4(0, 5, 5, 1)));
+  EXPECT_FALSE(fv::render::groundMet(frame, centre, 101, 101, glm::vec4(3, 0, 0, 0)));
+  const fv::scene::RayFrame up = fv::scene::rayFrame({.eye = {0, 2, 2}, .target = {0, 4, 0}}, {}, 101, 101);
+  EXPECT_FALSE(fv::render::groundMet(up, centre, 101, 101, glm::vec4(0, 0, 0, 0)));
+}

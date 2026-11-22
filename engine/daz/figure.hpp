@@ -2,6 +2,7 @@
 
 #include "engine/daz/editable.hpp"
 #include "engine/daz/library.hpp"
+#include "engine/daz/restyle.hpp"
 #include "engine/daz/rig.hpp"
 #include "engine/scene/model.hpp"
 
@@ -44,6 +45,9 @@ struct LoadedAsset {
   /// made at (its dials as a scene file names them, its pose); none for an asset with no figure
   std::shared_ptr<const EditableFigure> figure;
   std::shared_ptr<const Shape>          shape;
+  /// What its materials are made from, to make them again with other presets without reading it
+  /// again (restyle)
+  std::shared_ptr<MaterialSource> materials;
 
   /// How long its loading's steps took, milliseconds: what a slow scene's log says it went on
   struct Steps {
@@ -70,6 +74,11 @@ struct AssetRequest {
   std::vector<PoseValue>   pose;     ///< its bones' channels where the scene sets them, over the file's
   /// Its dials the scene sets (an expression), by id, name or file stem, over the file's
   std::vector<std::pair<std::string, float>> morphs;
+  /// The presets chosen for it (a scene file's), over those (applyChoices)
+  scene::MaterialChoices choices;
+  /// A scene file's material edits, by its materials' keys (scene::materialKeys): the maps they swap are
+  /// lowered with them (the rest are the document's to lay over)
+  std::vector<std::pair<std::string, scene::MaterialEdits>> edits;
 };
 
 /// Where DAZ's own materials for Genesis 9's brows are (Character Addon Loader.dse puts them on what
@@ -83,7 +92,8 @@ constexpr std::string_view kFiberBrows    = "G9EyebrowFibers";
 /// that group, and the images they read, decoded beside each other. Material presets go over the
 /// materials as DAZ Studio puts them on (applyPreset()): a brow's own (DAZ's for its style), then
 /// those a character's post-load script names for each add-on it wears (Genesis 9's eyes, mouth,
-/// lashes), each item's colour, then the request's presets.
+/// lashes), each item's colour, then the request's presets, then its choices and the maps its edits
+/// swap (applyChoices).
 ///
 /// Every node of the asset's scene is a node of the model's, under its scene parent, at its
 /// definition's joint and moved by its channels: a set's props, groups, lights and cameras, each

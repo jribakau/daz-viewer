@@ -1,5 +1,7 @@
 #include "engine/daz/light.hpp"
 
+#include "engine/daz/library.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -27,6 +29,7 @@ constexpr std::string_view kSpread       = "Spread Angle";
 constexpr std::string_view kSoftness     = "Shadow Softness";
 constexpr std::string_view kIllumination = "Illumination";
 constexpr std::string_view kVisible      = "Visible";
+constexpr std::string_view kProfile      = "Light Profile";  // a file channel: an IES photometric web
 // Light Geometry's values: a point, then Iray's area lights
 enum class Geometry : int { Point = 0, Rectangle = 1, Disc = 2, Sphere = 3, Cylinder = 4 };
 // Illumination's value for a light that lights nothing
@@ -57,8 +60,9 @@ std::optional<glm::dvec3> valueOf(Element value) {
 // A light's channels, each source's over the last's: its extra blocks' (by id), and the top-level
 // fields DSON gives a light (on, color), under the ids of the channels they stand for
 struct LightChannels {
-  std::map<std::string, glm::dvec3, std::less<>> values;
-  std::string                                    kind;  // "point", "spot" or "directional", by the field it has
+  std::map<std::string, glm::dvec3, std::less<>>  values;
+  std::map<std::string, std::string, std::less<>> files;  // a file channel's library path, by id; empty: none
+  std::string                                     kind;   // "point", "spot" or "directional", by the field it has
 
   void take(Element source) {
     for(const std::string_view field : {"point", "spot", "directional"})
@@ -83,7 +87,10 @@ struct LightChannels {
         if(!channel)
           continue;
         const auto value = member(*channel, "current_value") ? member(*channel, "current_value") : member(*channel, "value");
-        if(const auto read = value ? valueOf(*value) : std::nullopt)
+        std::string_view file;
+        if(value && textOf(*channel, "type") == "file" && value->get_string().get(file) == simdjson::SUCCESS)
+          files[std::string(textOf(*channel, "id"))] = std::string(file);
+        else if(const auto read = value ? valueOf(*value) : std::nullopt)
           values[std::string(textOf(*channel, "id"))] = *read;
       }
     }
@@ -95,6 +102,16 @@ struct LightChannels {
   std::optional<glm::dvec3> color(std::string_view id) const {
     const auto found = values.find(id);
     return found == values.end() ? std::nullopt : std::optional<glm::dvec3>(found->second);
+  }
+  // a file channel's library path, decoded, without its leading slash; empty for none
+  std::string file(std::string_view id) const {
+    const auto found = files.find(id);
+    if(found == files.end())
+      return {};
+    std::string path = decodeUri(found->second);
+    std::ranges::replace(path, '\\', '/');
+    const size_t start = path.find_first_not_of('/');
+    return start == std::string::npos ? std::string() : path.substr(start);
   }
 };
 
@@ -119,7 +136,7 @@ glm::vec3 blackbody(float kelvin) {
           float(std::max(0.0, 0.0557 * x - 0.2040 + 1.0570 * z))};
 }
 
-std::expected<scene::Light, std::string> readLight(std::span<const Element> sources) {
+std::expected<scene::Light, std::string> readLight(std::span<const Element> sources, const LightProfileReader& profiles) {
   LightChannels channels;
   for(const Element source : sources)
     channels.take(source);
@@ -173,6 +190,12 @@ std::expected<scene::Light, std::string> readLight(std::span<const Element> sour
       break;
     default:
       light.size = float(std::max(channels.number(kSoftness).value_or(0.0), 0.0) / kCentimetresPerMetre);
+      // a point's photometric web: its flux spread as the web has it, its peak the light's intensity
+      if(const std::string file = channels.file(kProfile); !file.empty() && profiles)
+        if(auto profile = profiles(file); profile && profile->solidAngle() > 0.0f) {
+          candela       = lumens / double(profile->solidAngle());
+          light.profile = std::move(profile);
+        }
       break;
   }
   light.intensity = float(candela * kScenePerNit);

@@ -620,6 +620,7 @@ TEST(GltfImport, ItsLightsStandAtTheirNodesWithTheirSizesAndItsEmissionComesInWi
   ASSERT_TRUE(result.ok()) << result.error;
   const auto& model = result.model;
   EXPECT_EQ(model.materials[0].emissive, glm::vec3(4, 2, 1));
+  EXPECT_FLOAT_EQ(model.materials[0].emissiveStrength, 4.0f);  // the Material tab's power
   ASSERT_EQ(model.lights.size(), 3u);
   using Type       = fv::scene::Light::Type;
   const auto& spot = model.lights[0];
@@ -639,6 +640,56 @@ TEST(GltfImport, ItsLightsStandAtTheirNodesWithTheirSizesAndItsEmissionComesInWi
   fv::scene::flatten(model, {}, glm::mat4(1.0f), drawn);
   ASSERT_EQ(drawn.lights.size(), 3u);
   EXPECT_EQ(drawn.lights[0].position, glm::vec3(0, 2, 0));
+}
+
+TEST(GltfImport, AnIesLightIsAPointShapedByItsProfileInPlaceOfTheNodesKhrLight) {
+  const auto        folder = testFolder("lights_ies");
+  std::vector<char> bin;
+  append<float>(bin, {0, 0, 0, 1, 0, 0, 0, 1, 0});
+  std::ofstream(folder / "lit.bin", std::ios::binary).write(bin.data(), std::streamsize(bin.size()));
+  // a web lighting straight down and half as much sideways, nothing up; and one of no light at all
+  write(folder / "down.ies", "IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 3 1 1 2 0 0 0\n1 1 10\n0 90 180\n0\n100 50 0\n");
+  write(folder / "dark.ies", "IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 3 1 1 2 0 0 0\n1 1 10\n0 90 180\n0\n0 0 0\n");
+  write(folder / "lit.gltf", R"({
+  "asset": {"version": "2.0"},
+  "extensionsUsed": ["KHR_lights_punctual", "EXT_lights_ies"],
+  "extensions": {"KHR_lights_punctual": {"lights": [{"type": "spot", "intensity": 20, "spot": {"outerConeAngle": 0.5}}]},
+                 "EXT_lights_ies": {"lights": [{"uri": "down.ies"}, {"uri": "missing.ies"}, {"uri": "dark.ies"}]}},
+  "buffers": [{"uri": "lit.bin", "byteLength": 36}],
+  "bufferViews": [{"buffer": 0, "byteLength": 36}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+  "nodes": [{"mesh": 0},
+            {"extensions": {"KHR_lights_punctual": {"light": 0}, "EXT_lights_ies": {"light": 0, "multiplier": 300, "color": [1, 0.8, 0.6]}}},
+            {"extensions": {"KHR_lights_punctual": {"light": 0}, "EXT_lights_ies": {"light": 1, "multiplier": 40}}},
+            {"extensions": {"KHR_lights_punctual": {"light": 0}, "EXT_lights_ies": {"light": 2, "multiplier": 40}}}],
+  "scenes": [{"nodes": [0, 1, 2, 3]}]
+})");
+  const auto result = importGltf(folder / "lit.gltf");
+  ASSERT_TRUE(result.ok()) << result.error;
+  const auto& lights = result.model.lights;
+  ASSERT_EQ(lights.size(), 2u);  // the dark web's lamp gives none
+  using Type        = fv::scene::Light::Type;
+  const auto& shown = lights[0].light;
+  EXPECT_EQ(shown.type, Type::Point);
+  EXPECT_FLOAT_EQ(shown.intensity, 300.0f);  // its peak's candela
+  EXPECT_EQ(shown.color, glm::vec3(1, 0.8f, 0.6f));
+  ASSERT_TRUE(shown.profile);
+  EXPECT_EQ(shown.profile->name, "down.ies");
+  EXPECT_FLOAT_EQ(shown.profile->samples[0], 1.0f);
+  EXPECT_NEAR(shown.profile->samples[90], 0.5f, 1e-6f);
+  EXPECT_FLOAT_EQ(shown.profile->samples[180], 0.0f);
+  // a profile that can't be read leaves its light shining evenly at its multiplier, as the old renderer's
+  // did, the node's KHR light still unused; and says so, as it says the dark one is dark
+  EXPECT_EQ(lights[1].light.type, Type::Point);
+  EXPECT_FLOAT_EQ(lights[1].light.intensity, 40.0f);
+  EXPECT_FALSE(lights[1].light.profile);
+  const auto said = [&](std::string_view what) {
+    return std::ranges::any_of(result.notes,
+                               [&](const std::string& note) { return note.find(what) != std::string::npos; });
+  };
+  EXPECT_TRUE(said("missing.ies"));
+  EXPECT_TRUE(said("dark.ies"));
 }
 
 TEST(GltfImport, PrimitivesThatReadTheSameVerticesShareThemAndASkinMakesItsOwn) {

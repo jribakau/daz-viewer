@@ -7,6 +7,9 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <functional>
+#include <memory>
+
 namespace fv::render {
 class Device;
 }
@@ -31,6 +34,9 @@ public:
   void stop();
   /// Where the camera's moves and the view's size go from now on
   void setSession(session::Session* session) { m_session = session; }
+  /// What a left click (not a drag) at a point of it does before it selects: true takes it (the pixel
+  /// readout's), and nothing is selected
+  void setClickTaker(std::function<bool(QPointF)> taker) { m_clickTaker = std::move(taker); }
 
   render::Viewport&       viewport() { return m_viewport; }
   const render::Viewport& viewport() const { return m_viewport; }
@@ -68,11 +74,12 @@ private:
   /// release, or what stands for one that never came (a dialog took the mouse, the focus left)
   void endGizmoDrag(glm::vec2 at);
 
-  render::Device&   m_device;
-  render::Viewport  m_viewport;
-  session::Session* m_session = nullptr;
-  QPointF           m_lastPointer;
-  ClickOrDrag       m_left;  // the left button's: a click selects, a drag orbits
+  render::Device&              m_device;
+  render::Viewport             m_viewport;
+  session::Session*            m_session = nullptr;
+  QPointF                      m_lastPointer;
+  ClickOrDrag                  m_left;  // the left button's: a click selects, a drag orbits
+  std::function<bool(QPointF)> m_clickTaker;
   // a drag of the gizmo's handle (a press took one): where the pointer last went, sent at most a frame apart
   bool      m_gizmoDrag = false;
   glm::vec2 m_gizmoAt{0.0f};

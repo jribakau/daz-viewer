@@ -608,7 +608,7 @@ std::string GpuScene::plan(const Device& device, const scene::RenderScene& scene
   const SceneLights& lights = pending.lights;
   m_lightCount              = uint32_t(lights.lights.size());
   m_emitterCount            = uint32_t(lights.emitters.size());
-  need.buffers += lights.lights.size() * sizeof(shaderio::GpuLight);
+  need.buffers += lights.lights.size() * sizeof(shaderio::GpuLight) + lights.profiles.size() * sizeof(float);
   if(!lights.emitters.empty())
     need.buffers += lights.emitters.size() * sizeof(shaderio::GpuEmitter) + lights.instanceEmitters.size() * sizeof(uint32_t);
   m_hitOwners = hitOwners(layout, scene);  // what placed what each instance draws, for a pick to say
@@ -742,6 +742,8 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
     r = alloc.createBuffer(m_emitters, lights.emitters.size() * sizeof(shaderio::GpuEmitter), kTableUsage);
   if(r == VK_SUCCESS && !lights.emitters.empty())
     r = alloc.createBuffer(m_instanceEmitters, lights.instanceEmitters.size() * sizeof(uint32_t), kTableUsage);
+  if(r == VK_SUCCESS && !lights.profiles.empty())
+    r = alloc.createBuffer(m_lightProfiles, lights.profiles.size() * sizeof(float), kTableUsage);
   if(r != VK_SUCCESS)
     return fail("the scene's lights don't fit in GPU memory", r);
 
@@ -868,6 +870,8 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
   uploads.push_back({m_materials.buffer, 0, bytesOf(pending.materials)});
   if(!lights.lights.empty())
     uploads.push_back({m_lights.buffer, 0, bytesOf(lights.lights)});
+  if(!lights.profiles.empty())
+    uploads.push_back({m_lightProfiles.buffer, 0, bytesOf(lights.profiles)});
   if(!lights.emitters.empty()) {
     uploads.push_back({m_emitters.buffer, 0, bytesOf(lights.emitters)});
     uploads.push_back({m_instanceEmitters.buffer, 0, bytesOf(lights.instanceEmitters)});

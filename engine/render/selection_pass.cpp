@@ -4,6 +4,8 @@
 #include "engine/render/gpu_scene.hpp"
 #include "engine/render/images.hpp"
 #include "engine/render/scene_textures.hpp"
+#include "engine/render/shaders/camera_ray.h"
+#include "engine/render/shaders/ground.h"
 #include "engine/render/shaders/shader_io.h"
 
 #include "selection.slang.h"  // the pass's SPIR-V, compiled from Slang at build time
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <utility>
 
 namespace fv::render {
@@ -33,22 +36,40 @@ constexpr uint32_t kPictureBinding = 2;
 // Each pixel's prop (GpuPart::prop): a whole number, which every GPU stores in an image
 constexpr VkFormat kIdFormat = VK_FORMAT_R32_UINT;
 
-static_assert(sizeof(shaderio::GpuPick) == 32);
+static_assert(sizeof(shaderio::GpuPick) == 128);
 static_assert(sizeof(shaderio::SelectionPush) == 112);
 
-// The ray frame as the shader takes it
+// The ray frame as the shader takes it, and the scene's tables; none without a scene (the grid's alone)
 shaderio::SelectionPush pushOf(const SelectionPass::Inputs& in) {
-  return {.eye       = glm::vec4(in.ray.eye, 1.0f),
-          .forward   = glm::vec4(in.ray.forward, 0.0f),
-          .right     = glm::vec4(in.ray.right, 0.0f),
-          .up        = glm::vec4(in.ray.up, 0.0f),
-          .parts     = in.scene ? in.scene->partTable() : 0,  // none for an outline over a picture held
+  return {.eye     = glm::vec4(in.ray.eye, 1.0f),
+          .forward = glm::vec4(in.ray.forward, 0.0f),
+          .right   = glm::vec4(in.ray.right, 0.0f),
+          .up      = glm::vec4(in.ray.up, 0.0f),
+          .parts = in.scene ? in.scene->partTable() : 0,  // none for the grid alone, or an outline over a picture held
           .materials = in.scene ? in.scene->materials() : 0,
           .pick      = 0,
           .size      = glm::uvec2(in.extent.width, in.extent.height),
           .pixel     = glm::uvec2(0),
           .selected  = 0,
           .pad       = 0};
+}
+
+// What a pick of the GPU's found of the surface it met
+SurfaceSample surfaceOf(const shaderio::GpuPick& found) {
+  const shaderio::GpuSurface& s = found.surface;
+  return {.normal             = glm::vec3(found.normal),
+          .uv                 = found.uv,
+          .front              = found.normal.w > 0.0f,
+          .baseColor          = glm::vec3(s.baseColor),
+          .opacity            = s.baseColor.w,
+          .metallic           = s.factors.x,
+          .roughness          = s.factors.y,
+          .specular           = s.specularColor.w,
+          .specularColor      = glm::vec3(s.specularColor),
+          .ior                = s.emission.w,
+          .specular2          = s.factors.z,
+          .specular2Roughness = s.factors.w,
+          .emission           = glm::vec3(s.emission)};
 }
 
 // The write of the scene's TLAS, which `info` points to
@@ -70,6 +91,18 @@ uint32_t pixelAlong(float t, uint32_t pixels) {
 
 glm::uvec2 pickPixel(glm::vec2 at, uint32_t width, uint32_t height) {
   return {pixelAlong(at.x, width), pixelAlong(at.y, height)};
+}
+
+std::optional<glm::vec4> groundMet(const scene::RayFrame& ray, glm::uvec2 pixel, uint32_t width, uint32_t height, const glm::vec4& ground) {
+  const glm::vec3 direction = shaderio::cameraRayDirection(ray.forward, ray.right, ray.up, glm::vec2(pixel) + 0.5f,
+                                                           glm::vec2(float(width), float(height)));
+  const float     t         = shaderio::groundAlong(ground.x, ray.eye, direction, std::numeric_limits<float>::max());
+  if(t < 0.0f)
+    return std::nullopt;
+  const glm::vec3 at = ray.eye + direction * t;
+  if(!(shaderio::groundShare(ground, glm::vec2(at.x, at.z)) > 0.0f))
+    return std::nullopt;  // past its fade: the background shows there
+  return glm::vec4(at.x, ground.x, at.z, t);
 }
 
 std::string SelectionPass::init(Device& device) {
@@ -98,6 +131,17 @@ std::string SelectionPass::init(Device& device) {
                                         selection_slang, {}, "outline");
      !error.empty())
     return error;
+  const VkDescriptorSetLayoutBinding gridBindings[] = {binding(kTlasBinding, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
+                                                       binding(kPictureBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)};
+  if(std::string error = m_gridPipeline.init(dev, "the ground grid", gridBindings, sizeof(shaderio::SelectionPush),
+                                             selection_slang, textures, "grid");
+     !error.empty())
+    return error;
+  const VkDescriptorSetLayoutBinding openBindings[] = {binding(kPictureBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)};
+  if(std::string error = m_gridOpen.init(dev, "the ground grid over the empty stage", openBindings,
+                                         sizeof(shaderio::SelectionPush), selection_slang, {}, "gridOpen");
+     !error.empty())
+    return error;
   for(GpuTimer* timer : {&m_idsTimer, &m_outlineTimer})
     if(std::string error = timer->init(device); !error.empty())
       return error;
@@ -117,6 +161,8 @@ void SelectionPass::deinit() {
   m_pick.deinit();
   m_ids.deinit();
   m_outline.deinit();
+  m_gridPipeline.deinit();
+  m_gridOpen.deinit();
   m_idsTimer.deinit();
   m_outlineTimer.deinit();
   vkDestroyDescriptorSetLayout(m_device->context().getDevice(), m_textureLayout, nullptr);
@@ -143,9 +189,50 @@ void SelectionPass::record(VkCommandBuffer cmd, const Inputs& in) {
         m_selected, in.extent.width, in.extent.height, m_idsTimer.lastMs(), m_outlineTimer.lastMs());
   }
   recordPicks(cmd, in);
+  recordGrid(cmd, in);
   recordOutline(cmd, in);
   if(!in.held)  // a picture held is this one: its outline is drawn from what this holds, if it is of it
     m_idsShown = !m_idsStale && sameSize(m_idExtent, in.extent);
+}
+
+void SelectionPass::recordGrid(VkCommandBuffer cmd, const Inputs& in) {
+  // a picture held has no scene left to hide the grid behind, and isn't the empty stage: none over it
+  // until a scene comes
+  if(!m_grid || in.held || !in.picture || in.extent.width == 0 || in.extent.height == 0)
+    return;
+  // the empty stage has no TLAS to hide it: drawn whole
+  const bool                                         scene = in.scene && !in.scene->empty() && in.scene->textureSet();
+  const shaderio::SelectionPush                      push  = pushOf(in);
+  const VkAccelerationStructureKHR                   tlas  = scene ? in.scene->tlas() : VK_NULL_HANDLE;
+  const VkWriteDescriptorSetAccelerationStructureKHR tlasInfo{
+      .sType                      = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
+      .accelerationStructureCount = 1,
+      .pAccelerationStructures    = &tlas,
+  };
+  // the picture, as the develop pass left it and a capture may have copied it, drawn over in place
+  nvvk::cmdImageMemoryBarrier(cmd, {.image     = in.picture,
+                                    .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                    .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                    .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                    .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                    .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
+  const VkDescriptorImageInfo pictureInfo{.imageView = in.pictureView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  if(scene) {
+    const VkWriteDescriptorSet writes[] = {tlasWrite(&tlasInfo), storageImage(kPictureBinding, &pictureInfo)};
+    const VkDescriptorSet      textures = in.scene->textureSet();
+    m_gridPipeline.dispatch(cmd, writes, &push, in.extent, kGroupSize, std::span(&textures, 1));
+  } else {
+    const VkWriteDescriptorSet writes[] = {storageImage(kPictureBinding, &pictureInfo)};
+    m_gridOpen.dispatch(cmd, writes, &push, in.extent, kGroupSize);
+  }
+  nvvk::cmdImageMemoryBarrier(cmd, {.image        = in.picture,
+                                    .oldLayout    = VK_IMAGE_LAYOUT_GENERAL,
+                                    .newLayout    = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                    .dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                    .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                    .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT});
 }
 
 void SelectionPass::recordPicks(VkCommandBuffer cmd, const Inputs& in) {
@@ -158,10 +245,25 @@ void SelectionPass::recordPicks(VkCommandBuffer cmd, const Inputs& in) {
       pick.done({.held = true});
     return;
   }
-  // nothing to meet: each finds nothing, at once
-  if(!in.scene || in.scene->empty() || !in.scene->textureSet() || in.extent.width == 0 || in.extent.height == 0) {
+  if(in.extent.width == 0 || in.extent.height == 0) {
     for(Waiting& pick : waiting)
       pick.done({});
+    return;
+  }
+  // where each meets the ground, on the CPU
+  const auto groundOf = [&](glm::vec2 at) -> std::optional<glm::vec4> {
+    if(!in.ground)
+      return std::nullopt;
+    return groundMet(in.ray, pickPixel(at, in.extent.width, in.extent.height), in.extent.width, in.extent.height, *in.ground);
+  };
+  // no scene to meet: each finds the ground or nothing, at once
+  if(!in.scene || in.scene->empty() || !in.scene->textureSet()) {
+    for(Waiting& pick : waiting) {
+      Pick found;
+      if(const auto ground = groundOf(pick.at))
+        found = {.position = glm::vec3(*ground), .distance = ground->w, .ground = true};
+      pick.done(found);
+    }
     return;
   }
   nvvk::ResourceAllocator&                           alloc = m_device->allocator();
@@ -175,7 +277,7 @@ void SelectionPass::recordPicks(VkCommandBuffer cmd, const Inputs& in) {
   const VkDescriptorSet      textures   = in.scene->textureSet();
   bool                       dispatched = false;
   for(Waiting& pick : waiting) {
-    InFlight flight{.done = std::move(pick.done), .scene = in.scene};
+    InFlight flight{.done = std::move(pick.done), .scene = in.scene, .ground = groundOf(pick.at)};
     // written by the GPU and read by the host, which an address reaches as the shader writes it
     if(const VkResult r = alloc.createBuffer(flight.buffer, sizeof(shaderio::GpuPick),
                                              VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT,
@@ -302,13 +404,19 @@ void SelectionPass::poll(uint64_t completed) {
     shaderio::GpuPick found{};
     if(flight.buffer.mapping && alloc.invalidateBuffer(flight.buffer) == VK_SUCCESS) {
       std::memcpy(&found, flight.buffer.mapping, sizeof(found));
-      if(found.position.w >= 0.0f) {
+      // the ground where it is nearer than the scene's hit by the path tracer's margin (shaders/ground.h)
+      const bool sceneHit = found.position.w >= 0.0f;
+      if(flight.ground && (!sceneHit || flight.ground->w < found.position.w * (1.0f - shaderio::kGroundMargin)))
+        pick = {.position = glm::vec3(*flight.ground), .distance = flight.ground->w, .ground = true};
+      else if(sceneHit) {
         const std::optional<HitOwner> owner = flight.scene->ownerOf(found.instance, found.geometry);
         pick                                = {.hit      = true,
                                                .prop     = owner ? owner->prop : 0,
                                                .node     = owner ? owner->node : 0,
+                                               .part     = owner ? owner->part : 0,
                                                .position = glm::vec3(found.position),
-                                               .distance = found.position.w};
+                                               .distance = found.position.w,
+                                               .surface  = surfaceOf(found)};
       }
     } else
       LOGW("Selection: a pick couldn't be read back: it finds nothing\n");

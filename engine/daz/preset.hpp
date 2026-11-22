@@ -35,6 +35,8 @@ constexpr size_t kWholeMaterial = 40;
 struct PresetResult {
   size_t                   changed = 0;  ///< surfaces it set something on
   std::vector<std::string> missing;      ///< surfaces it names that the asset hasn't, a name each
+  std::vector<size_t>      surfaces;     ///< those it set something on, by their place in the span, each once
+  size_t mostValues = 0;  ///< the most values it set on one surface: kWholeMaterial or more is a whole material
 };
 
 /// Lays the material preset `preset` (a .duf of scene.animations setting
@@ -51,7 +53,21 @@ struct PresetResult {
 /// Upper and Eyelashes Lower), then for those it ends after a product's prefix ("Base" for FE Base).
 /// A whole material (kWholeMaterial values or more) whose scene material is another shader than the
 /// surface's (PBRSkin over Iray Uber) starts the surface from the definition it names, then the scene
-/// material's channels, before its values. Its UV set choices are left out.
-PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Surface> surfaces, uint32_t selection);
+/// material's channels, before its values. Its UV set choices are left out. With `anyShader`, a preset
+/// that names no surface goes on the selection's surfaces whatever their shader: a shader preset put on
+/// the surfaces picked.
+PresetResult applyPreset(AssetStore& store, const DsonFile& preset, std::span<Surface> surfaces, uint32_t selection, bool anyShader = false);
+
+/// What a preset is as a shader preset, one that sets the surfaces picked and names none ("materials:?…"),
+/// as the old app told them apart to refuse those it couldn't show
+enum class ShaderPreset : uint8_t {
+  None,         ///< it isn't one: it names the surfaces it sets
+  NoValues,     ///< it only switches the shader, setting nothing to show (a product's "!" bare shader)
+  OtherShader,  ///< a shader this renderer doesn't draw (3Delight's, an MDL brick: not Iray Uber, PBRSkin or a hair's)
+  Whole,        ///< a whole material (kWholeMaterial values or more), in place of what a surface had
+  Option,       ///< a few values over the shader a surface has (a gloss, a colour)
+};
+/// What `preset` is as a shader preset
+ShaderPreset shaderPresetOf(const DsonFile& preset);
 
 }  // namespace fv::daz

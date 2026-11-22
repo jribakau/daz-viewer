@@ -123,8 +123,9 @@ RenderScene twoProps() {
   const uint32_t props[] = {4, 4, 9, 9, 9};
   const uint32_t nodes[] = {0, 1, 0, 2, 3};
   for(size_t p = 0; p < scene.placements.size(); ++p) {
-    scene.placements[p].prop = props[p];
-    scene.placements[p].node = nodes[p];
+    scene.placements[p].prop      = props[p];
+    scene.placements[p].node      = nodes[p];
+    scene.placements[p].modelPart = uint32_t(p) * 2 + 1;  // its own, of its prop's model
   }
   return scene;
 }
@@ -147,7 +148,7 @@ TEST(BlasLayout, EveryInstancesGeometryDrawsOnePlacementAndEveryPlacementIsDrawn
   EXPECT_EQ(drawnTimes, std::vector<int>(scene.placements.size(), 1));
 }
 
-TEST(BlasLayout, AHitSaysWhichPropAndNodePlacedWhatItMet) {
+TEST(BlasLayout, AHitSaysWhichPropNodeAndPartPlacedWhatItMet) {
   const RenderScene scene  = twoProps();
   const auto        layout = layOutBlases(scene);
   const auto        owners = hitOwners(layout, scene);
@@ -156,8 +157,8 @@ TEST(BlasLayout, AHitSaysWhichPropAndNodePlacedWhatItMet) {
   for(uint32_t i = 0; i < layout.instances.size(); ++i) {
     const auto& blas = layout.blases[layout.instances[i].blas];
     for(uint32_t g = 0; g < blas.parts.size(); ++g) {
-      const auto&                               placement = scene.placements[layout.placementOf(i, g)];
-      const fv::render::HitOwner                expected{.prop = placement.prop, .node = placement.node};
+      const auto&                placement = scene.placements[layout.placementOf(i, g)];
+      const fv::render::HitOwner expected{.prop = placement.prop, .node = placement.node, .part = placement.modelPart};
       const std::optional<fv::render::HitOwner> owner = owners.at(i, g);
       ASSERT_TRUE(owner);
       EXPECT_EQ(*owner, expected);

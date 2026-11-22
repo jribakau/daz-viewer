@@ -136,6 +136,58 @@ through `applyPosePreset` (the shape preset's reader: its last keys); Load… ta
 library hasn't too (`daz::Library::placeOf`: a `data` folder above it). `--pose bone/kind/axis=value` poses the first
 figure in a smoke run, the Pose tab shown and its gizmo drawn.
 
+The Material tab (`app/material_panel.*`, its values' table, looks and metals `app/material_values.*`) edits the selected
+prop's surfaces, one picked by a click (the pick reports the model's part: `Placement::modelPart`, `Session::selectedPart`)
+or from its list, alone or with every surface of its kind. An edit is data: `scene::MaterialEdits` (`scene/material_edits.*`,
+the old app's `material.set` keys by name with their ranges; `EditKey::drawn` says which the path tracer draws yet, a clear
+coat as its `specular2`: the rest are kept, saved and shown once edited) in the prop's `doc::PropMaterials`
+(`doc/materials.*`), with a DAZ figure's presets chosen (`scene::MaterialChoices`) and the materials they made; `flatten`
+draws its `drawn` set in place of the model's (`FlattenOptions::materials`), so a version shares the geometry and images.
+`Session::setMaterialValues` is an undo step (a drag merges); a preset, or a map swapped, has a DAZ figure's materials made
+again on the session's restyler (`daz/restyle.*`: its surfaces as it came, kept by its load as a `daz::MaterialSource`, the
+choices laid over them by `applyChoices`, lowered, only the images not decoded before decoded), without reading it again.
+A scene file keeps them as the old app wrote them (`io/scene_materials.*`: `figure.materials` and `model.materials`,
+`{key: {edits}}` by `scene::materialKeys`, and a figure's choices), each part written only where it changed, an edit this
+app doesn't know kept, and so are a file's edits of materials the model hasn't (a hidden or missing worn item's:
+`PropMaterials::kept`). A `MaterialSource` holds its decoded images weakly, so an image no version reads is let go; a
+restyle stops only once its document is replaced (`m_restyleStop`), and what it couldn't make is told the user. The Library's
+material presets go on the selected figure (`LibraryDock::setPutOn`): in the part a Change button asked for, else the part
+its name says (`presetPartOf`: makeup, eyes, a tattoo where it reaches the skin, a shader on the surface picked), else where
+they land (her eyes alone, her eyes; her own skin alone, most of it, her skin); a part's preset must land on that part, and
+choosing it takes the presets laid over the part before under it (the old `choiceReplaced`). DAZ Studio's script material
+presets (.dsa) are read as the .duf they stand for (`daz/script_preset.*`). `--material-preset <library path>` puts one on a
+smoke run's first DAZ figure, then sets a value and undoes it. A figure's reshape and its restyle change the same prop
+from two workers without losing each other: a reshape makes the geometry alone (its materials stay the version's
+`PropMaterials`), and a restyle lands on any model of the figure it was made for, its `MaterialSource` kept by the
+figure as well as the model it was read as (`Session::materialSource`); a version whose drawn materials changed is never
+drawn alike (`drawnAlike`).
+
+File › Export glTF (`app/model_exporter.*`) writes the scene, or the selected prop and what stands in it (at the
+origin), as a .glb (`io/gltf_export.*`, round-tripped through `io::importGltf` in its tests) from the document's
+version the dialog showed, on a thread of its own: each prop placed under a node of its own, a hidden one hidden
+(`KHR_node_visibility`), a skinned vertex set flattened at its model's rest and keeping its skin with that rest as
+its bind pose, its joints at their pose (the old app's figure export; a subdivision's or a ribbon's weights carried
+from its cage's), materials as the importer reads them back, images as PNGs (BC blocks decoded by basis_universal's
+`unpack_bc*`), lights with `EXT_lights_ies`, the view as a camera; it is written beside its path and moved into place
+once whole, and one past 4 GB is refused as soon as that shows, before its images are encoded where the geometry
+alone is too much. `--export-glb f` exports a smoke run's scene. File › Save Turntable (`app/turntable.*`) turns the
+view about its target (`session::turntableViews`), each frame's still waited for (the viewport idle once it has
+drawn the view) and saved as Save Image saves one; `--turntable folder` saves four in a smoke run. A light's
+photometric web (`scene::Light::profile`, `io/ies_profile.*`: glTF's `EXT_lights_ies`, a DAZ point light's Light
+Profile with its flux spread over the web) shapes it in the path tracer's light sampling (`GpuLight::profile`,
+`PathFrame::lightProfiles`); one that can't be read leaves its light even, one of no light leaves it dark (the old
+renderer's). The View menu's overlays (`app/viewport_overlays.*`) are translucent tool windows of their own over the
+viewport, so never in a saved image: the performance stats (the viewport's `FrameHistory` and the renderer's
+`FrameProfiler`, each pass's CPU and GPU time; the memory a build checks, `Device::memoryBudget`), the axis gizmo (`Session::setViewListener`) and the
+standard views (`session/view_presets.*`, `Session::setView`), and the pixel readout's card: the pick reads the
+surface's material on the GPU against the scene it traced (`shaders/surface_read.h`, `Pick::surface`), the stage's
+ground on the CPU as the path tracer meets it (`shaders/ground.h`), and a one-pixel Linear capture the light; its
+cd/m2 are the scene's light over `scene::kScenePerNit`. The ground grid is the engine's, drawn over the picture beside
+the outline on the world's floor (`selection.slang`'s grid and gridOpen, `shaders/grid.h`: decades of lines from
+10 cm to 1 km, the Y axis upright; none over a picture held while a scene builds, which has no scene to hide it
+behind; the Pose tab's gizmo is drawn after it), off in a smoke run unless `--grid` asks. `--stats`, `--grid` and `--readout u,v`
+show them in a smoke run and log what they say.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is

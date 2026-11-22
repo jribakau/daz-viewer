@@ -463,7 +463,7 @@ TEST(DazPose, Genesis9sBonesAreListedAndPickedFast) {
   ASSERT_TRUE(scene.ok()) << scene.error;
   ASSERT_FALSE(scene.props.empty());
   const fv::io::SceneProp& prop = scene.props.front();
-  fv::daz::AssetRequest    request{.asset = prop.asset, .presets = prop.presets, .morphs = prop.morphs};
+  fv::daz::AssetRequest request{.asset = prop.asset, .morphs = prop.morphs, .choices = prop.choices, .edits = prop.materials};
   for(const auto& worn : prop.worn)
     request.worn.push_back({.asset = worn.asset, .color = worn.color});
   fv::daz::AssetStore store(fv::daz::Library({*root}));

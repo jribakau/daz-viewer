@@ -3,9 +3,11 @@
 #include "engine/core/cancel.hpp"
 #include "engine/core/mapped_file.hpp"
 #include "engine/core/parallel.hpp"
+#include "engine/io/ies_profile.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/scene/tangents.hpp"
 
+#include <fastgltf/base64.hpp>
 #include <fastgltf/core.hpp>
 #include <fastgltf/glm_element_traits.hpp>
 #include <fastgltf/tools.hpp>
@@ -22,6 +24,7 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <set>
 #include <numeric>
 #include <optional>
 #include <string_view>
@@ -57,6 +60,10 @@ constexpr size_t   kGlbHeaderBytes      = 12;
 constexpr size_t   kGlbChunkHeaderBytes = 8;
 // The id fastgltf's CustomBuffer gets for the GLB binary chunk
 constexpr fastgltf::CustomBufferId kGlbChunkId = 1;
+// The extension a photometric web's light is (FvIesLight), which fastgltf doesn't read
+constexpr std::string_view kExtLightsIes = "EXT_lights_ies";
+// What a data URI's base64 payload follows
+constexpr std::string_view kBase64Marker = ";base64,";
 
 fastgltf::Extensions everyExtension() {
   fastgltf::Extensions all = fastgltf::Extensions::None;
@@ -178,17 +185,36 @@ struct FvSpecular2 {
 
 /// What a material's JSON says that fastgltf doesn't read: Figure Viewer's own extras and extensions
 struct FvMaterial {
-  bool                       film  = false;  ///< extras.fvFilm (scene::Material::film)
-  bool                       woven = false;  ///< extras.fvWoven (scene::Material::woven)
-  std::optional<FvSpecular2> specular2;      ///< extensions.FV_materials_specular2
+  bool film       = false;               ///< extras.fvFilm (scene::Material::film)
+  bool woven      = false;               ///< extras.fvWoven (scene::Material::woven)
+  bool frontLight = false;               ///< extras.fvEmitsFrontOnly (scene::Material::emitsFrontOnly), an export's
+  std::optional<FvSpecular2> specular2;  ///< extensions.FV_materials_specular2
+};
+
+/// An EXT_lights_ies profile: its file, in a buffer view or at a URI (beside the glTF, or data:)
+struct FvIesProfile {
+  std::optional<size_t> bufferView;
+  std::string           uri;
+  std::string           name;
+};
+
+/// A node's EXT_lights_ies light: a point shaped by its profile, its peak `multiplier` candela of
+/// `color` (the old renderer's packIesLight)
+struct FvIesLight {
+  size_t    profile    = 0;
+  float     multiplier = 1.0f;
+  glm::vec3 color      = glm::vec3(1.0f);
 };
 
 /// What a glTF's JSON says that fastgltf doesn't read: Figure Viewer's material extras and extensions,
-/// one a material, and each KHR_lights_punctual light's size (extras.radius, the old renderer's:
-/// metres, a directional light's a sun's in km), 0 where it gives none
+/// one a material, each KHR_lights_punctual light's size (extras.radius, the old renderer's:
+/// metres, a directional light's a sun's in km), 0 where it gives none, and EXT_lights_ies's profiles
+/// and lights, one a node
 struct FvExtras {
-  std::vector<FvMaterial> materials;
-  std::vector<float>      lightRadii;
+  std::vector<FvMaterial>                materials;
+  std::vector<float>                     lightRadii;
+  std::vector<FvIesProfile>              iesProfiles;
+  std::vector<std::optional<FvIesLight>> iesLights;
 };
 
 float numberOr(simdjson::dom::object object, std::string_view key, float fallback) {
@@ -244,6 +270,36 @@ FvExtras readFvExtras(std::span<const std::byte> json) {
       out.lightRadii.push_back(
           light["extras"].get(extras) == simdjson::SUCCESS ? std::max(numberOr(extras, "radius", 0.0f), 0.0f) : 0.0f);
     }
+  simdjson::dom::array profiles;
+  if(root["extensions"][kExtLightsIes]["lights"].get(profiles) == simdjson::SUCCESS)
+    for(const simdjson::dom::element profile : profiles) {
+      FvIesProfile&    read = out.iesProfiles.emplace_back();
+      uint64_t         view = 0;
+      std::string_view text;
+      if(profile["bufferView"].get_uint64().get(view) == simdjson::SUCCESS)
+        read.bufferView = size_t(view);
+      if(profile["uri"].get_string().get(text) == simdjson::SUCCESS)
+        read.uri = text;
+      if(profile["name"].get_string().get(text) == simdjson::SUCCESS)
+        read.name = text;
+    }
+  simdjson::dom::array nodes;
+  if(root["nodes"].get(nodes) == simdjson::SUCCESS)
+    for(const simdjson::dom::element node : nodes) {
+      std::optional<FvIesLight>& light = out.iesLights.emplace_back();
+      simdjson::dom::object      ies;
+      uint64_t                   profile = 0;
+      if(node["extensions"][kExtLightsIes].get(ies) != simdjson::SUCCESS || ies["light"].get_uint64().get(profile) != simdjson::SUCCESS)
+        continue;
+      light.emplace(FvIesLight{.profile = size_t(profile), .multiplier = numberOr(ies, "multiplier", 1.0f)});
+      simdjson::dom::array color;
+      if(ies["color"].get(color) == simdjson::SUCCESS && color.size() >= 3)
+        for(size_t c = 0; c < 3; ++c) {
+          double value = 1.0;
+          (void)color.at(c).get_double().get(value);
+          light->color[glm::length_t(c)] = float(value);
+        }
+    }
   simdjson::dom::array materials;
   if(root["materials"].get(materials) != simdjson::SUCCESS)
     return out;
@@ -251,6 +307,7 @@ FvExtras readFvExtras(std::span<const std::byte> json) {
     FvMaterial& fv = out.materials.emplace_back();
     (void)material["extras"]["fvFilm"].get_bool().get(fv.film);
     (void)material["extras"]["fvWoven"].get_bool().get(fv.woven);
+    (void)material["extras"]["fvEmitsFrontOnly"].get_bool().get(fv.frontLight);
     simdjson::dom::object specular2;
     if(material["extensions"]["FV_materials_specular2"].get(specular2) == simdjson::SUCCESS)
       fv.specular2 = FvSpecular2{.factor           = numberOr(specular2, "specular2Factor", 0.0f),
@@ -420,10 +477,13 @@ public:
            .specular2Roughness        = second.roughness,
            .specular2Texture          = textureOf(second.texture, false, name),
            .specular2RoughnessTexture = textureOf(second.roughnessTexture, false, name),
-           // KHR_materials_emissive_strength's strength is in the factor
+           // KHR_materials_emissive_strength's strength is in the factor, and kept apart for the
+           // Material tab, as the old app showed them
            .emissive = glm::vec3(material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2])
                        * float(material.emissiveStrength),
-           .emissiveTexture = textureOf(material.emissiveTexture, true, name)});
+           .emissiveStrength = float(material.emissiveStrength),
+           .emissiveTexture  = textureOf(material.emissiveTexture, true, name),
+           .emitsFrontOnly   = fv.frontLight});
     }
     if(std::string error = readNodes(); !error.empty())
       return error;
@@ -568,13 +628,76 @@ private:
         if(const auto part = partOf(*node.meshIndex, p, node.skinIndex))
           m_model.placements.push_back({.part = *part, .node = m_nodeIndex[nodeIndex]});
     }
-    if(node.lightIndex && *node.lightIndex < m_asset.lights.size()) {
+    // EXT_lights_ies stands alone: a node with a KHR light too keeps the IES one (the old renderer's),
+    // shaped by its web; one whose web can't be read shines evenly all the same, and one whose web gives
+    // no light is dark, as the old renderer drew them
+    const std::optional<FvIesLight>& ies = nodeIndex < m_fv.iesLights.size() ? m_fv.iesLights[nodeIndex] : std::nullopt;
+    if(ies) {
+      const std::shared_ptr<const scene::LightProfile> profile = profileOf(ies->profile);
+      if(!m_darkProfiles.contains(ies->profile))
+        m_model.lights.push_back(
+            {.light = {.type = scene::Light::Type::Point, .color = ies->color, .intensity = ies->multiplier, .profile = profile},
+             .node = m_nodeIndex[nodeIndex]});
+    } else if(node.lightIndex && *node.lightIndex < m_asset.lights.size()) {
       const size_t l = *node.lightIndex;
       m_model.lights.push_back({.light = lightOf(m_asset.lights[l], l < m_fv.lightRadii.size() ? m_fv.lightRadii[l] : 0.0f),
                                 .node = m_nodeIndex[nodeIndex]});
     }
     for(const size_t child : node.children)
       visit(child);
+  }
+
+  // EXT_lights_ies's profile `index`, read the first time a light asks for it: from its buffer view, a
+  // file beside the glTF or a data URI. None, with a note, where it can't be read (its lights shine
+  // evenly), or where it gives no light (in m_darkProfiles: its lights are dark).
+  std::shared_ptr<const scene::LightProfile> profileOf(size_t index) {
+    if(const auto found = m_profiles.find(index); found != m_profiles.end())
+      return found->second;
+    std::shared_ptr<const scene::LightProfile>& profile = m_profiles[index];
+    if(index >= m_fv.iesProfiles.size()) {
+      m_notes.push_back(std::format("an EXT_lights_ies light names profile {}, of {}: it shines evenly", index,
+                                    m_fv.iesProfiles.size()));
+      return profile;
+    }
+    const FvIesProfile&        source = m_fv.iesProfiles[index];
+    std::vector<std::byte>     decoded;
+    core::MappedFile           file;
+    std::span<const std::byte> bytes;
+    std::string                name = source.name;
+    if(source.bufferView && *source.bufferView < m_asset.bufferViews.size())
+      bytes = m_buffers.view(m_asset, *source.bufferView);
+    else if(source.uri.starts_with("data:")) {
+      const size_t marker = source.uri.find(kBase64Marker);
+      if(marker != std::string::npos)
+        if(auto data = fastgltf::base64::decode(std::string_view(source.uri).substr(marker + kBase64Marker.size())))
+          for(const uint8_t byte : data.get())
+            decoded.push_back(std::byte(byte));
+      bytes = decoded;
+    } else if(!source.uri.empty()) {
+      const std::filesystem::path path = m_folder / std::filesystem::path(std::u8string(source.uri.begin(), source.uri.end()));
+      file  = core::MappedFile::open(path);
+      bytes = file.bytes();
+      if(name.empty())
+        name = source.uri;
+      if(!file.ok()) {
+        m_notes.push_back(std::format("EXT_lights_ies profile {} (\"{}\") can't be read, so its lights shine evenly: {}",
+                                      index, name, file.error()));
+        return profile;
+      }
+    }
+    auto parsed = parseIesProfile(bytes, name);
+    if(!parsed && parsed.error() == kIesGivesNoLight) {
+      m_darkProfiles.insert(index);
+      m_notes.push_back(std::format("EXT_lights_ies profile {} (\"{}\") gives no light, so its lights are dark", index, name));
+      return profile;
+    }
+    if(!parsed) {
+      m_notes.push_back(std::format("EXT_lights_ies profile {} (\"{}\") can't be read, so its lights shine evenly: {}",
+                                    index, name, parsed.error()));
+      return profile;
+    }
+    profile = std::make_shared<const scene::LightProfile>(std::move(*parsed));
+    return profile;
   }
 
   // The part a mesh's primitive becomes under a skin (or none), decided the first time the two are
@@ -864,6 +987,12 @@ private:
     DecodedImage decoded = decodeImage(bytes, srgb);
     if(!decoded.ok())
       return std::move(decoded.error);
+    // what the Material tab calls it: its name, else its file's, else its place
+    decoded.image.source = std::string(std::string_view(m_asset.images[image].name));
+    if(const auto* uri = std::get_if<fastgltf::sources::URI>(&m_asset.images[image].data); decoded.image.source.empty() && uri)
+      decoded.image.source = uri->uri->fspath().filename().string();
+    if(decoded.image.source.empty())
+      decoded.image.source = std::format("image {}", image);
     out = std::make_shared<const scene::Image>(std::move(decoded.image));
     return {};
   }
@@ -964,6 +1093,8 @@ private:
   std::vector<Source>                         m_sources;  // one per part
   std::map<PartKey, std::optional<uint32_t>>  m_parts;
   std::optional<uint32_t>                     m_defaultMaterial;
+  std::map<size_t, std::shared_ptr<const scene::LightProfile>> m_profiles;  // EXT_lights_ies's, read once each
+  std::set<size_t> m_darkProfiles;  // of those, the ones that give no light: their lights are dark
 };
 
 }  // namespace

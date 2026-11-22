@@ -138,6 +138,8 @@ public:
   VkDeviceAddress emitters() const { return m_emitters.address; }
   uint32_t        emitterCount() const { return m_emitterCount; }
   VkDeviceAddress instanceEmitters() const { return m_instanceEmitters.address; }
+  /// Its lights' photometric webs (SceneLights::profiles): 0 where none has one
+  VkDeviceAddress lightProfiles() const { return m_lightProfiles.address; }
   /// Its textures' set (scene_textures.hpp)
   VkDescriptorSet textureSet() const;
   /// Its textures, for a scene built after it to take (plan's `reuse`)
@@ -174,15 +176,15 @@ private:
 
   /// Every buffer it makes, for a pass over them all
   auto buffers(this auto& self) {
-    return std::array{&self.m_positions,         &self.m_normals,          &self.m_texCoords,
-                      &self.m_tangents,          &self.m_indices,          &self.m_parts,
-                      &self.m_materials,         &self.m_instances,        &self.m_lights,
-                      &self.m_emitters,          &self.m_instanceEmitters, &self.m_scratch,
-                      &self.m_settleChainBuffer, &self.m_settleDynamics,   &self.m_settlePosition,
-                      &self.m_settlePrevious,    &self.m_settleInitial,    &self.m_settleRest,
-                      &self.m_settleCageOf,      &self.m_settleCage,       &self.m_settleRestCage,
-                      &self.m_ribbonStrands,     &self.m_ribbonSets,       &self.m_ribbonPointCage,
-                      &self.m_ribbonHalfWidth,   &self.m_ribbonShift};
+    return std::array{&self.m_positions,       &self.m_normals,           &self.m_texCoords,
+                      &self.m_tangents,        &self.m_indices,           &self.m_parts,
+                      &self.m_materials,       &self.m_instances,         &self.m_lights,
+                      &self.m_emitters,        &self.m_instanceEmitters,  &self.m_lightProfiles,
+                      &self.m_scratch,         &self.m_settleChainBuffer, &self.m_settleDynamics,
+                      &self.m_settlePosition,  &self.m_settlePrevious,    &self.m_settleInitial,
+                      &self.m_settleRest,      &self.m_settleCageOf,      &self.m_settleCage,
+                      &self.m_settleRestCage,  &self.m_ribbonStrands,     &self.m_ribbonSets,
+                      &self.m_ribbonPointCage, &self.m_ribbonHalfWidth,   &self.m_ribbonShift};
   }
   /// Builds the BLASes that never build again through `run` in batches, each compacted before the next
   /// is built; `first` says whether the first commands run are its, and then the uploads' copies must
@@ -196,6 +198,7 @@ private:
   nvvk::Buffer                    m_positions, m_normals, m_texCoords, m_tangents, m_indices, m_parts, m_materials;
   nvvk::Buffer                    m_instances;  // the TLAS's, mapped: written once every BLAS is where it stays
   nvvk::Buffer                    m_lights, m_emitters, m_instanceEmitters;
+  nvvk::Buffer                    m_lightProfiles;  // the lights' photometric webs (SceneLights::profiles)
   uint32_t                        m_lightCount = 0, m_emitterCount = 0;
   std::shared_ptr<const Textures> m_textures;
   bool                            m_madeTextures = false;  // its own, which its build makes readable

@@ -468,6 +468,11 @@ DecodedEnvironment readEnvironmentImage(const std::filesystem::path& path) {
   return decoded;
 }
 
+bool isDecodableImage(std::span<const std::byte> bytes) {
+  return startsWith(bytes, kKtxIdentifier) || startsWith(bytes, kPngSignature) || startsWith(bytes, kJpegSignature)
+         || isTiff(bytes);
+}
+
 DecodedImage decodeImage(std::span<const std::byte> bytes, bool srgb, uint32_t maxSize) {
   if(startsWith(bytes, kKtxIdentifier)) {
     DecodedImage decoded = decodeKtx(bytes, srgb);
