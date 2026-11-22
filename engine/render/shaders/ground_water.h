@@ -275,11 +275,6 @@ inline GroundWater groundWaterAt(GroundMotion m, float2 xz, float footprint, flo
 
 // --- a body of water over the ground
 
-/// Seawater's phase function, per steradian: the molecules', (1 + 0.835 cos^2) normalised (Morel 1974)
-inline float groundWaterPhase(float cosTheta) {
-  return 0.06225F * (1.0F + 0.835F * cosTheta * cosTheta);
-}
-
 /// The swell at Waves 1: four trains of one steepness (their slope's amplitude) going the wind's way, each
 /// with its wavelength (metres), heading off the wind (radians) and phase; and two octaves of noise,
 /// kGroundSwellNoise metres across and as high as kGroundSwellNoiseHeight times steepness times that, that
@@ -434,17 +429,9 @@ inline GroundWaterCrossing groundWaterCrossing(GroundMotion m, float3 origin, fl
 }
 
 /// The share of light the water's surface reflects, unpolarised, for light meeting it from the air at
-/// `cosTheta` to its normal (or leaving it into the air there: the same share)
+/// `cosTheta` to its normal (or leaving it into the air there: the same share): water_optics.h's, from the air
 inline float groundWaterFresnel(float cosTheta) {
-  const float cosI  = gwSaturate(cosTheta);
-  const float eta   = kWaterIor;
-  const float sinT2 = (1.0F - cosI * cosI) / (eta * eta);
-  const float cosT  = sqrt(gwMax(1.0F - sinT2, 0.0F));
-  if(cosI + eta * cosT <= 0.0F)
-    return 1.0F;
-  const float rs = (cosI - eta * cosT) / (cosI + eta * cosT);
-  const float rp = (eta * cosI - cosT) / (eta * cosI + cosT);
-  return 0.5F * (rs * rs + rp * rp);
+  return waterFresnel(gwSaturate(cosTheta), 1.0F, kWaterIor);
 }
 
 /// The most a caustic brightens the light: where the surface focuses it to a line the brightness has no
@@ -462,15 +449,6 @@ static const float kGroundCausticStep  = 1e-3F;
 /// The least a bent ray's descent is taken as, so its landing stays finite
 static const float kGroundLeastDescent = 1e-4F;
 
-/// Light from the air going `down`, bent into the water through a surface of normal `n` (Snell; from the
-/// air there is no total reflection)
-inline float3 groundIntoWater(float3 down, float3 n) {
-  const float eta   = 1.0F / kWaterIor;
-  const float cosI  = gwMax(-dot(down, n), 0.0F);
-  const float sin2T = eta * eta * (1.0F - cosI * cosI);
-  return eta * down + (eta * cosI - sqrt(gwMax(1.0F - sin2T, 0.0F))) * n;
-}
-
 /// The surface as light coming down to a depth sees it: the octaves too small to follow that far left out
 struct GroundCausticReach {
   float waves, ripples;       // amounts
@@ -482,7 +460,7 @@ struct GroundCausticReach {
 inline float2 groundWaterLanding(GroundMotion m, float2 xz, float3 toLight, float y, float level, GroundCausticReach reach) {
   const GroundWaves w     = groundWavesAt(m, xz, reach.swellOut, reach.waves);
   const float2      slope = w.slope.slope + groundRipplesAt(m, xz, reach.rippleOut, reach.ripples).slope;
-  const float3      bent  = groundIntoWater(-toLight, normalize(float3(-slope.x, 1.0F, -slope.y)));
+  const float3      bent  = waterRefractIn(-toLight, normalize(float3(-slope.x, 1.0F, -slope.y)));
   return xz + float2(bent.x, bent.z) * ((level + w.height - y) / gwMax(-bent.y, kGroundLeastDescent));
 }
 
@@ -494,7 +472,7 @@ inline float groundWaterCaustic(GroundMotion m, float3 origin, float3 toLight, f
   if(waves <= 0.0F && ripples <= 0.0F)
     return 1.0F;
   const float2 p     = float2(origin.x, origin.z);
-  const float3 still = groundIntoWater(-toLight, float3(0.0F, 1.0F, 0.0F));
+  const float3 still = waterRefractIn(-toLight, float3(0.0F, 1.0F, 0.0F));
   // how far the light comes down through the water
   const float        path  = gwMax(level - origin.y, 0.0F) / gwMax(-still.y, kGroundLeastDescent);
   GroundCausticReach reach = {};

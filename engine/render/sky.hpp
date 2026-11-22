@@ -68,8 +68,12 @@ public:
     bool lightChanged = false;  ///< what it lights with changed since the last frame of its own (a settled bake)
   };
   /// Brings the sky up to `surroundings` for this frame, recording into `cmd` what it makes again; nothing
-  /// under another environment. `now` is when the frame began, which the settled bakes wait from.
-  Drawn record(VkCommandBuffer cmd, const scene::Surroundings& surroundings, std::chrono::steady_clock::time_point now);
+  /// under another environment. `now` is when the frame began, which the settled bakes wait from; `land`, the
+  /// albedo of land that stands round the scene (atmosphere::groundAlbedo), which its air bounces off.
+  Drawn record(VkCommandBuffer                       cmd,
+               const scene::Surroundings&            surroundings,
+               std::chrono::steady_clock::time_point now,
+               std::optional<glm::vec3>              land = std::nullopt);
   /// Whether a later frame owes the sky a settled bake (a drag's tables or clouds made, the edits not paused
   /// long enough): the viewport keeps drawing until it has
   bool owes() const { return m_owes; }
@@ -182,6 +186,7 @@ private:
   std::optional<scene::SkyLight>        m_written;   ///< the SkyFrame's
   std::chrono::steady_clock::time_point m_lastEdit;  ///< when what the sky is made of last changed
   std::optional<scene::Surroundings>    m_last;      ///< as the last frame had them
+  std::optional<glm::vec3>              m_lastLand;  ///< and the land round the scene (record's `land`)
   bool                                  m_owes = false;
   // the meter's read back: the frame its last settled bake is in, and what it read
   uint64_t            m_meterFrame    = 0;

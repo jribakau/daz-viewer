@@ -239,7 +239,10 @@ float Sky::sunAngularRadius() const {
   return ::shaderio::SkyAtmosphereParameters{}.sunAngularRadius;
 }
 
-Sky::Drawn Sky::record(VkCommandBuffer cmd, const scene::Surroundings& s, std::chrono::steady_clock::time_point now) {
+Sky::Drawn Sky::record(VkCommandBuffer                       cmd,
+                       const scene::Surroundings&            s,
+                       std::chrono::steady_clock::time_point now,
+                       std::optional<glm::vec3>              land) {
   for(GpuTimer* timer : {&m_tablesTimer, &m_cloudsTimer, &m_bakeTimer})
     timer->poll();
   logTimes();
@@ -248,6 +251,7 @@ Sky::Drawn Sky::record(VkCommandBuffer cmd, const scene::Surroundings& s, std::c
     m_failed       = false;  // asked for anew, what couldn't be made is tried again
     m_cloudsFailed = false;
     m_last.reset();
+    m_lastLand.reset();
     return {};
   }
   const bool cloudy = s.sky.clouds.any();
@@ -258,9 +262,10 @@ Sky::Drawn Sky::record(VkCommandBuffer cmd, const scene::Surroundings& s, std::c
   // what the sky is made of changed: the settled bakes wait for the edits to pause from now; but a sky
   // drawn anew (a file opened, the environment chosen) is no drag, and is made settled at once
   const bool fresh = !m_last;
-  if(fresh || !sameSky(*m_last, s))
+  if(fresh || !sameSky(*m_last, s) || land != m_lastLand)
     m_lastEdit = now;
-  m_last = s;
+  m_last     = s;
+  m_lastLand = land;
   // the wind carries the clouds on over the land, by the frame's own length; while it does, every frame
   // is a moving one and the clouds a preview's, as a drag's (the old renderer's cloudDriftStep)
   const bool drifting = cloudy && s.sky.clouds.driftKmh > 0.0f;
@@ -275,7 +280,7 @@ Sky::Drawn Sky::record(VkCommandBuffer cmd, const scene::Surroundings& s, std::c
   bool changed = drifting;  // what a frame of its own lights with: a settled bake, after a drag's; clouds that drift
 
   // the tables: a drag's while the air moves, the settled ones once it rests
-  const ::shaderio::SkyAtmosphereParameters params  = atmosphere::of(s);
+  const ::shaderio::SkyAtmosphereParameters params  = atmosphere::of(s, land);
   const atmosphere::Quality                 wanted  = atmosphere::finalQuality(params);
   bool                                      rebuilt = false;
   if(!m_tables.hold(params, wanted) && (paused || !m_tables.hold(params, atmosphere::kPreview))) {

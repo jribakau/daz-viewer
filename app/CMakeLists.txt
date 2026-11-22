@@ -29,6 +29,7 @@ qt_add_executable(figure_viewer WIN32
   notice_list.cpp notice_list.hpp
   notices.cpp notices.hpp
   picture_sizes.cpp picture_sizes.hpp
+  planet_map.cpp planet_map.hpp
   pose_bones.cpp pose_bones.hpp
   pose_list.cpp pose_list.hpp
   pose_panel.cpp pose_panel.hpp
@@ -54,7 +55,8 @@ qt_add_executable(figure_viewer WIN32
   wardrobe_panel.cpp wardrobe_panel.hpp
   weather_controls.cpp weather_controls.hpp
   weather_smoke.cpp weather_smoke.hpp
-  physics_panel.cpp physics_panel.hpp)
+  physics_panel.cpp physics_panel.hpp
+  world_panel.cpp world_panel.hpp world_plants.cpp kit_download.cpp kit_download.hpp)
 fv_target_defaults(figure_viewer)
 # a map of the exe's functions, which names the frames a crash's log lists (app/crash_log.*)
 if(MSVC)

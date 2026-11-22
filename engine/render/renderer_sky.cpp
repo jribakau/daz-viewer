@@ -36,7 +36,9 @@ scene::Look Renderer::developedLook() const {
 }
 
 void Renderer::recordSky(VkCommandBuffer cmd, std::chrono::steady_clock::time_point now) {
-  const Sky::Drawn drawn = m_sky.record(cmd, m_stage.surroundings, now);
+  // over land round the scene (a planet's ground, a meadow's) the sky's air bounces off the land's colour
+  const std::optional<glm::vec3> land = hasScene() && m_scene->world() ? std::optional(m_scene->world()->albedo) : std::nullopt;
+  const Sky::Drawn drawn = m_sky.record(cmd, m_stage.surroundings, now, land);
   // the sky drawn from this frame on, or no longer; or a settled bake in place of a drag's
   if(drawn.on != m_skyDrawn || drawn.lightChanged)
     lightChanged(false);

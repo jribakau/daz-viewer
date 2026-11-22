@@ -129,6 +129,10 @@ struct Scene {
   /// puts back what a lighting edit changed (the old app's journaled lighting.set); none in a version of
   /// before the document's first lighting edit, whose light is the stage's
   std::shared_ptr<const scene::Surroundings> surroundings;
+  /// What stands round the scene as this version has it (the stage's backdrop), so an undo puts back what a
+  /// World tab edit changed (the old app's journaled backdrop.set); none in a version of before the
+  /// document's first backdrop edit, whose backdrop is the stage's
+  std::shared_ptr<const scene::Backdrop> backdrop;
 
   /// The prop of `id`; none when it has none
   const Prop* find(uint32_t id) const;
@@ -144,9 +148,9 @@ bool standsIn(const Scene& scene, uint32_t id, uint32_t ancestor);
 /// A new version of `scene` with `prop` in place of the one of its id, sharing the rest
 std::shared_ptr<const Scene> withProp(const Scene& scene, const Prop& prop);
 
-/// The scene being worked on, as Figure Viewer saves it: its stage (the view, the look, the light), and
-/// the version of what is in it. The view and the look aren't undo steps; the light is, through the
-/// version's copy of it (Scene::surroundings).
+/// The scene being worked on, as Figure Viewer saves it: its stage (the view, the look, the light, the
+/// backdrop), and the version of what is in it. The view and the look aren't undo steps; the light and the
+/// backdrop are, through the version's copies of them (Scene::surroundings, Scene::backdrop).
 struct Document {
   scene::Stage                 stage;
   std::shared_ptr<const Scene> scene = std::make_shared<const Scene>();

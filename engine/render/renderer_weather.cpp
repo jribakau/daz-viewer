@@ -11,7 +11,7 @@ void Renderer::recordWeather(VkCommandBuffer cmd, VkExtent2D extent, std::chrono
   const scene::Surroundings& surroundings = m_stage.surroundings;
   const bool                 hasScene     = this->hasScene();
   const scene::RayFrame      ray          = scene::rayFrame(m_stage.view, m_framing, extent.width, extent.height);
-  const bool                 ground       = surroundings.ground.mode != scene::Ground::Mode::Off;
+  const bool                 ground       = floorDrawn();  // (land round the scene takes the floor's place)
   const float                floor        = groundHeightOf(m_sceneBounds, hasScene);
   const float                water        = surroundings.ground.mode == scene::Ground::Mode::Water ?
                                                 std::clamp(surroundings.ground.depthM, 0.0f, scene::Ground::kDeepestM) :
@@ -28,6 +28,7 @@ void Renderer::recordWeather(VkCommandBuffer cmd, VkExtent2D extent, std::chrono
   static const std::vector<glm::vec3> kNoLamps;
   m_weather = pathWeather(surroundings, {.bounds   = m_sceneBounds,
                                          .hasScene = hasScene,
+                                         .floor    = ground,
                                          .eye      = ray.eye,
                                          .lamps    = hasScene ? std::span(m_scene->lamps()) : std::span(kNoLamps),
                                          .water    = hasScene ? m_scene->water() : WaterAddresses{},

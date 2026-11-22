@@ -4,6 +4,8 @@
 
 #include <glm/glm.hpp>
 
+#include <optional>
+
 namespace fv::scene {
 struct Ground;
 struct Surroundings;
@@ -40,11 +42,13 @@ void applyAerosolScale(float scale, glm::vec3& scattering, glm::vec3& extinction
 /// clear air, one more for each third of a depth past a quarter, up to twenty (scatteringOrders)
 int scatteringOrders(float depth, int clearOrders);
 
-/// What the tables' multiple scattering bounces off for `ground`: the floor's grey (kGroundAlbedo), or a body
-/// of water over it as it reflects diffuse light (the old renderer's sky_ground)
-glm::vec3 groundAlbedo(const scene::Ground& ground);
-/// The atmosphere for `surroundings`' physical sky: Earth with its sky's visibility, over its ground
-::shaderio::SkyAtmosphereParameters of(const scene::Surroundings& surroundings);
+/// What the tables' multiple scattering bounces off for `ground`: the land round the scene where some stands
+/// (`land`: a planet's or a meadow's ground seen whole, the old renderer's atmoLandAlbedo), else the floor's
+/// grey (kGroundAlbedo), or a body of water over it as it reflects diffuse light (the old renderer's sky_ground)
+glm::vec3 groundAlbedo(const scene::Ground& ground, std::optional<glm::vec3> land = std::nullopt);
+/// The atmosphere for `surroundings`' physical sky: Earth with its sky's visibility, over its ground (the
+/// land's where `land` stands round the scene)
+::shaderio::SkyAtmosphereParameters of(const scene::Surroundings& surroundings, std::optional<glm::vec3> land = std::nullopt);
 
 /// How thoroughly the tables are built: the scattering density's zenith samples (azimuth twice that) and
 /// the orders of scattering summed, the first included (SkyBruneton::Quality)

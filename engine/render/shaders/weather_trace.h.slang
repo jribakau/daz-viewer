@@ -188,7 +188,7 @@ WeatherLight weatherLightOf(PathFrame frame, uint kind, float3 pos, float pick, 
   }
   else if(kind == kWeatherSun)
   {
-    const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), l.toLight, pdf) * sunShareAt(frame, pos);
+    const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), l.toLight, pdf) * sunThroughAt(frame, pos, l.toLight);
     l.light               = pdf == DIRAC ? radiance : (pdf > 0.0 ? radiance / pdf : float3(0.0));
   }
   else if(kind == kWeatherLamp)
@@ -309,7 +309,7 @@ float3 airLightAt(PathFrame frame, AirQuery q, inout uint seed)
       }
       else if(q.mode == kAirWater)
       {
-        phase  = groundWaterPhase(dot(q.dir, c.toLight));
+        phase  = waterMoleculePhase(dot(q.dir, c.toLight));
         weight = phase * luminance(c.light);
       }
       else

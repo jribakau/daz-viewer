@@ -106,3 +106,25 @@ TEST(Weather, TheSkinsWaterIsPackedAsTheShaderReadsIt) {
   EXPECT_FLOAT_EQ(item.radius, 1e-3f);
   EXPECT_FLOAT_EQ(item.toTangent.x, 0.1f);
 }
+
+TEST(Weather, LandRoundTheSceneTakesTheFloorsPlaceWithItsWater) {
+  // a planet's or a meadow's ground in the floor's place: no wet floor, body of water or catcher there (its
+  // own water is the planet's), and the haze's floor is the scene's lowest point
+  Surroundings s;
+  s.ground.mode   = Ground::Mode::Water;
+  s.ground.depthM = 0.5f;
+  s.haze.on       = true;
+  const WeatherInputs land{.bounds = boxOf(glm::vec3(-1, 0.25f, -1), glm::vec3(1, 2, 1)), .hasScene = true, .floor = false};
+  shaderio::PathWeather w = pathWeather(s, land);
+  EXPECT_EQ(w.flags & shaderio::kWeatherWater, 0u);
+  EXPECT_EQ(w.waterDepth, 0.0f);
+  EXPECT_FLOAT_EQ(w.hazeFloor, 0.25f);
+  s.ground.mode = Ground::Mode::Catcher;
+  EXPECT_EQ(pathWeather(s, land).flags & shaderio::kWeatherCatcher, 0u);
+  s.ground.mode = Ground::Mode::Floor;
+  s.ground.wet  = 1.0f;
+  EXPECT_EQ(pathWeather(s, land).groundWet, 0.0f);
+  WeatherInputs floor = land;
+  floor.floor         = true;
+  EXPECT_EQ(pathWeather(s, floor).groundWet, 1.0f);
+}

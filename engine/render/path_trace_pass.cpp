@@ -41,7 +41,7 @@ static_assert(kMotionBinding == kMomentsBinding);
 constexpr uint32_t kGuideBindings[] = {kDiffuseAlbedoBinding, kSpecularAlbedoBinding, kNormalRoughnessBinding,
                                        kMotionBinding, kDepthBinding};
 
-static_assert(sizeof(shaderio::GpuPart) == 56);
+static_assert(sizeof(shaderio::GpuPart) == 64);
 static_assert(sizeof(shaderio::GpuTexture) == 32);
 static_assert(sizeof(shaderio::GpuMaterial) == 352);
 static_assert(offsetof(shaderio::GpuMaterial, emissive) == 304);
@@ -58,7 +58,9 @@ static_assert(offsetof(shaderio::PathFrame, lights) == 336);
 static_assert(offsetof(shaderio::PathFrame, pixelTimes) == 376);
 static_assert(offsetof(shaderio::PathFrame, sky) == 400);
 static_assert(offsetof(shaderio::PathFrame, weather) == 408);
-static_assert(sizeof(shaderio::PathFrame) == 416);
+static_assert(offsetof(shaderio::PathFrame, world) == 416);
+static_assert(sizeof(shaderio::GpuWorld) == 528);
+static_assert(sizeof(shaderio::PathFrame) == 944);
 static_assert(sizeof(shaderio::PathTracePush) == 24);
 
 }  // namespace

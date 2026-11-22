@@ -3,6 +3,7 @@
 #include "engine/core/mapped_file.hpp"
 #include "engine/io/pose_names.hpp"
 #include "engine/io/scene_animation_json.hpp"
+#include "engine/io/scene_backdrop.hpp"
 #include "engine/io/scene_materials.hpp"
 #include "engine/io/scene_props.hpp"
 #include "engine/io/scene_sky.hpp"
@@ -153,9 +154,23 @@ void readView(const Json& file, SceneFile& out) {
     return;
   }
   scene::CameraView camera{.eye = *eye, .target = *target};
-  // negated, so an up of no length (whose normal is NaN) is noted too
-  if(const auto up = vec3Of(member(*free, "up")); up && !(glm::distance(glm::normalize(*up), glm::vec3(0, 1, 0)) <= kUprightTolerance))
-    out.notes.push_back("the free view leans (its up isn't +Y): the camera is kept upright");
+  // how it leans: its up's turn about the line of sight from upright (scene::viewThrough's), as the old app
+  // kept a planet's up there (its followPlanet) and Go to levels the view; an up of no length, or along the
+  // line of sight, says none
+  if(const auto up = vec3Of(member(*free, "up"));
+     up && !(glm::distance(glm::normalize(*up), glm::vec3(0, 1, 0)) <= kUprightTolerance)) {
+    const glm::vec3 forward = *target - *eye;
+    const glm::vec3 across =
+        glm::length(forward) > 0.0f ? *up - glm::normalize(forward) * glm::dot(*up, glm::normalize(forward)) : glm::vec3(0.0f);
+    if(glm::length(across) > kUprightTolerance) {
+      glm::mat4 world(1.0f);
+      world[1]       = glm::vec4(*up, 0.0f);
+      world[2]       = glm::vec4(-glm::normalize(forward), 0.0f);
+      world[3]       = glm::vec4(*eye, 1.0f);
+      camera.rollDeg = scene::viewThrough(world, glm::length(forward), camera.lens).rollDeg;
+    } else
+      out.notes.push_back("the free view's up isn't a direction across its line of sight: the camera is kept upright");
+  }
   if(const Json* lens = member(*free, "lens")) {
     if(const auto focalLength = numberOf(member(*lens, "focalLength")); focalLength && *focalLength > 0.0f)
       camera.lens.focalLengthMm = *focalLength;
@@ -513,14 +528,6 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
   }
 }
 
-void noteTheRest(const Json& file, SceneFile& out) {
-  // a backdrop of no kind, or "none", is nothing to draw
-  if(const Json* backdrop = member(file, "backdrop")) {
-    if(const std::string kind = stringOf(member(*backdrop, "kind")); !kind.empty() && kind != "none")
-      out.notes.push_back(std::format("its backdrop ({}) isn't drawn yet", kind));
-  }
-}
-
 // ---- Writing: each part beside where it is read, under the same keys
 
 // Whole numbers a JSON number holds exactly, as a double does (JavaScript's safe integers): 2^53
@@ -691,10 +698,13 @@ void writeView(const scene::CameraView& view, const scene::CameraView* was, cons
   out["active"] = active.empty() ? Json(nullptr) : Json(active);
   if(!freeMoved)
     return;
+  // upright, +Y; leaning, its up (the old app's lookat's up)
+  const glm::vec3 up = view.rollDeg == 0.0f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(scene::cameraToWorld(view)[1]);
+
   Json& free            = objectIn(out, "free");
   free["position"]      = vec3Json(view.eye);
   free["target"]        = vec3Json(view.target);
-  free["up"]            = vec3Json(glm::vec3(0.0f, 1.0f, 0.0f));  // upright, as it is kept
+  free["up"]            = vec3Json(up);
   Json& lens            = objectIn(free, "lens");
   lens["focalLength"]   = numberJson(view.lens.focalLengthMm);
   lens["dof"]           = view.lens.depthOfField;
@@ -866,6 +876,7 @@ Json sceneJson(const SceneSave& save) {
   writeSurroundings(save.stage.surroundings, save.wasSurroundings ? &*save.wasSurroundings : nullptr, file);
   props::writeMix(save.stage.surroundings.mix, save.wasSurroundings ? &save.wasSurroundings->mix : nullptr, file);
   writeLook(save.stage.look, save.wasLook ? &*save.wasLook : nullptr, file);
+  backdrop::write(save.stage.backdrop, save.wasBackdrop ? &*save.wasBackdrop : nullptr, file);
   animation::writePlayback(save.playback.get(), file);
   if(save.subdivision)
     file["subdivision"] = *save.subdivision;
@@ -935,8 +946,8 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
   readProps(json, folder, out);
   animation::readPlayback(json, out);
   readActiveCamera(json, out);
-  noteTheRest(json, out);
-  out.json = std::make_shared<const SceneJson>(SceneJson{std::move(json)});
+  out.backdrop = backdrop::read(json);
+  out.json     = std::make_shared<const SceneJson>(SceneJson{std::move(json)});
   return out;
 }
 

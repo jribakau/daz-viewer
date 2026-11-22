@@ -68,6 +68,20 @@ float3 skyLightIrradiance(SkyFrame* sky)
   return disk.radiance * (M_TWO_PI * (1.0 - disk.cosAngularRadius));
 }
 
+// What the air leaves of the sky's light on its way to a point of a planet whose vertical there is `up` and
+// which stands `heightKm` over the scene's floor along it, against what it leaves at the bake's observer
+// (whose light SkySunDisk::radiance is): the sun higher or lower over the point's own horizon, and none past
+// the planet's terminator (the old renderer's worldSunThrough, through the scene's air over the planet's
+// curve). 1 at the scene's origin.
+float3 skySunThroughOver(SkyFrame* sky, float3 up, float heightKm, float3 toLight)
+{
+  const SkySunDisk disk  = *sky->sunDisk;
+  const float      r     = clamp(disk.observerRadius + heightKm, g_skyAtmosphere.bottomRadius, g_skyAtmosphere.topRadius);
+  const float3     here  = GetTransmittanceToSun(g_skyAtmosphere, g_skyTransmittance, r, clamp(dot(up, toLight), -1.0, 1.0));
+  const float3     there = GetTransmittanceToSun(g_skyAtmosphere, g_skyTransmittance, disk.observerRadius, toLight.y);
+  return here / max(there, float3(kSkyLeastLight));
+}
+
 // The share of the sky's light the clouds let through to `worldPos`: their shadow on the land (the shadow
 // image, baked with the clouds), read where the sun's ray through the place comes up from the ground; past
 // that image's edge the wider one's, and past that the land's mean share. 1 under a clear sky.
@@ -274,24 +288,38 @@ float3 skySeen(SkyFrame* sky, float3 dir, float pixelAngle, bool withSun, bool w
   return skySeen(sky, dir, pixelAngle, withSun, withMoon, starShare);
 }
 
+// What the camera or a mirror sees of the sky along `dir` in front of something past the air (a planet's
+// body, seen in place of the stars, the moon and the sun's disk): the sky and its clouds, in the sky's units;
+// `through` is what they and the air leave of what is behind them (the old renderer's evalWorldSkyBehind)
+float3 skyInFront(SkyFrame* sky, float3 dir, out float3 through)
+{
+  float        leave;
+  const float3 radiance = skyAlong(sky, dir, leave);
+  through               = float3(0.0);
+  if(leave > 0.0)
+    through = leave * GetTransmittanceToSun(g_skyAtmosphere, g_skyTransmittance, (*sky->sunDisk).observerRadius, dir.y);
+  return radiance;
+}
+
 // --- the air between the camera and what it sees (the old renderer's evalAerialPerspective, a level land's)
 
 // The air along the segment from `eye` to `point` (the world's frame, scene units), marched through the
 // atmosphere (aerial_perspective.h.slang) from the eye's height: the bake's observer stands on the scene's
 // floor `floorY`, and the eye as high over it as it stands (the old renderer's
-// aerialPerspectiveEyeAltitudeKm). What it adds is in the sky's units; under the clouds the sums take their
+// aerialPerspectiveEyeAltitudeKm); a metre of the scene `airScale` metres of air (aerialPerspectiveScale: a
+// backdrop's land counts its air several times over, its height with it). What it adds is in the sky's units; under the clouds the sums take their
 // shade at the scene's origin, a haze's glow the share of the distant air the sun still reaches, and the
 // sun's one-sample estimate is left clear, for the caller to shadow where its point stands.
-AerialMarch skyAirBefore(SkyFrame* sky, float3 eye, float floorY, float3 point, float2 u)
+AerialMarch skyAirBefore(SkyFrame* sky, float3 eye, float floorY, float3 point, float2 u, float airScale = 1.0)
 {
-  const float3 displacement = (point - eye) * kSkyKmPerUnit;
+  const float3 displacement = (point - eye) * (kSkyKmPerUnit * airScale);
   // a surface the eye stands on has no air in front of it (and no direction to march along)
   if(dot(displacement, displacement) < kSkyLeastAirKm * kSkyLeastAirKm)
     return noAerialMarch();
   const SkySunDisk disk      = *sky->sunDisk;
-  const float      eyeKm     = sky->observerAltitude + max(eye.y - floorY, 0.0) * kSkyKmPerUnit;
+  const float      eyeKm     = sky->observerAltitude + max(eye.y - floorY, 0.0) * (kSkyKmPerUnit * airScale);
   const float3     observer  = float3(0.0, g_skyAtmosphere.bottomRadius + eyeKm, 0.0);
-  const float      skyRadius = skyEyeRadius(g_skyAtmosphere, disk.observerRadius, eyeKm, 1.0);
+  const float      skyRadius = skyEyeRadius(g_skyAtmosphere, disk.observerRadius, eyeKm, airScale);
   AerialMarch      march     = marchAerialPerspective(g_skyAtmosphere, g_skyTransmittance, g_skyScattering, g_skySingleMie,
                                                       g_skyIrradiance, observer, skyRadius, displacement, sky->toLight.xyz, u);
   march.inScatter -= march.sunInScatter * (1.0 - disk.cloudShadow) + march.glow * (1.0 - disk.sunlitGround);

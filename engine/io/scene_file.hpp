@@ -171,12 +171,15 @@ struct SceneFile {
   std::string activeCamera;
   /// Its free view (`view.free`), where the view goes back to from the camera it looks through; none
   /// when it has none
-  std::optional<scene::CameraView>     freeView;
-  Changes<scene::Look>                 look;          ///< the exposure, the tone map and the grade
-  Changes<scene::Surroundings>         surroundings;  ///< the environment, the sun and the ground
-  std::vector<std::string>             notes;         ///< what isn't drawn yet, a line each, for the log
-  std::string                          error;         ///< empty on success
-  std::shared_ptr<const SceneJson>     json;          ///< the file whole, for a save to write over
+  std::optional<scene::CameraView> freeView;
+  Changes<scene::Look>             look;          ///< the exposure, the tone map and the grade
+  Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
+  /// What stands round the scene (its `backdrop`, io/scene_backdrop.hpp): the default, nothing, for a
+  /// file that has none (the old app's)
+  scene::Backdrop                      backdrop;
+  std::vector<std::string>             notes;     ///< what isn't drawn yet, a line each, for the log
+  std::string                          error;     ///< empty on success
+  std::shared_ptr<const SceneJson>     json;      ///< the file whole, for a save to write over
   std::shared_ptr<const ScenePlayback> playback;  ///< its timeline (io/scene_animation.hpp); none when it keeps none
 
   bool ok() const { return error.empty(); }
@@ -212,6 +215,8 @@ struct SceneSave {
   std::optional<scene::Look>         wasLook;
   std::optional<scene::Surroundings> wasSurroundings;
   std::optional<scene::CameraView>   wasView;
+  /// The backdrop as `original` gives it, likewise: a value the same in both isn't written over
+  std::optional<scene::Backdrop> wasBackdrop;
   /// The props, in the order written. Each goes over its record in `original` (the n-th of an id over
   /// the n-th record of that id), its visibility and transform written where they differ from the
   /// record's, a DAZ figure's morphs and pose where it says to write them (SceneProp::writesMorphs,

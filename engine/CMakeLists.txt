@@ -8,17 +8,19 @@ fv_module(core
     core/cancel.hpp
     core/command_queue.hpp
     core/frame_pacer.cpp core/frame_pacer.hpp
+    core/later.hpp
     core/mapped_file.cpp core/mapped_file.hpp
     core/parallel.cpp core/parallel.hpp
     core/worker.hpp)
 fv_test(core
-  SOURCES core/tests/command_queue_test.cpp core/tests/frame_pacer_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
+  SOURCES core/tests/command_queue_test.cpp core/tests/frame_pacer_test.cpp core/tests/later_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
   DEPS fv_core)
 
 # The scene, Vulkan-free and knowing no file format: parts, materials, placements, the camera, the
 # stage (the view, the look, the light)
 fv_module(scene
   SOURCES
+    scene/backdrop.cpp scene/backdrop.hpp
     scene/camera.cpp scene/camera.hpp
     scene/clip.cpp scene/clip.hpp
     scene/color.cpp scene/color.hpp
@@ -49,11 +51,49 @@ fv_module(scene
     scene/tangents.cpp scene/tangents.hpp
     scene/transform.hpp
     scene/weather.cpp scene/weather.hpp
+    scene/world_draw.hpp
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
-  SOURCES scene/tests/camera_test.cpp scene/tests/clip_test.cpp scene/tests/color_test.cpp scene/tests/fabric_test.cpp scene/tests/flat_prop_test.cpp scene/tests/gizmo_test.cpp scene/tests/light_mix_test.cpp scene/tests/markers_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/skin_rain_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/sun_path_test.cpp scene/tests/tangents_test.cpp
+  SOURCES scene/tests/backdrop_test.cpp scene/tests/camera_test.cpp scene/tests/clip_test.cpp scene/tests/color_test.cpp scene/tests/fabric_test.cpp scene/tests/flat_prop_test.cpp scene/tests/gizmo_test.cpp scene/tests/light_mix_test.cpp scene/tests/markers_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/skin_rain_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/sun_path_test.cpp scene/tests/tangents_test.cpp
   DEPS fv_scene)
+
+# A small planet as the backdrop (the World tab): its fields from a seed or a planet file, its base map
+# (rain, wear, rivers, lakes), its ground as quads of a cube on the sphere, its map, and the light of the
+# bodies in its sky. Vulkan-free; its loops on core::parallelFor's threads
+fv_module(world
+  SOURCES
+    world/base_map.cpp world/base_map.hpp
+    world/body_light.cpp world/body_light.hpp
+    world/chart.cpp world/chart.hpp
+    world/features.cpp world/features.hpp
+    world/map_view.cpp world/map_view.hpp
+    world/parallel.hpp
+    world/planet.cpp world/planet.hpp
+    world/stream.cpp world/stream.hpp
+    world/world.cpp world/world.hpp
+  DEPS glm fv_scene
+  PRIVATE_DEPS fv_core nlohmann_json)
+fv_test(world
+  SOURCES world/tests/base_map_test.cpp world/tests/body_light_test.cpp world/tests/chart_test.cpp world/tests/features_test.cpp world/tests/map_view_test.cpp world/tests/planet_test.cpp
+    world/tests/stream_test.cpp world/tests/world_test.cpp
+  DEPS fv_world fv_core)
+
+# The backdrop's plants: planted land round the scene (a meadow, a forest), what grows on a planet by its
+# biomes, the kit of plant models and ground maps they are planted with (read, and fetched when the user asks)
+fv_module(plants
+  SOURCES
+    plants/garden.cpp plants/garden.hpp
+    plants/kit.cpp plants/kit.hpp
+    plants/kit_fetch.cpp plants/kit_fetch.hpp plants/kit_http.cpp
+    plants/land.cpp plants/land.hpp
+    plants/planet_plants.cpp plants/planet_plants.hpp
+  DEPS glm fv_scene fv_world
+  PRIVATE_DEPS fv_core fv_io nlohmann_json nvpro2::nvimageformats winhttp)  # WinHTTP: the kit's fetch, on the system's stack
+fv_test(plants
+  SOURCES plants/tests/garden_test.cpp plants/tests/kit_fetch_test.cpp plants/tests/kit_fixture.hpp plants/tests/kit_test.cpp
+    plants/tests/land_test.cpp plants/tests/planet_plants_test.cpp
+  DEPS fv_plants fv_world fv_core fv_io nlohmann_json)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
 # nvpro_core2's nlohmann_json for scene files)
@@ -66,6 +106,7 @@ fv_module(io
     io/image_write.cpp io/image_write.hpp
     io/pose_names.hpp
     io/scene_animation.cpp io/scene_animation.hpp io/scene_animation_json.hpp
+    io/scene_backdrop.cpp io/scene_backdrop.hpp
     io/scene_file.cpp io/scene_file.hpp
     io/scene_materials.cpp io/scene_materials.hpp
     io/scene_props.cpp io/scene_props.hpp
@@ -75,7 +116,7 @@ fv_module(io
     io/tiff.cpp io/tiff.hpp
   DEPS fv_scene
   PRIVATE_DEPS fv_core fastgltf fastgltf::simdjson nlohmann_json nvpro2::nvimageformats stb zlibstatic)
-fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_animation_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/scene_props_test.cpp io/tests/scene_sky_test.cpp io/tests/scene_weather_test.cpp io/tests/scene_worn_test.cpp io/tests/tiff_test.cpp
+fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_animation_test.cpp io/tests/scene_backdrop_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/scene_props_test.cpp io/tests/scene_sky_test.cpp io/tests/scene_weather_test.cpp io/tests/scene_worn_test.cpp io/tests/tiff_test.cpp
   DEPS fv_io nlohmann_json nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
@@ -91,7 +132,8 @@ set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h rend
   render/shaders/sky/sky_bruneton_io.h.slang render/shaders/sky/sky_bruneton_radiance.h.slang render/shaders/sky/sky_clouds.h.slang
   render/shaders/sky/sky_clouds_air.h.slang render/shaders/sky/sky_clouds_io.h.slang render/shaders/sky/sky_clouds_noise.h.slang
   render/shaders/sky/sky_io.h.slang render/shaders/sky/sky_trace.h.slang render/shaders/water.h.slang render/shaders/water_optics.h
-  render/shaders/weather_io.h render/shaders/weather_trace.h.slang)
+  render/shaders/weather_io.h render/shaders/weather_trace.h.slang
+  render/shaders/world_bodies.h render/shaders/world_io.h render/shaders/world_path.h render/shaders/world_sea.h render/shaders/world_sky.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS
@@ -154,9 +196,10 @@ fv_module(render
     render/viewport.cpp render/viewport.hpp render/viewport_display.cpp
     render/vma.cpp
     render/weather.cpp render/weather.hpp
+    render/world_frame.cpp render/world_frame.hpp
     ${FV_SHADERS} ${FV_SHADER_HEADERS_IN} ${FV_SPIRV_HEADERS}
   DEPS fv_core fv_scene nvpro2::nvvk
-  PRIVATE_DEPS ngx dxgi)  # DXGI: the window's display, HDR or not
+  PRIVATE_DEPS fv_world ngx dxgi)  # DXGI: the window's display, HDR or not
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 fv_test(render SOURCES render/tests/after_frame_test.cpp render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp render/tests/render_settings_test.cpp
   render/tests/readback_test.cpp
@@ -167,7 +210,8 @@ fv_test(render SOURCES render/tests/after_frame_test.cpp render/tests/alpha_draw
   render/tests/display_mode_test.cpp render/tests/hdr_output_test.cpp render/tests/picture_test.cpp render/tests/pixel_times_test.cpp
   render/tests/haze_test.cpp render/tests/ground_water_test.cpp render/tests/rain_test.cpp render/tests/weather_test.cpp
   render/tests/sky_test.cpp
-  DEPS fv_render)
+  render/tests/world_bodies_test.cpp render/tests/world_frame_test.cpp render/tests/world_sea_test.cpp
+  DEPS fv_render fv_world)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones
 # inflated by nvpro_core2's zlib-ng), and what they hold as the scene's models
@@ -241,7 +285,9 @@ fv_module(session
     session/session_rain.cpp session/session_rain.hpp
     session/session_sky.cpp
     session/session_wardrobe.cpp session/session_wardrobe.hpp
+    session/session_world.cpp session/session_world.hpp
+    session/plants_info.hpp session/session_plants.cpp session/session_plants.hpp
     session/view_presets.cpp session/view_presets.hpp
-  DEPS fv_core fv_doc fv_scene
+  DEPS fv_core fv_doc fv_scene fv_world fv_plants
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/animation_test.cpp session/tests/cameras_test.cpp session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/sky_test.cpp session/tests/pose_test.cpp session/tests/props_test.cpp session/tests/view_presets_test.cpp session/tests/wardrobe_test.cpp session/tests/weather_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)
+fv_test(session SOURCES session/tests/animation_test.cpp session/tests/cameras_test.cpp session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/plants_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/sky_test.cpp session/tests/pose_test.cpp session/tests/props_test.cpp session/tests/view_presets_test.cpp session/tests/wardrobe_test.cpp session/tests/weather_test.cpp session/tests/world_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)

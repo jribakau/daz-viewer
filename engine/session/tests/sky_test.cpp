@@ -1,6 +1,6 @@
-// The light round the scene as undo steps (session/session_sky.cpp): a lighting edit a step, a drag of
-// one control one step, an undo putting the stage's light back and the display drawing it, and the
-// physical sky's clock following the sun
+// The light round the scene and what stands round it as undo steps (session/session_sky.cpp): a lighting
+// edit a step, a drag of one control one step, an undo putting the stage's light back and the display
+// drawing it, the physical sky's clock following the sun, and the backdrop's edits steps alike
 #include "engine/scene/sun_path.hpp"
 #include "engine/session/session.hpp"
 
@@ -284,4 +284,52 @@ TEST(SessionSky, ALightingStepTellsTheLightListenerNotTheDocuments) {
   session.undo();  // an undo is the document's
   EXPECT_GE(documents, 1);
   EXPECT_EQ(session.document().stage.surroundings.sky.visibilityKm, 0.0f);
+}
+
+TEST(SessionSky, ABackdropEditIsAStepAsALightingEditIsAndAnUndoStandsItBack) {
+  // the old app journaled backdrop.set as it did lighting.set: a World tab edit an undo step, "Backdrop", a
+  // drag of one slider one step, and the two kinds of step undone in their order
+  using fv::scene::Backdrop;
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  open(session, display, ui, writeDusk());
+  const Backdrop opened = session.document().stage.backdrop;
+  int            lights = 0;
+  session.setLightListener([&] { ++lights; });
+
+  Backdrop meadow = opened;
+  meadow.kind     = Backdrop::Kind::Meadow;
+  session.setBackdrop(meadow);
+  EXPECT_EQ(session.history().undoLabel(), "Backdrop");
+  EXPECT_EQ(display.stages.back().backdrop.kind, Backdrop::Kind::Meadow);
+  EXPECT_TRUE(session.modified());
+  EXPECT_EQ(lights, 1) << "the history and the stage's readers are told, as of a lighting step";
+  for(int step = 1; step <= 4; ++step) {
+    meadow.air = 2.0 + double(step);
+    session.setBackdrop(meadow, "backdrop #3.0", Merge::Gesture);
+  }
+  Surroundings lit   = session.document().stage.surroundings;
+  lit.sun.azimuthDeg = 120.0f;
+  session.setSurroundings(lit);
+
+  session.undo();  // the light
+  EXPECT_EQ(session.document().stage.backdrop.air, 6.0);
+  EXPECT_NE(session.document().stage.surroundings.sun.azimuthDeg, 120.0f);
+  session.undo();  // the drag, whole
+  EXPECT_EQ(session.document().stage.backdrop.kind, Backdrop::Kind::Meadow);
+  EXPECT_EQ(session.document().stage.backdrop.air, Backdrop::kDefaultAir);
+  session.undo();  // the meadow
+  EXPECT_EQ(session.document().stage.backdrop, opened);
+  EXPECT_EQ(display.stages.back().backdrop, opened);
+  EXPECT_FALSE(session.modified()) << "back where it was saved";
+  EXPECT_FALSE(session.history().canUndo());
+  session.redo();
+  EXPECT_EQ(session.document().stage.backdrop.kind, Backdrop::Kind::Meadow);
+  EXPECT_EQ(display.stages.back().backdrop.kind, Backdrop::Kind::Meadow);
+  // nothing changed: no step
+  session.setBackdrop(session.document().stage.backdrop);
+  EXPECT_EQ(session.history().undoLabel(), "Backdrop");
+  session.undo();
+  EXPECT_EQ(session.document().stage.backdrop, opened);
 }

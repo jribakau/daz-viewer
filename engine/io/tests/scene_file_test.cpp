@@ -185,9 +185,12 @@ TEST(SceneFile, WhatItAsksForThatIsntDrawnYetIsNotedAndTheRestStillRead) {
   EXPECT_FLOAT_EQ(applied(file.look).exposure, 2.0f);
   // a tone map that isn't drawn yet is stood in for by Neutral, whatever the look had
   EXPECT_EQ(applied(file.look, Look{.toneMap = Look::ToneMap::Aces}).toneMap, Look::ToneMap::Neutral);
-  for(const char* words : {"version 4", "\"c:2\", which isn't a camera", "free view stands in", "upright",
-                           "agx tone map", "Neutral stands in", "physical"})
+  for(const char* words :
+      {"version 4", "\"c:2\", which isn't a camera", "free view stands in", "agx tone map", "Neutral stands in", "physical"})
     EXPECT_TRUE(hasNote(file, words)) << words;
+  // its up a quarter turn about the line of sight: the free view leans so, as the old app kept it
+  EXPECT_NEAR(file.view->rollDeg, -90.0f, 1e-3f);
+  EXPECT_FALSE(hasNote(file, "upright")) << notesOf(file);
 }
 
 TEST(SceneFile, TheToneMapIsReadAndOneTheFileDoesntGiveStaysAsItWas) {
@@ -542,11 +545,13 @@ fv::io::SceneSave saveOf(const fv::io::SceneFile& file, fv::scene::Stage from = 
   file.surroundings.applyTo(from.surroundings);
   if(file.view)
     from.view = *file.view;
+  from.backdrop = file.backdrop;
   return {.original        = file.json,
           .stage           = from,
           .wasLook         = from.look,
           .wasSurroundings = from.surroundings,
           .wasView         = file.view ? std::optional(from.view) : std::nullopt,
+          .wasBackdrop     = from.backdrop,
           .props           = file.props};
 }
 
@@ -909,4 +914,51 @@ TEST(SceneFile, AFileThatCantBeWrittenIsLeftAsItWas) {
   std::string   text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   EXPECT_EQ(text, "as it was");
   std::filesystem::remove(path.string() + ".saving");
+}
+
+TEST(SceneFile, TheSkyTheWeatherAndTheBackdropAreWrittenIntoTheirRecordsAndReadBack) {
+  // the lighting record holds the sky's and the weather's keys, the raster the ground's water, and the
+  // backdrop its own record (no raster keys of it), each written over what was read without the others'
+  fv::io::SceneSave save;
+  fv::scene::Stage& stage                = save.stage;
+  stage.surroundings.environment.source  = Environment::Source::Sky;
+  stage.surroundings.sky.clouds.coverage = 0.6f;
+  stage.surroundings.haze.on             = true;
+  stage.surroundings.haze.visibilityM    = 400.0f;
+  stage.surroundings.rain.on             = true;
+  stage.surroundings.ground.mode         = Ground::Mode::Water;
+  stage.surroundings.ground.depthM       = 0.4f;
+  stage.backdrop.kind                    = fv::scene::Backdrop::Kind::Planet;
+  stage.backdrop.wind                    = 20.0;
+  stage.backdrop.bodies.push_back({.azimuthDeg = 40.0});
+  const std::filesystem::path path = writeFile("sky world.fvscene", "");
+  ASSERT_TRUE(fv::io::writeSceneFile(path, save));
+  const auto json = jsonOf(path);
+  ASSERT_TRUE(json.contains("lighting") && json.contains("backdrop"));
+  EXPECT_EQ(json["lighting"]["envSource"], "sky");
+  EXPECT_TRUE(json["lighting"].contains("cloudCoverage"));
+  EXPECT_EQ(json["lighting"]["hazeEnabled"], true);
+  EXPECT_EQ(json["lighting"]["rainEnabled"], true);
+  EXPECT_EQ(json["backdrop"]["kind"], "planet");
+  EXPECT_FALSE(json.contains("raster") && json["raster"].contains("backdrop"));
+
+  const fv::io::SceneFile read = readSceneFile(path);
+  ASSERT_TRUE(read.ok()) << read.error;
+  const Surroundings back = applied(read.surroundings);
+  EXPECT_EQ(back.environment.source, Environment::Source::Sky);
+  EXPECT_EQ(back.sky.clouds.coverage, 0.6f);
+  EXPECT_EQ(back.haze, stage.surroundings.haze);
+  EXPECT_EQ(back.rain, stage.surroundings.rain);
+  EXPECT_EQ(back.ground.mode, Ground::Mode::Water);
+  EXPECT_EQ(read.backdrop, stage.backdrop.held());
+
+  // the haze edited alone: the rest of the lighting and the backdrop as they were written
+  fv::io::SceneSave again                   = saveOf(read);
+  again.stage.surroundings.haze.visibilityM = 900.0f;
+  ASSERT_TRUE(fv::io::writeSceneFile(path, again));
+  const fv::io::SceneFile edited = readSceneFile(path);
+  EXPECT_EQ(applied(edited.surroundings).haze.visibilityM, 900.0f);
+  EXPECT_EQ(applied(edited.surroundings).sky.clouds.coverage, 0.6f);
+  EXPECT_EQ(edited.backdrop, read.backdrop);
+  EXPECT_EQ(jsonOf(path)["backdrop"], json["backdrop"]);
 }

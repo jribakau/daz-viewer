@@ -47,7 +47,10 @@ struct RainNow {
 struct WeatherInputs {
   scene::Bounds bounds;            ///< the scene's, which the haze fills a sphere round and the ground lies under
   bool          hasScene = false;  ///< there is a scene: an empty stage's ground stands at 0
-  glm::vec3     eye{0.0f};         ///< the camera's, which the haze's sphere holds
+  /// The floor is drawn: none where land stands round the scene (a planet's ground, a meadow's), which takes
+  /// its place with its own water, so no wet floor, body of water or shadow catcher is drawn there either
+  bool      floor = true;
+  glm::vec3 eye{0.0f};  ///< the camera's, which the haze's sphere holds
   /// Where the scene's lamps stand (its lights but its directional ones), which the haze's sphere reaches
   std::span<const glm::vec3> lamps;
   WaterAddresses             water;

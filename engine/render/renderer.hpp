@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/render/world_frame.hpp"
 #include "engine/render/after_frame.hpp"
 #include "engine/render/develop_pass.hpp"
 #include "engine/render/display_mode.hpp"
@@ -84,6 +85,11 @@ public:
   /// next setScene; without, the stage is drawn empty.
   void dropScene(uint64_t lastFrame, bool holdPicture);
   bool hasScene() const { return m_scene && !m_scene->empty(); }
+  /// Whether the stage's floor is drawn (its ground's mode, the ground's water and the shadow catcher on it):
+  /// not where land stands round the scene (a planet's ground, a meadow's, a forest's), which takes its place
+  bool floorDrawn() const {
+    return m_stage.surroundings.ground.mode != scene::Ground::Mode::Off && !(hasScene() && m_scene->world());
+  }
   /// What the next submission must wait for before it reads a scene just set; given once
   std::optional<VkSemaphoreSubmitInfo> takeSceneWait() { return std::exchange(m_sceneWait, std::nullopt); }
   /// Frees the scenes and environment images replaced at or before `completedFrame` on the frame
@@ -305,12 +311,14 @@ private:
   std::vector<std::shared_ptr<void>>   m_retiring;  // replaced in the frame being recorded, until it is submitted
   /// The settled hair's compaction, once the frame its settle ended in is done (and again each frame until
   /// its answers are in)
-  AfterFrame     m_compaction;
-  scene::Bounds  m_sceneBounds;
-  scene::Stage   m_stage;
-  scene::Framing m_framing;
-  RenderSettings m_settings;           ///< as setSettings was given them, within their ranges
-  float          m_viewAspect = 0.0f;  // this frame's width over height
+  AfterFrame    m_compaction;
+  scene::Bounds m_sceneBounds;
+  /// A planet's part of the frames: its water's clock, the bodies' light summed, the eye's water (pathFrame's)
+  mutable WorldFrame m_worldFrame;
+  scene::Stage       m_stage;
+  scene::Framing     m_framing;
+  RenderSettings     m_settings;           ///< as setSettings was given them, within their ranges
+  float              m_viewAspect = 0.0f;  // this frame's width over height
 
   StrandSettlePass m_strandSettle;
   double           m_settledSeconds = 0.0;   ///< how long the scene's strand hair has settled, of kSettleSeconds

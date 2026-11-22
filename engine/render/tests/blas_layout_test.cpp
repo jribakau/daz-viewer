@@ -257,3 +257,21 @@ TEST(BlasLayout, ADragRefitsWhatItBuiltOrAPolishCompactedAndAPolishKeepsItRefitt
   // a polish builds it again compacted, refittable still
   EXPECT_EQ(blasMakeOf(true, BlasBefore{.refittable = true}), BlasMake::Polished);
 }
+
+TEST(BlasLayout, WhatMayCastNoShadowIsAnInstanceOfItsOwn) {
+  // a planet's grass (shadowless) placed once beside a prop's part at the same place: a BLAS each, its
+  // instance flagged, so a shadow ray can leave it out by its mask
+  RenderScene scene              = sceneOf(3, {{0, moved(0)}, {1, moved(0)}, {2, moved(1)}, {2, moved(2)}});
+  scene.placements[1].shadowless = true;
+  scene.placements[3].shadowless = true;
+  const BlasLayout layout        = layOutBlases(scene);
+  EXPECT_EQ(drawn(layout), placed(scene));
+  ASSERT_EQ(layout.instances.size(), 4u);
+  size_t flagged = 0;
+  for(const auto& instance : layout.instances) {
+    flagged += instance.shadowless;
+    const uint32_t p = layout.placementOf(uint32_t(&instance - layout.instances.data()), 0);
+    EXPECT_EQ(instance.shadowless, scene.placements[p].shadowless);
+  }
+  EXPECT_EQ(flagged, 2u);
+}

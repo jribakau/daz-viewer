@@ -172,3 +172,16 @@ TEST(Sky, AGroundOfWaterEditedIsAnEditOfTheSkyItsAirBouncesOff) {
   floor.ground.color            = glm::vec3(0.6f, 0.1f, 0.1f);
   EXPECT_TRUE(Sky::sameSky(s, floor));
 }
+
+TEST(SkyAtmosphere, LandRoundTheSceneIsTheGroundItsAirBouncesOff) {
+  // the old renderer's atmoLandAlbedo: a planet's or a meadow's ground seen whole, in place of the floor's
+  fv::scene::Surroundings s;
+  s.ground.mode       = fv::scene::Ground::Mode::Water;
+  s.ground.depthM     = 2.0f;
+  const glm::vec3 own = atmosphere::groundAlbedo(s.ground);
+  const glm::vec3 land(0.08f, 0.12f, 0.05f);
+  EXPECT_NE(own, land);
+  EXPECT_EQ(atmosphere::groundAlbedo(s.ground, land), land);
+  EXPECT_EQ(atmosphere::of(s, land).groundAlbedo, land);
+  EXPECT_EQ(atmosphere::of(s).groundAlbedo, own);
+}

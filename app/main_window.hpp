@@ -32,6 +32,7 @@ class ImageRender;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
+class WorldPanel;
 class MaterialPanel;
 class ModelExporter;
 class MorphsPanel;
@@ -83,6 +84,7 @@ public:
   Notices& notices() { return *m_notices; }
   /// The Animation tab: the clips, the transport, the keys
   AnimationPanel& animationPanel() { return *m_animationPanel; }
+  WorldPanel&     worldPanel() { return *m_worldPanel; }
   /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
   ViewportOverlays& overlays() { return *m_overlays; }
   /// View › Display: how the viewport draws the scene, and its legend
@@ -177,6 +179,7 @@ private:
   Sidebar*                                     m_sidebar       = nullptr;
   ScenePanel*                                  m_scenePanel    = nullptr;  // m_sidebar's
   LightPanel*                                  m_lightPanel    = nullptr;  // m_sidebar's
+  WorldPanel*                                  m_worldPanel    = nullptr;  // m_sidebar's
   CameraPanel*                                 m_cameraPanel   = nullptr;  // m_sidebar's
   RenderPanel*                                 m_renderPanel   = nullptr;  // m_sidebar's
   MaterialPanel*                               m_materialPanel = nullptr;  // m_sidebar's

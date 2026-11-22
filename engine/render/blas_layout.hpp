@@ -37,9 +37,10 @@ struct BlasLayout {
     bool                  settles    = false;  ///< its parts are a settling strand set's
   };
   struct Instance {
-    uint32_t  blas      = 0;
-    glm::mat4 toWorld   = glm::mat4(1.0f);
-    uint32_t  placement = 0;  ///< a part's own BLAS's instance: the placement it draws
+    uint32_t  blas       = 0;
+    glm::mat4 toWorld    = glm::mat4(1.0f);
+    uint32_t  placement  = 0;      ///< a part's own BLAS's instance: the placement it draws
+    bool      shadowless = false;  ///< what it draws may cast no shadow (scene::Placement::shadowless)
   };
 
   std::vector<Blas>     blases;

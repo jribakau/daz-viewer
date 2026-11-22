@@ -11,6 +11,8 @@
 #include "engine/scene/transform.hpp"
 #include "engine/session/gizmo_options.hpp"
 #include "engine/session/orbit_camera.hpp"
+#include "engine/session/plants_info.hpp"
+#include "engine/world/planet.hpp"
 
 #include <glm/glm.hpp>
 
@@ -50,6 +52,9 @@ class GizmoDrag;
 namespace detail {
 class DrawCache;
 struct DrawStats;
+class Planet;
+struct PlanetMade;
+class Plants;
 }  // namespace detail
 
 /// What a session draws its document with: the window's viewport (render::Viewport, through the
@@ -155,6 +160,7 @@ public:
       Wardrobe,     ///< something put on a figure or taken off (putOn)
       View,         ///< what the view did, or wouldn't (a locked camera looked through)
       Animation,    ///< a DAZ animation put on a figure (openAnimation)
+      World,        ///< the World tab's planet (setBackdrop)
     };
     About       about = About::Open;  ///< what it is about
     std::string text;                 ///< what to say, a sentence
@@ -171,6 +177,7 @@ public:
   /// Waits for the file being read; what it would still bring in is dropped
   /// Stops what the loaders are doing (an import stops where it next looks) and joins them
   void stop() {
+    stopPlanet();
     m_loads.request_stop();
     m_restyleStop.request_stop();
     m_rainStop.request_stop();
@@ -324,6 +331,67 @@ public:
                        doc::History::Merge        merge = doc::History::Merge::Window);
   /// The view's lens: the camera stays where it stands, and its field follows
   void setLens(const scene::Lens& lens);
+
+  // ---- the backdrop (session_world.cpp)
+  /// What stands round the scene (the World tab): into the document's stage, and drawn, as the
+  /// surroundings are. A planet is made on a worker of its own (its base map is a second or more), the one
+  /// being made stopped when another is asked for, and only what changed made again: its waves, wind, air
+  /// and bodies are the stage's to draw; its seed, radius, sea, hills or file make another; how far round
+  /// the figures it is level (as far as the scene's props reach) its quads alone. Its ground is then
+  /// streamed for the eye there, each cut drawn with the document's scene; until the first is, the scene
+  /// stands as it did. A planet file's seed, radius, sea and hills come back into the backdrop once read.
+  /// An undo step, "Backdrop", as the old app journaled backdrop.set (`kind` and `merge` as
+  /// setSurroundings takes them: a slider's drag one step); each version carries the backdrop it asks for
+  /// (doc::Scene::backdrop), and an undo or a redo stands the stage as its version does.
+  void setBackdrop(const scene::Backdrop& backdrop, std::string kind = {}, doc::History::Merge merge = doc::History::Merge::Window);
+  /// Where the planet files an author made are (resources/planets: <id>.json each, a backdrop's `planet`)
+  void                         setPlanetsFolder(std::filesystem::path folder);
+  const std::filesystem::path& planetsFolder() const { return m_planetsFolder; }
+  /// The planet under the scene, as the World tab says it
+  struct PlanetInfo {
+    enum class Stand : uint8_t {
+      Off,     ///< none asked for
+      Making,  ///< being made, or its first cut (the last planet's drawn meanwhile)
+      Ready,   ///< drawn
+    };
+    Stand       stand    = Stand::Off;
+    uint64_t    made     = 0;    ///< which planet is made, 0 none yet: another number is another planet
+    double      makeMs   = 0.0;  ///< the last planet's, its base map and site
+    double      radiusKm = 0.0;
+    double      levelM   = 0.0;  ///< how far round the figures its ground is level, metres
+    glm::dvec2  site{0.0};       ///< where the figures stand on it, latitude and longitude
+    std::string name;            ///< its planet file's; empty for a seed's own
+    uint32_t    quads     = 0;   ///< of the cut drawn
+    uint64_t    triangles = 0;
+    uint64_t    meshBytes = 0;  ///< the cut's meshes, as uploaded
+    std::string error;          ///< why its planet file couldn't be read
+  };
+  PlanetInfo planet() const;
+  /// What to call, on the UI thread, once the planet's state has changed (made, a cut drawn, gone)
+  void setPlanetListener(std::function<void()> listener) { m_planetListener = std::move(listener); }
+  /// Draws the planet's map of `view` off the UI thread; `done` gets it on the UI thread, unless another
+  /// is asked for first
+  void drawPlanetMap(const world::ChartView& view, std::function<void(world::PlanetMap)> done);
+  /// Lists Go to's places (world::goToSpots) off the UI thread; `done` gets them on the UI thread
+  void listPlanetSpots(std::function<void(std::vector<world::Spot>)> done);
+  /// Moves the view to `spot` (world::goToView): a move of the camera, as a standard view is, its
+  /// horizon the planet's there
+  void goToSpot(const world::Spot& spot);
+
+  // ---- the backdrop's plants (session_plants.cpp)
+  /// Where the backdrop's kit is (the app's assets/backdrop: the plants' models and the grounds' maps), read
+  /// as it is now the next time the backdrop plants anything: a meadow, a forest, a planet's biomes. Its
+  /// plants are read off the UI thread, only those the backdrop plants, and planted on a worker of their own
+  /// for the eye (session_plants.hpp).
+  void                         setKitFolder(std::filesystem::path folder);
+  const std::filesystem::path& kitFolder() const { return m_kitFolder; }
+  /// The kit as it is on disk now: read again (a fetch has filled it)
+  void kitChanged();
+  /// The plants as the World tab says them
+  PlantsInfo plants() const;
+  /// What to call, on the UI thread, once the plants' state has changed (read, planted, gone)
+  void setPlantsListener(std::function<void()> listener) { m_plantsListener = std::move(listener); }
+
   /// How DAZ assets are read (the app's Preferences)
   struct Loading {
     /// The widest a texture is kept, pixels (daz::LoadOptions::maxTextureSize): a larger one keeps its
@@ -362,9 +430,10 @@ public:
   /// file or whether it is modified may have changed (an open, an edit, an undo, a prop read, a save),
   /// so what shows them reads them again
   void setDocumentListener(std::function<void()> listener) { m_documentListener = std::move(listener); }
-  /// What to call, on the UI thread, once a lighting step (setSurroundings) made a version that differs in
-  /// its light alone: the history and whether the document is modified changed, and what shows the light
-  /// reads it again. The document listener isn't called for it (session/session_sky.cpp).
+  /// What to call, on the UI thread, once a lighting step (setSurroundings) or a backdrop step (setBackdrop)
+  /// made a version that differs in its stage alone: the history and whether the document is modified
+  /// changed, and what shows the light reads it again. The document listener isn't called for it
+  /// (session/session_sky.cpp).
   void setLightListener(std::function<void()> listener) { m_lightListener = std::move(listener); }
 
   /// The prop selected (doc::Prop::id), outlined in the view and edited by the Scene tab; 0 for none.
@@ -680,9 +749,39 @@ private:
     std::optional<scene::Look>         look;
     std::optional<scene::Surroundings> surroundings;
     std::optional<scene::CameraView>   view;
+    std::optional<scene::Backdrop>     backdrop;
     RecordIds                          ids;          // its records' ids, and those given since
     std::optional<int>                 subdivision;  // the level the file says its figures are at
   };
+
+  // the planet (session_world.cpp)
+  /// Asks the planet for what the document's backdrop stands on, the eye there
+  void planetWanted();
+  void planetMade(const detail::PlanetMade& made);
+  void planetCutChanged();
+  /// How far round the figures the planet is level: as far as what stands in the scene reaches, as measured
+  double planetClearing() const;
+  /// Adds the planet's cut to `scene`, the flattening of `version` with `bounds`, on its floor; and has
+  /// what stands in it measured once it stands still
+  void addPlanet(const std::shared_ptr<scene::RenderScene>& scene,
+                 const scene::Bounds&                       bounds,
+                 const std::shared_ptr<const doc::Scene>&   version);
+  /// Whether the planet's cut changed since it was drawn
+  bool planetStale() const;
+  /// The view moved: the planet's ground follows it
+  void planetFollows();
+  void stopPlanet();
+  // the plants (session_plants.cpp)
+  /// Asks the plants for what the document's backdrop plants, and gives the planet their plan
+  void plantsWanted();
+  /// Adds the plants' cut to `scene` (after the planet's), on the planet's floor or the land's own, and has
+  /// what stands in it measured for them once it stands still
+  void addPlants(const std::shared_ptr<scene::RenderScene>& scene,
+                 const scene::Bounds&                       bounds,
+                 const std::shared_ptr<const doc::Scene>&   version);
+  bool plantsStale() const;
+  /// The view moved: the plants follow it
+  void plantsFollow();
 
   void openModel(const std::filesystem::path& path);
   void openSceneFile(const std::filesystem::path& path);
@@ -767,6 +866,16 @@ private:
   /// and `merge` as doc::History::record takes them), drawn, and the light listener told; what is far
   /// back is made lighter only when it is a step of its own
   void recordLight(std::string kind, doc::History::Merge merge);
+  /// Gives every version that has no backdrop of its own (doc::Scene::backdrop: of before the first
+  /// backdrop edit) the stage's as it is now, in the document and its history alike (session_sky.cpp)
+  void backdropVersions();
+  /// After an undo or a redo: the stage's backdrop the version's, where it has one of its own, its planet
+  /// and plants asked for
+  void backdropAsVersion();
+  /// A version with the stage's light (where versions carry it) and backdrop (likewise) as they are now, an
+  /// undo step `label` (`kind` and `merge` as doc::History::record takes them), drawn, and the light
+  /// listener told
+  void recordStage(const char* label, std::string kind, doc::History::Merge merge);
   /// Reads the environment image at `path` on the image loader and has the display light with it;
   /// once it does, it is the document's, and its source Image if that is still what was last asked
   void loadImage(const std::filesystem::path& path);
@@ -1050,6 +1159,20 @@ private:
   // the figures' DAZ animations a scene file named, each read or being read: done, or the loads it was
   // asked for in (read again if those were stopped while the document stayed)
   std::map<std::shared_ptr<const doc::FigureAnimation>, std::stop_token> m_animationReads;
+  // the backdrop's planet (session_world.cpp): made and streamed on workers of its own, made the first time
+  // one is asked for; where its files are, what came of the last made, and who is told it changed
+  std::unique_ptr<detail::Planet> m_planet;
+  std::filesystem::path           m_planetsFolder;
+  double                          m_planetMadeMs = 0.0;
+  std::string                     m_planetError;
+  std::function<void()>           m_planetListener;
+  // the backdrop's plants (session_plants.cpp): read and planted on workers of their own, made the first time
+  // something planted is asked for; the land's floor, taken as props come and go (as the planet's)
+  std::unique_ptr<detail::Plants>      m_plants;
+  std::filesystem::path                m_kitFolder;
+  std::function<void()>                m_plantsListener;
+  float                                m_landFloor = 0.0f;
+  std::optional<std::vector<uint32_t>> m_landFloorFor;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
   // their own, so a slider's drag doesn't wait behind one either; versions are flattened for drawing on

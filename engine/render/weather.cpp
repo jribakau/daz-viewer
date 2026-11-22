@@ -78,9 +78,9 @@ float groundHeightOf(const scene::Bounds& bounds, bool hasScene) {
 shaderio::PathWeather pathWeather(const scene::Surroundings& s, const WeatherInputs& in) {
   shaderio::PathWeather w{};
   using Mode         = scene::Ground::Mode;
-  const bool  ground = s.ground.mode != Mode::Off;
+  const bool  ground = s.ground.mode != Mode::Off && in.floor;
   const float floor  = groundHeightOf(in.bounds, in.hasScene);
-  const bool  water  = s.ground.mode == Mode::Water && s.ground.depthM > 0.0f;
+  const bool  water  = ground && s.ground.mode == Mode::Water && s.ground.depthM > 0.0f;
   const float waterTop =
       floor + (water ? std::clamp(s.ground.depthM, scene::Ground::kShallowestM, scene::Ground::kDeepestM) : 0.0f);
 

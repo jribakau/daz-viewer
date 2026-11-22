@@ -184,6 +184,10 @@ struct Vertices {
   /// its own): xyz the way texture u grows, perpendicular to the normal; w the bitangent's sign, its
   /// direction w * cross(normal, tangent)
   std::vector<glm::vec4> tangents;
+  /// A colour each position, linear, which the base colour is multiplied by (glTF's COLOR_0; a planet's
+  /// ground, world/stream.hpp), or none: white. 8 bits a channel, red in the lowest byte, alpha in the
+  /// highest (packColor), as the old renderer kept a planet's ground's: what makes it dithers it.
+  std::vector<uint32_t> colors;
   /// Posed by a skin as it was flattened (scene::flatten): a pose or a reshape moves it on its own, so
   /// the renderer gives it an acceleration structure of its own, built again alone. False at rest.
   bool posed = false;
@@ -211,6 +215,9 @@ struct Placement {
   /// The part's place among its model's parts (Model::parts), which a pick reports: the surface a
   /// click met is that part's material
   uint32_t modelPart = 0;
+  /// It may cast no shadow: a planet's grass, whose shadows the renderer leaves out unless asked
+  /// (RenderSettings::grassShadows), a shadow ray passing through it
+  bool shadowless = false;
 };
 
 struct Strands;
@@ -226,6 +233,11 @@ struct SettlingStrands {
 
 /// What the renderer draws: the scene's props posed and placed in the world (scene::flatten), as
 /// materials, vertex sets, the parts that index them and where the parts are placed.
+/// A linear colour as Vertices::colors keeps it: each channel to the nearest of 255 steps, within 0 to 1
+uint32_t packColor(const glm::vec4& linear);
+
+struct WorldDraw;  // scene/world_draw.hpp
+
 struct RenderScene {
   std::string                               name;
   std::vector<Material>                     materials;
@@ -247,6 +259,9 @@ struct RenderScene {
   /// The water the rain left on its figures' skin and what each of its materials takes of the rain, one grid a
   /// material (scene/skin_rain.hpp, the session's draw's); none: none
   std::shared_ptr<const WaterTables> water;
+  /// The planet it stands on, when one does (the backdrop's, world/stream.hpp: its ground and inland water
+  /// among its parts): what the renderer draws of it beyond them, its sea and the sky's bodies; none for none
+  std::shared_ptr<const WorldDraw> world;
 
   /// The placed triangles' bounds in world space
   Bounds bounds() const;

@@ -12,6 +12,8 @@
 #include "engine/io/scene_file.hpp"
 #include "engine/session/pose_gizmo.hpp"
 #include "engine/session/session_animation.hpp"
+#include "engine/session/session_plants.hpp"
+#include "engine/session/session_world.hpp"
 #include "engine/session/session_draw.hpp"
 #include "engine/session/session_materials.hpp"
 #include "engine/session/session_props.hpp"
@@ -486,12 +488,13 @@ void Session::drawScene() {
   reshapeStale();
   // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn; a
   // light mix of the lamps or the glow other than the one it was flattened with is drawn again
-  const bool mixed = m_sentMix.sameInScene(m_doc.stage.surroundings.mix) && m_sentIsolated == isolated();
+  const bool mixed  = m_sentMix.sameInScene(m_doc.stage.surroundings.mix) && m_sentIsolated == isolated();
+  const bool planet = planetStale() || plantsStale();  // the planet's ground streamed in another cut, or the plants
   // and one whose figures' water changed (session_rain.cpp: a figure it no longer rains on dried first)
   updateSkinRain();
   const bool watered = m_skinWaterSent == m_skinWaterVersion;
-  if(!m_drawing && (m_doc.scene != m_sent || !mixed || !watered)) {
-    if(mixed && watered && drawnAlike(*m_doc.scene, *m_sent))
+  if(!m_drawing && (m_doc.scene != m_sent || !mixed || planet || !watered)) {
+    if(mixed && !planet && watered && drawnAlike(*m_doc.scene, *m_sent))
       m_sent = m_doc.scene;
     else
       startDraw();
@@ -546,6 +549,8 @@ void Session::startDraw() {
       m_sentMix      = mix;
       m_sentIsolated = solo;
       m_propBounds   = *perProp;
+      addPlanet(flattened, bounds, version);  // the planet's ground under it, as streamed for the eye
+      addPlants(flattened, bounds, version);  // and what grows on it, or on the land round the scene
       m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since, jumps](Display::Built built) {
         m_toUi([this, sent, built = std::move(built), bounds, stats, since, jumps] {
           sceneDrawn(sent, bounds, stats, since, built, jumps);
@@ -867,11 +872,13 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       // a file that lists props is the document; one that lists none sets the stage alone (and what
       // the open stopped of the document goes on), its light a lighting step as the Light tab's
       const bool stageAlone = file.props.empty();
-      if(stageAlone)
+      if(stageAlone) {
         lightVersions();
+        backdropVersions();
+      }
       takeSceneFile(file, opened);
       if(stageAlone) {
-        if(*m_doc.scene->surroundings != surroundingsWanted())
+        if(*m_doc.scene->surroundings != surroundingsWanted() || !(*m_doc.scene->backdrop == m_doc.stage.backdrop))
           recordLight({}, doc::History::Merge::Window);
         // looking through a camera, its view is the free view's to go back to: the camera stays looked
         // through, where it stands
@@ -996,9 +1003,13 @@ void Session::takeSceneFile(const io::SceneFile& read, File& file) {
     m_fitPending     = false;
     file.view        = m_doc.stage.view;
   }
-  file.look         = m_doc.stage.look;
-  file.surroundings = surroundings;  // as it asks for them: its environment image too, while it loads
+  file.look            = m_doc.stage.look;
+  file.surroundings    = surroundings;  // as it asks for them: its environment image too, while it loads
+  m_doc.stage.backdrop = read.backdrop;
+  file.backdrop        = read.backdrop;
   m_display.setStage(m_doc.stage);
+  planetWanted();
+  plantsWanted();
   if(m_stageListener)
     m_stageListener();
   if(read.view && m_viewListener)
@@ -1020,6 +1031,7 @@ std::string Session::save(const std::filesystem::path& path) {
                      .wasLook         = m_file.look,
                      .wasSurroundings = m_file.surroundings,
                      .wasView         = m_file.view,
+                     .wasBackdrop     = m_file.backdrop,
                      .subdivision     = subdivision()};
   // looking through a camera, the file's free view is where the free view was left
   if(m_viewCamera != 0)
@@ -1107,6 +1119,7 @@ std::string Session::save(const std::filesystem::path& path) {
              .look         = save.stage.look,
              .surroundings = save.stage.surroundings,
              .view         = save.stage.view,
+             .backdrop     = save.stage.backdrop,
              .ids          = std::move(ids),
              .subdivision  = save.subdivision};
   m_saved = m_doc.scene;
@@ -1439,6 +1452,7 @@ void Session::undo() {
     ++m_jumps;
     setScene(std::move(before));
     lightAsVersion();
+    backdropAsVersion();
     thinHistory();
     showAnimation();  // what moves, as its timeline stands it now
   }
@@ -1450,6 +1464,7 @@ void Session::redo() {
     ++m_jumps;
     setScene(std::move(after));
     lightAsVersion();
+    backdropAsVersion();
     thinHistory();
     showAnimation();
   }
@@ -1616,6 +1631,8 @@ void Session::setLens(const scene::Lens& lens) {
 void Session::viewMoved() {
   m_doc.stage.view = m_camera.view();
   m_display.setStage(m_doc.stage);
+  planetFollows();
+  plantsFollow();
   if(m_viewListener)
     m_viewListener();
 }

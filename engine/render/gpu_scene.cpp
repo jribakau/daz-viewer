@@ -35,6 +35,24 @@ static_assert(uint32_t(scene::Material::Alpha::Opaque) == shaderio::kAlphaOpaque
               && uint32_t(scene::Material::Alpha::Mask) == shaderio::kAlphaMask
               && uint32_t(scene::Material::Alpha::Blend) == shaderio::kAlphaBlend);
 
+/// FNV-1a over what is given it: what a version draws, to tell it from the version before (GpuScene::m_look)
+struct LookHash {
+  uint64_t value = 14695981039346656037ull;
+  void     add(const void* data, size_t bytes) {
+    const auto* p = static_cast<const unsigned char*>(data);
+    for(size_t i = 0; i < bytes; ++i)
+      value = (value ^ p[i]) * 1099511628211ull;
+  }
+  template <class T>
+  void add(const T& item) {
+    add(&item, sizeof(T));
+  }
+  template <class T>
+  void add(const std::vector<T>& items) {
+    add(items.data(), items.size() * sizeof(T));
+  }
+};
+
 constexpr VkBufferUsageFlags2 kGeometryUsage = VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT
                                                | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT
                                                | VK_BUFFER_USAGE_2_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -438,16 +456,17 @@ struct GpuScene::Geometry {
   VkDeviceAddress normals() const { return hasNormals ? buffer.address + normalsAt : 0; }
   VkDeviceAddress texCoords() const { return still->hasTexCoords ? still->buffer.address + still->texCoordsAt : 0; }
   VkDeviceAddress tangents() const { return hasTangents ? buffer.address + tangentsAt : 0; }
+  VkDeviceAddress colors() const { return hasColors ? buffer.address + colorsAt : 0; }
   VkDeviceAddress indices(uint32_t list) const { return still->buffer.address + still->lists[list].offset; }
 
   nvvk::ResourceAllocator*             alloc = nullptr;
   std::weak_ptr<const scene::Vertices> source;
   const scene::Vertices*               key = nullptr;
-  nvvk::Buffer                         buffer;  // what moves: its positions, normals and tangents
+  nvvk::Buffer                         buffer;  // what moves: its positions, normals and tangents, and its colours
   VkDeviceSize                         bytes       = 0;
   uint32_t                             vertexCount = 0;
-  VkDeviceSize                         normalsAt = 0, tangentsAt = 0;
-  bool                                 hasNormals = false, hasTangents = false;
+  VkDeviceSize                         normalsAt = 0, tangentsAt = 0, colorsAt = 0;
+  bool                                 hasNormals = false, hasTangents = false, hasColors = false;
   std::shared_ptr<Still>               still;
   bool                                 newStill = false;  // made for it, not shared: uploaded with it
 };
@@ -920,6 +939,7 @@ std::string GpuScene::plan(const Device&                   device,
                            bool                            polish,
                            std::shared_ptr<const Hidden>   hidden) {
   destroy();
+  m_world = scene.world;  // the planet it stands on, for the frames that draw it
   if(drawn && drawn->empty())
     drawn.reset();
   // the vertex sets the version drawn has, and those the props hidden kept, by their objects: checked when
@@ -1085,6 +1105,7 @@ std::string GpuScene::plan(const Device&                   device,
       };
       section(set.normals.size(), sizeof(glm::vec3), geometry->normalsAt, geometry->hasNormals);
       section(set.tangents.size(), sizeof(glm::vec4), geometry->tangentsAt, geometry->hasTangents);
+      section(set.colors.size(), sizeof(uint32_t), geometry->colorsAt, geometry->hasColors);
       geometry->bytes = end;
       need.buffers += end;
       m_stats.uploadedBytes += end;
@@ -1487,6 +1508,35 @@ std::string GpuScene::plan(const Device&                   device,
   // What the props hidden drew, of the version drawn's and what they kept before, for when they show again
   pending.hidden     = hiddenOf(scene, drawn.get(), hidden.get(), this);
   m_stats.hiddenKept = pending.hidden ? uint32_t(pending.hidden->geometries.size()) : 0;
+
+  // What it draws but a planet's ground (the placements no prop placed): its materials, their images, its
+  // lights, its settling hair and every prop's instance where it stands. The same as the version drawn's
+  // with a planet under both: only the ground was streamed in another cut.
+  LookHash look;
+  look.add(materials);
+  for(const std::shared_ptr<const scene::Image>& image : scene.images)
+    look.add(image.get());
+  look.add(lights.lights);
+  look.add(lights.profiles);
+  look.add(m_settle.get());
+  for(const BlasLayout::Instance& instance : layout.instances) {
+    const uint32_t blas = m_blasOf[instance.blas];
+    if(blas & kSettleBit) {
+      look.add(instance.toWorld);
+      continue;
+    }
+    if(m_blases[blas]->prop == 0)
+      continue;
+    look.add(m_blases[blas]->prop);
+    look.add(instance.toWorld);
+    for(const Blas::Part& part : m_blases[blas]->content) {
+      look.add(part.geometry);
+      look.add(part.list);
+      look.add(part.opaque);
+    }
+  }
+  m_look                  = look.value;
+  m_change.groundStreamed = drawn && !polish && m_world && drawn->m_world && m_look == drawn->m_look;
   return {};
 }
 
@@ -1612,6 +1662,7 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
                      .normals       = geometry.normals(),
                      .texCoords     = geometry.texCoords(),
                      .tangents      = geometry.tangents(),
+                     .colors        = geometry.colors(),
                      .indices       = geometry.indices(pending.listOf[p]),
                      .material      = scene.parts[p].material,
                      .emitterOffset = lights.entryEmitters[e],
@@ -1708,6 +1759,8 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
       uploads.push_back({buffer, geometry.normalsAt, bytesOf(set.normals)});
     if(geometry.hasTangents)
       uploads.push_back({buffer, geometry.tangentsAt, bytesOf(set.tangents)});
+    if(geometry.hasColors)
+      uploads.push_back({buffer, geometry.colorsAt, bytesOf(set.colors)});
     if(!geometry.newStill)
       continue;  // what doesn't move is a geometry before's
     const Geometry::Still& still = *geometry.still;
@@ -1935,9 +1988,11 @@ void GpuScene::writeInstances() {
     VkAccelerationStructureInstanceKHR instance{};
     instance.transform           = nvvk::toTransformMatrixKHR(placed.toWorld);
     instance.instanceCustomIndex = m_layout.blases[placed.blas].firstEntry;
-    // what settles isn't seen by the strands' collisions (shaders/strand_settle.h); every ray of the
-    // path tracer sees both
-    instance.mask = settling ? shaderio::kSettlingMask : shaderio::kSettleCollisionMask;
+    // what settles isn't seen by the strands' collisions (shaders/strand_settle.h), nor is a planet's grass
+    // (which a shadow ray may leave out too: GpuWorld::shadowMask); every other ray of the path tracer sees them
+    instance.mask                                   = settling          ? shaderio::kSettlingMask :
+                                                      placed.shadowless ? shaderio::kWorldShadowlessMask :
+                                                                          shaderio::kSettleCollisionMask;
     instance.instanceShaderBindingTableRecordOffset = 0;
     instance.flags                                  = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
     instance.accelerationStructureReference = settling ? settleBlasAddress(blas & ~kSettleBit) : m_blases[blas]->accel.address;

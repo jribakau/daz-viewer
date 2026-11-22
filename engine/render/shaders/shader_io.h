@@ -4,6 +4,8 @@
 #ifndef FV_SHADER_IO_H
 #define FV_SHADER_IO_H
 
+#include "world_io.h"
+
 #ifdef __cplusplus
 #include <glm/glm.hpp>
 
@@ -21,14 +23,16 @@ using uint2  = glm::uvec2;
 
 /// One entry of the part table: where a part's vertices and triangles are, and its material.
 /// Positions and normals are packed xyz floats (12 bytes a vertex), texture coordinates xy floats,
-/// tangents xyzw floats (scene::Vertices::tangents), indices 32-bit. Parts that share a vertex set
-/// point at the same vertices. No normals (0): its faces are shaded flat; no texture coordinates (0):
-/// its textures are read at their corner; no tangents (0): a normal map bends about a tangent of its own.
+/// tangents xyzw floats (scene::Vertices::tangents), colours 8 bits a channel in a word (scene::Vertices::
+/// colors), indices 32-bit. Parts that share a vertex set point at the same vertices. No normals (0): its
+/// faces are shaded flat; no texture coordinates (0): its textures are read at their corner; no tangents
+/// (0): a normal map bends about a tangent of its own; no colours (0): white.
 struct GpuPart {
   FV_ADDRESS(float) positions;
   FV_ADDRESS(float) normals;
   FV_ADDRESS(float) texCoords;
   FV_ADDRESS(float4) tangents;
+  FV_ADDRESS(uint32_t) colors;
   FV_ADDRESS(uint32_t) indices;
   uint32_t material;
   /// An emitting part's first triangle among its instance's emitters (PathFrame::instanceEmitters): the
@@ -195,6 +199,9 @@ struct PathFrame {
   /// The weather (render/weather.hpp: the haze, the ground's water and the shadow catcher, the rain where it
   /// lands, the skin's water); none without any
   FV_ADDRESS(PathWeather) weather;
+  /// A planet under the scene (world_io.h): its sea, its lakes' material, the water's motion and the
+  /// bodies in its sky; GpuWorld::seaTop's w 0 for none
+  GpuWorld world;
 };
 
 /// PathFrame::display's values: what the camera's rays draw (render::DisplayMode's pathView). The light

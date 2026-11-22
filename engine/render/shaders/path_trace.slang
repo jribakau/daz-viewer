@@ -46,6 +46,7 @@
 #include "sky/sky_trace.h.slang"  // the physical sky: set 2, PathFrame::sky
 #include "weather_trace.h.slang"    // the haze, the ground's water, the rain: PathFrame::weather
 #include "woven_opacity.h"
+#include "world_sea.h"  // a planet's sea and its lakes: what a ray meets of them
 #include "nvshaders/bsdf_functions.h.slang"     // bsdfEvaluateAll, bsdfSampleMixture
 #include "nvshaders/constants.h.slang"          // DIRAC, M_PI, M_TWO_PI
 #include "nvshaders/functions.h.slang"          // getSphericalUv, quatRotate, orthonormalBasis, powerHeuristic
@@ -210,7 +211,9 @@ struct Hit
   float  specular2Roughness;  // and its roughness, perceptual
   float3 emission;    // the radiance it gives off toward the ray's origin
   float  emitterPdf;  // the pdf over solid angle a light sample from the ray's origin had of it; 0: none could
-  uint   part;          // the part table's entry it met; kNoPart for the ground, kWaterPart for the water's surface
+  uint   part;          // the part table's entry it met; kNoPart for the ground and a planet's sea, kWaterPart for the ground's water's surface
+  uint   water;         // the planet's water's surface it met (world_sea.h's kHitSea, kHitInland); kHitNoWater
+  float  waterLevel;    // and that water's level over the sea, metres
   float  triangleSize;  // its triangle's: the side of the square of twice its area, scene units (Display › Density)
   float  wire;          // how much of the pixel its triangle's edges cover (Display › Wire's, else 0)
   float2 uv;            // its texture coordinates there; and the frame the skin's water lies in (waterFrame)
@@ -275,6 +278,33 @@ float4 readTexture(GpuTexture texture, float2 uv, float width)
 float3 vertex3(float* base, uint index)
 {
   return float3(base[index * 3], base[index * 3 + 1], base[index * 3 + 2]);
+}
+
+// A vertex's colour (GpuPart::colors: 8 bits a channel, red lowest, linear), its rgb
+float3 vertexColor(uint* colors, uint index)
+{
+  const uint c = colors[index];
+  return float3(float(c & 0xFFu), float((c >> 8u) & 0xFFu), float((c >> 16u) & 0xFFu)) * (1.0 / 255.0);
+}
+
+// Whether part `partIndex` is of a planet's lakes and rivers (GpuWorld::waterMaterial)
+bool worldWaterPart(PathFrame frame, uint partIndex)
+{
+  return frame.world.waterMaterial != kNoWorldMaterial && frame.parts[partIndex].material == frame.world.waterMaterial;
+}
+
+// Whether a ray along `direction` meets the water's surface where it meets a lake's or a river's mesh, part
+// `partIndex`'s triangle `primitive` placed by `toWorld`, at `at`: no surface where the path is on the side
+// it meets already, nor at a wall of the mesh's skirt to a path in the water, nor under the sea
+// (worldInlandHit)
+InlandHit worldInlandAt(PathFrame frame, uint partIndex, uint primitive, float3x4 toWorld, float3 at, float3 direction)
+{
+  const GpuPart part = frame.parts[partIndex];
+  const uint    first = primitive * 3;
+  const float3  p0 = mul(toWorld, float4(vertex3(part.positions, part.indices[first]), 1.0));
+  const float3  p1 = mul(toWorld, float4(vertex3(part.positions, part.indices[first + 1]), 1.0));
+  const float3  p2 = mul(toWorld, float4(vertex3(part.positions, part.indices[first + 2]), 1.0));
+  return worldInlandHit(worldSeaAt(frame.world, 0.0), at, direction, normalize(cross(p1 - p0, p2 - p0)), g_pathWater > 0.0);
 }
 
 float maxChannel(float3 c)
@@ -474,6 +504,9 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
 #endif
       keep = keep || alphaDraw(instance, partIndex, primitive, b, seed) < opacity;
     }
+    // a planet's lake or river: no opacity of its own (a shadow ray passes it), but its surface where it is one
+    if(!keep && worldWaterPart(frame, partIndex))
+      keep = !worldInlandAt(frame, partIndex, primitive, toWorld, ray.Origin + ray.Direction * query.CandidateTriangleRayT(), ray.Direction).passed;
     if(keep)
       query.CommitNonOpaqueTriangleHit();
   }
@@ -511,6 +544,34 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
       hit.metallic  = 0.0;
       hit.roughness = frame.groundRoughness;
       hit.coneWidth = coneWidth + frame.pixelAngle * tGround;
+      return true;
+    }
+  }
+  // a planet's sea: where the ray crosses its sphere first, its surface (not in a lake, where the sphere runs
+  // on under the lake's bed and is no surface)
+  if(worldHasSea(frame.world) && g_pathWater <= 0.0)
+  {
+    const Sea         sea      = worldSeaAt(frame.world, 0.0);
+    const SeaCrossing crossing = seaCrossing(sea, ray.Origin, ray.Direction, tScene);
+    if(crossing.t >= 0.0)
+    {
+      const float3 at = ray.Origin + ray.Direction * crossing.t;
+      float3       up = seaUp(sea, at);
+      if(dot(up, ray.Direction) > 0.0)
+        up = -up;
+      hit.part       = kNoPart;
+      hit.water      = kHitSea;
+      hit.waterLevel = 0.0;
+      hit.pos        = at;
+      hit.N          = up;
+      hit.Ng         = up;
+      hit.Ns         = up;
+      hit.shadowPos  = at;
+      hit.baseColor  = float3(0.0);  // clear: all it reflects is its surface's
+      hit.metallic   = 0.0;
+      hit.roughness  = kMinRoughness;
+      hit.ior        = kWaterIor;
+      hit.coneWidth  = coneWidth + frame.pixelAngle * crossing.t;
       return true;
     }
   }
@@ -650,6 +711,9 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
   const float4 base = readTexture(material.baseColorTexture, uv, width);
   const float4 mr   = readTexture(material.metallicRoughnessTexture, uv, width);
   hit.baseColor     = material.baseColor.rgb * base.rgb;
+  if(part.colors != nullptr)
+    hit.baseColor *= vertexColor(part.colors, triangle.x) * bary.x + vertexColor(part.colors, triangle.y) * bary.y
+                     + vertexColor(part.colors, triangle.z) * bary.z;
   hit.metallic      = material.metallic * mr.b;
   hit.roughness     = material.roughness * mr.g;
   hit.specular      = material.specularColor.w * readTexture(material.specularTexture, uv, width).a;
@@ -667,6 +731,24 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
       bend.z = sqrt(saturate(1.0 - bend.x * bend.x - bend.y * bend.y));
     bend.xy *= material.normalScale;
     hit.N = normalize(T * bend.x + B * bend.y + hit.N * bend.z);
+  }
+  // a planet's lake or river (the candidate loop kept it as the water's surface): the water's surface there,
+  // level, at its own level over the sea
+  if(worldWaterPart(frame, partIndex))
+  {
+    const InlandHit inland = worldInlandAt(frame, partIndex, query.CommittedPrimitiveIndex(), toWorld, hit.pos, ray.Direction);
+    hit.water              = kHitInland;
+    hit.cover              = 1.0;  // a surface, not the film its opacity would make it
+    hit.waterLevel         = max(seaHeight(worldSeaAt(frame.world, 0.0), hit.pos), 0.0);
+    hit.N                  = inland.normal;
+    hit.Ng                 = inland.normal;
+    hit.Ns                 = inland.normal;
+    hit.shadowPos          = hit.pos;
+    hit.baseColor          = float3(0.0);
+    hit.metallic           = 0.0;
+    hit.roughness          = kMinRoughness;
+    hit.ior                = kWaterIor;
+    return true;
   }
   // what it gives off toward the ray: off its front alone for an emitter so made (the side its
   // winding faces, as the emitters' table has it); and the pdf a light sample from the ray's origin
@@ -699,7 +781,7 @@ float visibility(PathFrame frame, float3 origin, float3 direction, float tMax, f
   ray.TMin      = 0.0;
   ray.TMax      = tMax;
   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-  query.TraceRayInline(g_tlas, RAY_FLAG_NONE, kAllInstances, ray);
+  query.TraceRayInline(g_tlas, RAY_FLAG_NONE, frame.world.shadowMask, ray);  // (a planet's grass only when asked)
   float through = 1.0;
   while(query.Proceed())
   {
@@ -1080,6 +1162,8 @@ void addLight(PathFrame frame, inout float3 sample, float3 light, bool indirect)
   sample += light;
 }
 
+#include "world_path.h"  // a path through a planet's water and under its sky
+
 // The light a light sample adds to the pixel through the BSDF at `hit`, along a path of `throughput`
 // toward the eye along `toEye`: a direction toward the light and its radiance, `pdf` its light-sample
 // pdf (DIRAC for a point), weighed against the BSDF's sample unless that can't find it (`alone`: no
@@ -1121,8 +1205,11 @@ float3 lightThrough(PathFrame frame, Hit hit, PbrMaterial mat, float3 toEye, flo
   const float3    origin  = leaveSurface(hit.shadowPos, hit.Ng);
   const ShadowRay shadow  = shadowRayFrom(origin, hit.pos, toLight, tMax, kRayFar);
   const float     through = visibility(frame, origin, shadow.direction, shadow.tMax, hit.coneWidth, seed);
-  // through a body of water: what its surface and the water take (weather_trace.h.slang)
-  return through > 0.0 ? light * through * weatherShadow(frame, origin, shadow.direction, shadow.tMax) : float3(0.0);
+  // through a body of water: what its surface and the water take, the ground's (weather_trace.h.slang) or a
+  // planet's (world_path.h), one of them at most (land in the floor's place has no ground water)
+  return through > 0.0 ? light * through * weatherShadow(frame, origin, shadow.direction, shadow.tMax)
+                             * worldShadowWater(frame, origin, shadow.direction, shadow.tMax) :
+                         float3(0.0);
 }
 
 // What a surface reflects seen along a view at `NoV` to its normal, as Ray Reconstruction's specular
@@ -1271,8 +1358,9 @@ float3 flatColor(PathFrame frame, Hit hit, float3 toEye)
 static uint g_timeSlot = kPixelTimeSky;
 #endif
 
-// The air between the eye and the camera's first hit at `point`, under the physical sky (skyAirBefore): the
-// path's light `sample` behind it dimmed and the air's own added, the sun's share of that only where a
+// The air between the eye and the camera's first hit at `point`, under the physical sky (skyAirBefore, the
+// backdrop's air over land counting its metres several times over: worldAirScale): the path's light `sample`
+// behind it dimmed and the air's own added, the sun's share of that only where a
 // shadow ray from a point picked along it reaches the sun, so shafts form through gaps and the air under a
 // roof stays dark (only the sun's single scattering: the rest is the whole sky's, left unshadowed). The ray
 // is traced only as often as it can matter, kAirSunShare of the pixel (contribution_roulette.h): over a
@@ -1281,7 +1369,7 @@ float3 throughAir(PathFrame frame, float3 sample, float3 point, inout uint seed)
 {
   const float2      u       = float2(rand(seed), rand(seed));
   const float3      eye     = frame.eye.xyz;
-  const AerialMarch march   = skyAirBefore(frame.sky, eye, frame.ground.x, point, u);
+  const AerialMarch march   = skyAirBefore(frame.sky, eye, frame.ground.x, point, u, worldAirScale(frame));
   const float3      toScene = frame.envColor.rgb * frame.envIntensity;
   const float3      behind  = sample * march.transmittance;
   float3            air     = march.inScatter * toScene;
@@ -1290,12 +1378,25 @@ float3 throughAir(PathFrame frame, float3 sample, float3 point, inout uint seed)
     air -= march.sunInScatter * toScene;
     // the clouds' shadow where the picked point stands: the air under a gap lit, the rest not
     const float3 sunPoint    = lerp(eye, point, march.sunPoint);
-    const float3 sunEstimate = march.sunEstimate * cloudSunShare(frame.sky, sunPoint, frame.toSun.xyz) * toScene;
+    const float3 sunEstimate = march.sunEstimate * sunThroughAt(frame, sunPoint, frame.toSun.xyz) * toScene;
     const float  chance      = contributionTraceChance(luminance(sunEstimate), luminance(behind + air), kAirSunShare);
     if(chance >= 1.0 || rand(seed) < chance)
       air += weatherVisibility(frame, sunPoint, frame.toSun.xyz, kRayFar, seed) * sunEstimate / chance;
   }
-  return behind + air;
+  // the land's end (GpuWorld::land): toward it what was met gives way to what the sky draws that way, its
+  // ground under the horizon with all its air in front, so the land has no rim (the old renderer's landFade)
+  const float3 seen = behind + air;
+  const float2 fade = frame.world.land.xy;
+  if(fade.y > 0.0)
+  {
+    const float share = smoothstep(fade.x, fade.y, length(point.xz));
+    if(share > 0.0)
+    {
+      float leave;
+      return lerp(seen, skyAlong(frame.sky, normalize(point - eye), leave) * toScene, share);
+    }
+  }
+  return seen;
 }
 
 // One sample of the light reaching the eye through the pixel at `pixel`, jittered by `seed` (in a DLSS
@@ -1326,6 +1427,10 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     ray.Origin += offset;
     ray.Direction = normalize(focused - offset);
   }
+
+  // a planet's water: the waves' moment and way, and the water the eye is in
+  seaWaterMotion(frame.world.sea.z, frame.world.waterWay.z);
+  g_pathWater = worldEyeWater(frame, ray.Origin);
 
   guide                = {};
   float3 sample        = float3(0.0);
@@ -1367,6 +1472,15 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
         break;
       throughput *= waterExtinctionOver(along);
     }
+    // a segment under a planet's water takes the light the water scatters toward it, and is charged its
+    // extinction; one that meets nothing ends in it, with that light
+    else if(pathInWater())
+    {
+      addLight(frame, sample, throughput * worldWaterInScatter(frame, ray.Origin, ray.Direction, along, coneWidth, seed), indirect);
+      if(!met)
+        break;
+      throughput *= exp(-kSeaExtinction * along);
+    }
     if(!met)
     {
       if(depth == 0)
@@ -1377,8 +1491,10 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
             guide = skyGuide(ray.Direction);
           return flatBackground(frame, ray.Direction);
         }
+        // the camera's backplate, through any film crossed; a planet's bodies before the stars, the moon and
+        // the sun's disk, the air in front of them (worldSkyBehind)
         float        starShare;
-        const float3 seen = background(frame, ray.Direction, starShare);  // the camera's backplate, through any film crossed
+        const float3 seen = worldSkyBehind(frame, ray.Origin, ray.Direction, background(frame, ray.Direction, starShare), starShare);
         if(!guided)
           guide = skyGuide(ray.Direction, starShare);
         // through the shadow catcher's darkening, if it crossed one; the haze before it after the loop
@@ -1391,7 +1507,9 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
       // and a narrow lobe see the physical sky per ray, as sharp as the camera does (the field agrees with
       // it but in sharpness, so it is weighed as the field is). While the moon is the light a mirror sees
       // its face, and its even disk isn't added; a narrow lobe its disk weighed against its light sample,
-      // and not its face (the old renderer's evalSunDiskBackground): either sees it once.
+      // and not its face (the old renderer's evalSunDiskBackground): either sees it once. A planet's body
+      // before it is seen in its place; and the sun's disk is what the clouds, the bodies and a planet's air
+      // leave of it (sunThroughAt).
       const bool delta     = lastPdf == DIRAC;
       const bool moonLight = frame.sky != nullptr && skyLightIsMoon(frame.sky);
       float3     light     = frame.sky != nullptr && (delta || lastPdf > kSkyNarrowLobePdf) ?
@@ -1400,10 +1518,12 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
                                environmentLight(frame, ray.Direction);
       if(lastPdf != DIRAC && environmentLights(frame))
         light *= powerHeuristic(lastPdf, environmentPdf(frame, ray.Direction));
+      light = worldSkyBehind(frame, ray.Origin, ray.Direction, light);
       if(sunOn(frame) && inSun(frame, ray.Direction) && !(delta && moonLight))
       {
         const float sunPdf = 1.0 / (M_TWO_PI * frame.toSun.w);
-        light += sunIrradiance(frame) * sunShareAt(frame, ray.Origin) * sunPdf * (lastPdf == DIRAC ? 1.0 : powerHeuristic(lastPdf, sunPdf));
+        light += sunIrradiance(frame) * sunThroughAt(frame, ray.Origin, frame.toSun.xyz) * sunPdf
+                 * (lastPdf == DIRAC ? 1.0 : powerHeuristic(lastPdf, sunPdf));
       }
       addLight(frame, sample, throughput * light, indirect);
       break;
@@ -1477,6 +1597,21 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     mat.roughness = maxRoughness;
 #endif
 
+    // a planet's water's surface: lit off its reflection where the waves spread it (the sun's glitter), then
+    // the path reflects off it or goes through. Through it is a clear crossing: the light beyond is what the
+    // vertex before sampled too (its shadow rays cross the water), and is weighed against that vertex's samples
+    if(hit.water != kHitNoWater)
+    {
+      const WaterFace face = worldWaterFace(frame, hit, ray.Direction);
+      worldWaterLights(frame, hit, face, toEye, throughput, last, indirect, rest, seed, sample);
+      float reflected;
+      if(worldWaterCross(frame, hit, face, ray, seed, reflected))
+        lastPdf = reflected;
+      coneWidth = hit.coneWidth;
+      depth++;
+      continue;
+    }
+
     // what the surface gives off toward the ray's origin: whole seen from the camera or past a
     // mirror's bounce, else weighed against the light sample that could have found it; Clay's camera
     // sees an emitter as clay, its light on the rest
@@ -1498,7 +1633,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     {
       float3       toLight;
       float        pdf;
-      const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), toLight, pdf) * sunShareAt(frame, hit.pos);
+      const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), toLight, pdf) * sunThroughAt(frame, hit.pos, toLight);
       addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, kRayFar, last, rest, seed), indirect);
     }
     if(frame.lightCount > 0)

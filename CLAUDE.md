@@ -80,7 +80,7 @@ The document (`engine/doc`) is its stage and a version of its scene: every prop 
 a group, one hidden or unreadable too; a hidden one is read once it is shown), each placed in its parent. A
 version is never changed: an edit (`Session::setPlacement`, `setShown`) makes a new one sharing the models,
 and undo and redo move between versions (`doc::History`; quick edits of a kind merge into one step). The
-stage is saved; its light is an undo step (each version carries it), its view and look aren't. The newest version is drawn one at a time, sharing with the one drawn
+stage is saved; its light and its backdrop are undo steps (each version carries them), its view and look aren't. The newest version is drawn one at a time, sharing with the one drawn
 what didn't change (below); edits made meanwhile coalesce into the next draw. A save (`io::writeSceneFile`) writes over
 the JSON the file was read as, so what the app doesn't read is kept, and writes only what changed since it
 was read: a field of the look is a line in `writeLook`, beside `readLook`. The Scene tab (`app/scene_panel.*`)
@@ -467,9 +467,80 @@ figure's subdivision). A pick of the scene the GPU still draws after a wear renu
 of the figure now (`m_onGpu`, `detail::samePart`). Preferences' content folders reach the Wardrobe tab too
 (`WardrobePanel::setLibraries`). Display › Time's scale and legend over a picture traced in bands are the whole
 picture's (`PixelTimeSweep` sums the frames' readings until they hold every band), and the pacing log counts a frame
-that traced a band as traced. A smoke run's log is written line
+that traced a band as traced. Under the physical sky the land and the sea
+are lit as the scene is: every light sample of the sun, a ray that meets its disk, the haze's and the water's light
+and the air's sun take `sunThroughAt` (world_path.h: the clouds' shadow, the bodies before the sun, and over a planet
+the air over the point, `skySunThroughOver`, Earth's tables over the planet's curve, so the light reddens toward its
+dusk and ends at its terminator), the camera's first hit has the aerial perspective with the backdrop's air over land
+(`worldAirScale`, `GpuWorld::land`, once over a planet) and a meadow's or forest's land fading into the sky's own
+ground before it ends (`WorldFrame::kLandFadeFrom`), and the sky's air bounces off the land's colour
+(`atmosphere::groundAlbedo`'s `land`). The bodies stand past the air in the physical sky: before its stars, its moon
+and the sun's disk, the air and the clouds in front of them (`worldSkyBehind`, `skyInFront`), lit by the sun above
+the air (`GpuWorld::bodySun`) whether the sun or the moon lights the scene. The sea and the ground's water are one
+water: `water_optics.h` (its index, absorption, scattering, phase and Fresnel) and `ground_water.h`'s waves, the sea's
+laid larger and moved by the planet's clock (`seaMotion`). A smoke run's log is written line
 by line, and a crash says in it where it happened and on which thread (`app/crash_log.*`: each frame a module and an
 offset, which the linker's `build/bin/Release/figure_viewer.map` names).
+
+The World tab (`app/world_panel.*`, the old app's WorldPanel.svelte) edits the stage's `scene::Backdrop`
+(`scene/backdrop.*`, a scene file's `backdrop` record read and written field by field as the old app did,
+`io/scene_backdrop.*`, its old `raster` keys read too; an undo step as the light is, "Backdrop", each version carrying
+it, `doc::Scene::backdrop`, the old app's journaled backdrop.set: `session_sky.cpp`): none, a meadow
+or a forest (planted land, kept and saved, the plants' to draw) or a planet. The planet is `engine/world` (the old
+renderer's fv_world*, Vulkan-free: its fields' stages, biomes, base map of rain, wear, rivers and lakes,
+`world/base_map.*`; a planet file's features, `world/features.*`, from `resources/planets`, `world/planet.*`; its map,
+`world/chart.*` and `world/map_view.*`; the bodies' light, `world/body_light.*`), made by `Session::setBackdrop` on a
+worker of its own (`session/session_world.*`, `detail::Planet`), the one under way stopped when another is asked for and
+made again only for what makes its land (the waves, wind and bodies are the stage's; a clearing round the props' reach,
+`world::levelFor`, its quads alone, and one asked while it is made is taken when it is; a planet file read again at
+every backdrop set, made again when it says otherwise). The clearing is the old renderer's Standing: the furthest
+triangle no skin poses between the floor and 25 m over it (`world::standingReach`), measured on the planet's second
+worker once the props have stood still `Planet::kStandStill` (`core::Later`, a debounce), so a drag or a play levels the
+land once it stops. The planet's floor is the scene's lowest point taken as props come and go, not as they pose, play or
+are dragged (the old autoGround). The cut drawn carries the planet it is of (`detail::PlanetCut::world`): the last
+planet stands, with its own sea, until the next one's first cut is whole (`PlanetInfo::Stand::Making` until then,
+`PlanetInfo::made` saying which planet the panel's places and map are of). Its ground is streamed for the eye
+(`world/stream.*`: the old followPlanet's whole cuts of a cube's quadtrees, a batch of quads at a time on
+`core::parallelFor`; an eye that stops is followed where it stands every `Planet::kSpeedStep` until its speed has died
+down, as the old one's every frame), each cut a `world::Chunk`'s shared vertex sets (their colours
+`scene::Vertices::colors`, 8 bits a channel, read by the path tracer as glTF's COLOR_0 would be) appended to the draw's
+scene after its flatten (`Session::addPlanet`) with `RenderScene::world` (`scene/world_draw.hpp`), so the GPU shares
+what a cut keeps and its memory is the build's to check; a cut streamed under the same scene restarts the still but
+keeps Ray Reconstruction's history (`GpuScene::Change::groundStreamed`). The path tracer meets the sea as the sphere at
+its level and the lakes' and rivers' meshes as its surface (`shaders/world_sea.h`, `world_path.h`: refraction, a clear
+crossing for MIS as the old `clearCrossing`, light samples off its reflection's Gaussian-slope lobe,
+`seaReflectionDensity`, the sun's glitter; extinction, the water's single scattering, a shadow ray's Fresnel share and
+caustic), sees the bodies where a ray leaves the scene and their shadow on the sun (`world_sky.h`, `world_bodies.h`;
+under the physical sky alone, `WorldFrame::skyHasWorld`, which takes the sky lane's `Source::Sky` when it is there), all
+from `PathFrame::world` (`render/world_frame.*`; the water's clock runs in a wind and keeps the view a moving one); the
+ground plane gives way to it, and so do the weather's wet floor, body of water and shadow catcher
+(`Renderer::floorDrawn`, `WeatherInputs::floor`). Go to (`world::goToSpots`, `Session::goToSpot`, its horizon levelled by the view's roll, which a scene file's
+`view.free.up` keeps both ways) and the Map (`app/planet_map.*`: the image drawn off the UI thread,
+`Session::drawPlanetMap`, its marks over it, a click copying a latitude and longitude) are the tab's. `--world`
+exercises a smoke run's planet (samples/00.fvscene stands on one).
+
+The backdrop's plants are `engine/plants` (the old renderer's fv_backdrop.cpp and fv_world_plants.cpp, their numbers
+kept): a meadow's or a forest's land (`plants/land.*`: its height and ground mesh, its layers scattered, its grass and
+drifts as tiles laid round the figures and the eye, kept clear of what stands in the scene, `plants::Standing`), and what
+grows on a planet by its biomes (`plants/planet_plants.*`: each quad's stands with their reach, a far wood's canopy as
+its ground's lift, the grass tiled on its cube's faces). The kit is a folder of Poly Haven's models and ground maps
+(`plants/kit.*`, the app's assets/backdrop, kit.json and the user's kit.local.json); its plants are read on the
+session's reader, only those the backdrop plants, into one table (`plants/garden.*`: every model's materials, images,
+sets and parts, each role's variants, each tile's plants merged into one mesh). The session plants on a worker of its
+own (`session/session_plants.*`, `detail::Plants`) and hands each cut to the UI thread, which appends it to the draw
+after the planet's (`Session::addPlants`): the garden's parts placed many times (each such part a BLAS of its own, an
+instance a place: `blas_layout`), their objects shared draw to draw so the GPU keeps them and its memory check counts
+them once; a land's own ground with `WorldDraw::land`, which takes the floor's place. A planet's quads are made with
+the plants' plan (`world::ChunkPlan`: their stands as `world::ChunkExtra`, the canopy's lift; `Planet::plant`), each
+plant shown from as near as its reach, grown in by steps. A planet's grass is `Placement::shadowless`, an instance of
+`kWorldShadowlessMask` that a shadow ray leaves out unless the World tab's Grass shadows asks
+(`RenderSettings::grassShadows`, `GpuWorld::shadowMask`). The World tab's Plants section (`app/world_plants.cpp`)
+has the old one's controls and its Download the plants (`app/kit_download.*`, `plants/kit_fetch.*`: the old
+backdrop_kit.rs over WinHTTP, `plants/kit_http.cpp`; its images UASTC KTX2s, which the reader transcodes to BC7; its
+tests serve a Poly Haven of their own, never the network). `--plants` logs a smoke run's planting and plants it again,
+timed; `FV_BACKDROP_KIT` names the kit for the test that reads the real one (with `FV_PLANET_FILES`, resources/planets,
+the one that plants samples/00.fvscene's planet). A planet's places (the old fv_world_places*: estates, farms, the roads
+between them) aren't settled yet: the backdrop's `places` is kept and saved.
 
 ## Conventions for `engine/` and `app/`
 
