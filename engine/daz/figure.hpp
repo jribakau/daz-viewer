@@ -97,8 +97,10 @@ constexpr std::string_view kFiberBrows    = "G9EyebrowFibers";
 
 /// Loads a DAZ asset and what it wears: each node's geometry with its UV set, as triangles in metres
 /// (DSON's are centimetres), a part for each of its material groups with the material the file gives
-/// that group, and the images they read, decoded beside each other. Material presets go over the
-/// materials as DAZ Studio puts them on (applyPreset()): a brow's own (DAZ's for its style), then
+/// that group, and the images they read, decoded beside each other. What it wears is the request's,
+/// then each add-on its character's post-load script loads (Genesis 9's eyes, mouth, tear, lashes and
+/// brows) that it doesn't wear or have a node of already, as DAZ Studio puts them on. Material presets
+/// go over the materials as DAZ Studio puts them on (applyPreset()): a brow's own (DAZ's for its style), then
 /// those a character's post-load script names for each add-on it wears (Genesis 9's eyes, mouth,
 /// lashes), each item's colour, then the request's presets, then its choices and the maps its edits
 /// swap (applyChoices).

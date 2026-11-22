@@ -366,6 +366,7 @@ std::string keyOfPiece(const std::string& base, uint32_t piece) {
 // An add-on a character's post-load script loads (Genesis 9's eyes), and the material presets it puts
 // on it, as library paths
 struct Addon {
+  std::string              name;  // its node's name (Genesis9Eyes): a figure that has one isn't given another
   std::string              file;
   std::vector<std::string> presets;
 };
@@ -392,7 +393,7 @@ std::vector<Addon> addonsOf(const DsonFile& duf) {
       const auto value = member(field.value, "value");
       if(!value || textOf(*value, "AssetFile").empty())
         continue;
-      Addon                 addon{.file = libraryPathOf(textOf(*value, "AssetFile"))};
+      Addon addon{.name = std::string(textOf(*value, "AssetName")), .file = libraryPathOf(textOf(*value, "AssetFile"))};
       simdjson::dom::object presets;
       if(const auto held = valueOf(value, "Presets"); held && held->get_object().get(presets) == simdjson::SUCCESS)
         for(const auto preset : presets)
@@ -1655,6 +1656,25 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
     else
       itemOf.emplace(key, item);
   }
+  // what its character's post-load script puts on it (Character Addon Loader.dse: Genesis 9's eyes, mouth,
+  // tear, lashes and brows), each an item of its own, as DAZ Studio and the old app put them on; one whose
+  // file it wears already, or whose node it has already (its scene's own, another product's eyes), isn't
+  std::vector<Addon> addons;
+  if(const auto duf = store.file(asset))
+    addons = addonsOf(**duf);
+  std::vector<std::string> addonFiles;
+  for(const Addon& addon : addons)
+    if(!itemOf.contains(pathKey(addon.file)) && !std::ranges::contains(addonFiles, pathKey(addon.file), pathKey)
+       && (addon.name.empty() || !std::ranges::contains(builder.surfaces(), addon.name, &Surface::node)))
+      addonFiles.push_back(addon.file);
+  builder.readAhead(addonFiles);
+  for(const std::string& file : addonFiles) {
+    const uint32_t item = builder.items();
+    if(std::string error = builder.addDuf(file); !error.empty())
+      builder.out.notes.push_back(std::move(error));
+    else
+      itemOf.emplace(pathKey(file), item);
+  }
   builder.finishItems(request.worn, {});
 
   // what the character's script puts on its add-ons: a brow style's own materials, then its own
@@ -1662,11 +1682,10 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
     for(const std::string_view brows : {kCardBrows, kFiberBrows})
       if(builder.hasNode(item, brows))
         builder.addPreset(std::format("{}{} MAT.duf", kBrowMaterials, brows == kCardBrows ? "Card Eyebrows" : "Fiber Eyebrows"), item);
-  if(const auto duf = store.file(asset))
-    for(const Addon& addon : addonsOf(**duf))
-      if(const auto worn = itemOf.find(pathKey(addon.file)); worn != itemOf.end())
-        for(const std::string& preset : addon.presets)
-          builder.addPreset(preset, worn->second);
+  for(const Addon& addon : addons)
+    if(const auto worn = itemOf.find(pathKey(addon.file)); worn != itemOf.end())
+      for(const std::string& preset : addon.presets)
+        builder.addPreset(preset, worn->second);
   // as it came, which its materials are made again from; then the scene's presets and choices over it
   std::vector<Surface> base = builder.surfaces();
   for(const std::string& preset : request.presets)

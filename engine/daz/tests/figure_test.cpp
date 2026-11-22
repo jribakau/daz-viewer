@@ -103,7 +103,8 @@ std::array<glm::vec3, 2> eyesOffJoints(const fv::scene::Model& model) {
     glm::vec3 lo(1e9f), hi(-1e9f);
     for(const auto& part : model.parts)
       if(const std::string& name = model.materials[part.material].name;
-         name.starts_with("Eye") || name.starts_with("Iris") || name.starts_with("Pupil") || name.starts_with("Sclera"))
+         (name.starts_with("Eye") && !name.starts_with("Eyebrow") && !name.starts_with("Eyelash"))
+         || name.starts_with("Iris") || name.starts_with("Pupil") || name.starts_with("Sclera"))
         for(const uint32_t i : part.indices)
           if(const glm::vec3& p = model.vertices[part.vertices].vertices.positions[i]; p.x * side > 0.0f) {
             lo = glm::min(lo, p);
@@ -193,6 +194,64 @@ TEST(DazFigure, PresetsGoOnAsTheCharactersScriptAndTheSceneFilePutThem) {
   EXPECT_EQ(colorOf(1), glm::vec3(1, 1, 0));  // the preset on the figure, which is selected
   EXPECT_EQ(colorOf(2), glm::vec3(0, 0, 1));  // the script's preset for the eyes
   EXPECT_EQ(colorOf(3), glm::vec3(0, 1, 0));  // the eyes' colour, over the script's
+}
+
+// The character above added alone, as the Library adds it: no scene file says what it wears, so it puts
+// on the eyes its post-load script loads, in the script's preset, as DAZ Studio does
+TEST(DazFigure, ACharacterAddedAlonePutsOnTheAddonsItsScriptLoads) {
+  writeFigure();
+  write("data/character.duf", R"({"scene": {
+    "nodes": [{"id": "Figure", "url": "/data/figure.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/figure.dsf#body"}]}],
+    "materials": [{"id": "Skin", "geometry": "#Figure-1", "groups": ["Skin"],
+      "diffuse": {"channel": {"id": "diffuse", "name": "Diffuse Color", "value": [1, 0, 0]}}}],
+    "extra": [{"type": "scene_post_load_script", "settings": {"PostLoadAddons": {"type": "settings", "value": {
+      "Follower/Attachment/Head/Face/Eyes": {"type": "settings", "value": {"AssetName": "Eyes", "AssetFile": "/data/Eyes.duf",
+        "Presets": {"type": "settings", "value": {"Mat": {"type": "settings", "value": {"PresetFile": "/data/eyes MAT.duf"}}}}}},
+      "Follower/Attachment/Head/Face/Tears": {"type": "settings", "value": {"AssetName": "Tear", "AssetFile": "data/missing tear.duf"}}}}}}]}})");
+  write("data/eyes.duf", R"({"scene": {
+    "nodes": [{"id": "Eyes-7", "name": "Eyes", "url": "/data/figure.dsf#Figure", "geometries": [{"id": "Eyes-1", "url": "/data/figure.dsf#body"}]}]}})");
+  write("data/eyes MAT.duf", R"({"scene": {"animations": [
+    {"url": "Eyes#materials/Skin:?diffuse/value", "keys": [[0, [0, 0, 1]]]},
+    {"url": "Eyes#materials/Nails:?diffuse/value", "keys": [[0, [0, 0, 1]]]}]}})");
+  AssetStore store(Library({library()}));
+  const auto loaded = loadAsset(store, {.asset = "data/character.duf"});
+  ASSERT_TRUE(loaded) << loaded.error();
+  // an add-on that isn't installed is a note, and the rest go on
+  ASSERT_EQ(loaded->notes.size(), 1u);
+  EXPECT_NE(loaded->notes[0].find("missing tear.duf"), std::string::npos) << loaded->notes[0];
+  const fv::scene::Model& model = loaded->model;
+  ASSERT_EQ(model.parts.size(), 4u);  // the figure's skin and nails, then the eyes'
+  const auto colorOf = [&](size_t part) { return glm::vec3(model.materials[model.parts[part].material].baseColor); };
+  EXPECT_EQ(colorOf(0), glm::vec3(1, 0, 0));  // the character's own
+  EXPECT_EQ(colorOf(2), glm::vec3(0, 0, 1));  // the script's preset on the eyes it put on
+  EXPECT_EQ(colorOf(3), glm::vec3(0, 0, 1));
+}
+
+// A character whose scene has its eyes already (a node of the add-on's name), and one a scene file says
+// wears its eyes from another file: neither is given a second pair
+TEST(DazFigure, AnAddonTheFigureHasAlreadyIsntPutOnAgain) {
+  writeFigure();
+  const std::string addons = R"("extra": [{"type": "scene_post_load_script", "settings": {"PostLoadAddons": {"type": "settings", "value": {
+      "Follower/Attachment/Head/Face/Eyes": {"type": "settings", "value": {"AssetName": "Eyes", "AssetFile": "data/eyes.duf"}}}}}}])";
+  write("data/own eyes.duf", R"({"scene": {"nodes": [
+    {"id": "Figure", "url": "/data/figure.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/figure.dsf#body"}]},
+    {"id": "Eyes", "name": "Eyes", "url": "/data/figure.dsf#Figure", "geometries": [{"id": "Eyes-1", "url": "/data/figure.dsf#body"}]}],
+    )" + addons + "}}");
+  write("data/character.duf", R"({"scene": {"nodes": [
+    {"id": "Figure", "url": "/data/figure.dsf#Figure", "geometries": [{"id": "Figure-1", "url": "/data/figure.dsf#body"}]}],
+    )" + addons + "}}");
+  write("data/eyes.duf", R"({"scene": {
+    "nodes": [{"id": "Eyes-7", "name": "Eyes", "url": "/data/figure.dsf#Figure", "geometries": [{"id": "Eyes-1", "url": "/data/figure.dsf#body"}]}]}})");
+  write("data/hazel eyes.duf", R"({"scene": {
+    "nodes": [{"id": "Eyes-9", "name": "Eyes", "url": "/data/figure.dsf#Figure", "geometries": [{"id": "Eyes-1", "url": "/data/figure.dsf#body"}]}]}})");
+  AssetStore store(Library({library()}));
+  for(const AssetRequest& request : {AssetRequest{.asset = "data/own eyes.duf"},
+                                     AssetRequest{.asset = "data/character.duf", .worn = {{.asset = "data/hazel eyes.duf"}}},
+                                     AssetRequest{.asset = "data/character.duf", .worn = {{.asset = "data/Eyes.duf"}}}}) {
+    const auto loaded = loadAsset(store, request);
+    ASSERT_TRUE(loaded) << loaded.error();
+    EXPECT_EQ(loaded->model.parts.size(), 4u) << request.asset;  // the figure's two, and one pair of eyes'
+  }
 }
 
 // A figure with an arm, its skin weighting the far quad to it, and a sleeve whose cuff hangs from the
@@ -533,7 +592,8 @@ TEST(DazFigure, ACharacterAndHerWornItemsLoadFromARealLibrary) {
   const fv::scene::Model& model = loaded->model;
   std::printf("  shaped by %zu morphs\n", loaded->shapedBy);
   EXPECT_GE(loaded->shapedBy, 2u);  // her head and her body
-  EXPECT_EQ(loaded->fitted, request.worn.size());
+  // what the request says she wears, and the tear and the brows her script puts on as well
+  EXPECT_EQ(loaded->fitted, request.worn.size() + 2);
   std::printf("  %zu nodes, %zu skins, the most influence sets %zu\n", model.nodes.size(), model.skins.size(),
               std::ranges::max(model.vertices, {}, [](const auto& set) { return set.influences.size(); }).influences.size());
   EXPECT_GT(model.nodes.size(), 100u);
@@ -584,6 +644,30 @@ TEST(DazFigure, ACharacterAndHerWornItemsLoadFromARealLibrary) {
   EXPECT_GT(elbow->shapedBy, loaded->shapedBy);
 }
 
+// With FV_DAZ_LIBRARY naming a content folder: a Genesis 9 character added alone, as the Library adds
+// her, wears what her script puts on: her eyes, mouth, lashes, tear and brows, the eyes in her colours
+TEST(DazFigure, ARealCharacterAddedAloneWearsHerEyesMouthLashesTearAndBrows) {
+  const auto root = realLibrary();
+  if(!root)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  AssetStore store(Library({*root}));
+  const auto loaded = loadAsset(store, {.asset = "People/Genesis 9/Characters/Leyla 9.duf"});
+  ASSERT_TRUE(loaded) << loaded.error();
+  ASSERT_TRUE(loaded->figure);
+  std::vector<std::string> nodes;
+  for(const fv::daz::EditableFigure::Item& item : loaded->figure->items())
+    nodes.push_back(item.node);
+  for(const std::string_view node : {"Genesis9Eyes", "Genesis9Mouth", "Genesis9Eyelashes", "Genesis9Tear", "G9EyebrowCards"})
+    EXPECT_EQ(std::ranges::count(nodes, node), 1) << node;
+  size_t eyes = 0;
+  for(const fv::scene::Material& material : loaded->model.materials)
+    if(material.name == "Eye Left" || material.name == "Eye Right") {
+      ++eyes;
+      EXPECT_TRUE(material.baseColorTexture.image) << material.name;
+    }
+  EXPECT_EQ(eyes, 2u);
+}
+
 // With FV_DAZ_LIBRARY naming a content folder: an outfit on a character whose shape isn't Genesis 9's
 // (Leyla 9 is shorter and slighter) is as far off her body, vertex by vertex, as it is off Genesis 9's
 TEST(DazFigure, HerClothesSitOnHerAsTheySitOnGenesis9) {
@@ -601,9 +685,11 @@ TEST(DazFigure, HerClothesSitOnHerAsTheySitOnGenesis9) {
   const auto   base     = loadAsset(store, genesis9);
   ASSERT_TRUE(fitted) << fitted.error();
   ASSERT_TRUE(base) << base.error();
-  ASSERT_EQ(fitted->fitted, 2u);  // the bodysuit and the boots
-  // each worn vertex's distance from the body it's on
-  const auto offBody = [](const fv::scene::Model& model) {
+  ASSERT_EQ(fitted->fitted, 7u);  // the bodysuit and the boots, and her script's eyes, mouth, lashes, tear and brows
+  // each of the outfit's vertices' distance from the body it's on (not her script's add-ons': Leyla's
+  // has brows that Genesis 9's hasn't)
+  const auto offBody = [&](const fv::daz::LoadedAsset& loaded) {
+    const fv::scene::Model& model = loaded.model;
     std::vector<glm::uvec3> triangles;
     for(const auto& part : model.parts)
       if(part.vertices == 0)
@@ -611,8 +697,12 @@ TEST(DazFigure, HerClothesSitOnHerAsTheySitOnGenesis9) {
           triangles.emplace_back(part.indices[i], part.indices[i + 1], part.indices[i + 2]);
     const auto&                 body = model.vertices[0].vertices.positions;
     const fv::daz::SurfaceIndex surface(body, triangles);
-    std::vector<float>          out;
-    for(size_t set = 1; set < model.vertices.size(); ++set) {
+    std::vector<uint32_t>       outfit;
+    for(const fv::daz::EditableFigure::Item& item : loaded.figure->items())
+      if(item.asset == leyla.worn[0].asset)
+        outfit.insert(outfit.end(), item.sets.begin(), item.sets.end());
+    std::vector<float> out;
+    for(const uint32_t set : outfit) {
       const auto& worn  = model.vertices[set].vertices.positions;
       const auto  bound = fv::daz::bindToSurface(surface, worn, {});
       for(size_t v = 0; v < worn.size(); ++v)
@@ -622,7 +712,8 @@ TEST(DazFigure, HerClothesSitOnHerAsTheySitOnGenesis9) {
     }
     return out;
   };
-  const std::vector<float> on = offBody(fitted->model), onBase = offBody(base->model);
+  const std::vector<float> on = offBody(*fitted), onBase = offBody(*base);
+  ASSERT_FALSE(on.empty());
   ASSERT_EQ(on.size(), onBase.size());
   std::vector<float> change(on.size());
   for(size_t v = 0; v < on.size(); ++v)
