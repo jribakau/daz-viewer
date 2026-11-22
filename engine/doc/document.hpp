@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/doc/animation.hpp"
 #include "engine/doc/materials.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/model.hpp"
@@ -107,6 +108,10 @@ struct Prop {
   /// A light's light (Kind::Light, its model made of it); none for anything else, or a file's light
   /// that said nothing of it
   std::optional<PropLight> light;
+  /// What of it moves over time (doc/animation.hpp): the clip of its model that plays, a DAZ animation on a
+  /// figure, the user's keys; shared by every version that has it. None: its model's first clip plays,
+  /// if it has any
+  std::shared_ptr<const Animation> animation;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an

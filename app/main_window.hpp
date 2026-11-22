@@ -23,14 +23,19 @@ class Session;
 
 namespace fv::app {
 
+class AnimationPanel;
 class CameraPanel;
+class CommandPalette;
 class DisplayMenu;
+class FrameSequence;
+class ImageRender;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
 class MaterialPanel;
 class ModelExporter;
 class MorphsPanel;
+class Notices;
 class PosePanel;
 class WardrobePanel;
 class RenderPanel;
@@ -69,6 +74,14 @@ public:
   ModelExporter& modelExporter() { return *m_modelExporter; }
   /// File › Save Turntable's: what saves the view turned about its target, a frame at a time
   Turntable& turntable() { return *m_turntable; }
+  /// File › Save Animation Frames': what saves the timeline's frames, each refined to its still
+  FrameSequence& frameSequence() { return *m_frameSequence; }
+  /// File › Render Image's: what renders the picture at a size of its own
+  ImageRender& imageRender() { return *m_imageRender; }
+  /// The notices over the viewport: what the session and the window's parts tell the user
+  Notices& notices() { return *m_notices; }
+  /// The Animation tab: the clips, the transport, the keys
+  AnimationPanel& animationPanel() { return *m_animationPanel; }
   /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
   ViewportOverlays& overlays() { return *m_overlays; }
   /// View › Display: how the viewport draws the scene, and its legend
@@ -118,6 +131,13 @@ private:
   void buildMenus();
   void buildFrameMenu(QMenu* menu);
   void buildEditMenu(QMenu* menu);
+  /// File › Preferences: the dialog, each change applied as it is made
+  void preferences();
+  /// The content library's folders or its cache's changed: the session, the Library and the Material tab
+  /// read them again
+  void libraryChanged();
+  /// Help › Commands: the command palette, every menu action and sidebar tab by name
+  void showCommands();
   void openDialog();
   /// File › New: every prop out of the scene (an undo step), once the user says so where it has some
   void newDocument();
@@ -170,12 +190,17 @@ private:
   bool                                         m_reportedFailure = false;  // the viewport's failure() has been shown
   QTimer                                       m_timingTimer;              // timeEditOnceDrawn's
   int                                          m_timingStep = 0;
-  std::optional<glm::vec2>                     m_pickWhenDrawn;            // pickWhenDrawn's, until it is picked
-  std::optional<std::pair<std::string, float>> m_dialWhenDrawn;            // setDialWhenDrawn's, until it is drawn
-  bool                                         m_dialSet       = false;    // and set
-  MorphsPanel*                                 m_morphsPanel   = nullptr;  // m_sidebar's
-  PosePanel*                                   m_posePanel     = nullptr;  // m_sidebar's
-  WardrobePanel*                               m_wardrobePanel = nullptr;  // m_sidebar's
+  std::optional<glm::vec2>                     m_pickWhenDrawn;             // pickWhenDrawn's, until it is picked
+  std::optional<std::pair<std::string, float>> m_dialWhenDrawn;             // setDialWhenDrawn's, until it is drawn
+  bool                                         m_dialSet        = false;    // and set
+  MorphsPanel*                                 m_morphsPanel    = nullptr;  // m_sidebar's
+  PosePanel*                                   m_posePanel      = nullptr;  // m_sidebar's
+  WardrobePanel*                               m_wardrobePanel  = nullptr;  // m_sidebar's
+  AnimationPanel*                              m_animationPanel = nullptr;  // m_sidebar's
+  FrameSequence*                               m_frameSequence  = nullptr;  // a child: File › Save Animation Frames
+  ImageRender*                                 m_imageRender    = nullptr;  // a child: File › Render Image
+  Notices*                                     m_notices        = nullptr;  // a child: the notices over the viewport
+  CommandPalette*                              m_palette        = nullptr;  // a child: Help › Commands
   // setPoseWhenDrawn's: the bone, the channel's kind and axis, and the value, until it is drawn
   struct PoseWhenDrawn {
     std::string bone, kind, axis;

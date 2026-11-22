@@ -40,6 +40,9 @@ VS_GLOBS = (
 
 REPO = Path(__file__).resolve().parent.parent
 
+# How many files one clang-format run of --fix is given
+FIX_BATCH = 100
+
 
 def major_version(exe):
     try:
@@ -79,7 +82,8 @@ def our_sources():
                           "--", *SOURCE_ROOTS],
                          capture_output=True, text=True, check=True).stdout
     # a tracked file deleted in the working tree is listed too, and has nothing to format
-    return [REPO / line for line in out.splitlines() if Path(line).suffix in EXTENSIONS and (REPO / line).is_file()]
+    listed = dict.fromkeys(out.splitlines())  # once each: an unmerged file is listed once a stage
+    return [REPO / line for line in listed if Path(line).suffix in EXTENSIONS and (REPO / line).is_file()]
 
 
 def run_hook(exe):
@@ -117,7 +121,9 @@ def main():
 
     files = our_sources()
     if mode == "--fix":
-        subprocess.run([exe, "-i", "--style=file", *map(str, files)], cwd=REPO, check=True)
+        # a batch at a time: every file on one command line runs past what Windows takes
+        for at in range(0, len(files), FIX_BATCH):
+            subprocess.run([exe, "-i", "--style=file", *map(str, files[at:at + FIX_BATCH])], cwd=REPO, check=True)
         print(f"formatted {len(files)} files")
         return 0
 

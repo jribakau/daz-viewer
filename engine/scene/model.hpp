@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/scene/clip.hpp"
 #include "engine/scene/material_edits.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/shared_vector.hpp"
@@ -98,6 +99,8 @@ struct Model {
   /// What each material is a surface of (a DAZ asset's: its item, its kind, its maps), one a material;
   /// none when nothing is known of them (a glTF's)
   std::vector<SurfaceFacts> surfaces;
+  /// Its animations (a glTF's), each moving its nodes over time (clipPose)
+  std::vector<Clip> clips;
 
   /// What makes it unfit to pose or draw (a parent after its child, a joint that isn't a node, a
   /// vertex weighted to a joint its skin hasn't, ...), or empty when it is fine

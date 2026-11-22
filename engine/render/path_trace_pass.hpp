@@ -30,6 +30,10 @@ public:
     VkDeviceAddress            frame            = 0;  ///< this frame's shaderio::PathFrame, written before the dispatch
     uint32_t                   sample = 0;   ///< which sample this is: 0 starts the light over (DlssFrame: which frame)
     VkExtent2D                 extent = {};  ///< the light image's size
+    /// The band of its rows this dispatch traces, from `firstRow` down, `rows` of them (0: the rest): a
+    /// large picture's sample is traced a band at a time (Renderer's kMostDispatchPixels)
+    uint32_t firstRow = 0;
+    uint32_t rows     = 0;
     VkDescriptorSet textures = VK_NULL_HANDLE;  ///< the scene's textures' set (GpuScene::textureSet); none: a set of none
     uint32_t guideSample = 0;  ///< StillGuides: which sample of the guides this is, 0 starting them over
     // the guides, at `extent`: DlssFrame's, or StillGuides' means (all RGBA32F but the R32F)

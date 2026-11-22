@@ -3,6 +3,7 @@
 #include "engine/render/device.hpp"
 #include "engine/render/images.hpp"
 #include "engine/render/jitter.hpp"
+#include "engine/render/picture.hpp"
 #include "engine/render/studio.hpp"
 #include "engine/scene/surroundings.hpp"
 #include "engine/render/shaders/shader_io.h"
@@ -396,6 +397,7 @@ const EnvironmentMap& Renderer::environmentMap() const {
 
 void Renderer::lightChanged(bool appearance) {
   m_samples    = 0;
+  m_band       = 0;
   m_lastChange = std::chrono::steady_clock::now();
   m_selection.viewChanged();  // what each pixel shows may have changed with it
   if(appearance)
@@ -407,8 +409,10 @@ void Renderer::setSettings(const RenderSettings& wanted) {
   const RenderSettings was      = std::exchange(m_settings, settings);
   // the samples so far are of other rules: each still's time and grain are its own. A cap moved goes
   // on from them, or ends the still where it is.
-  if(RenderSettings::restartsStill(was, settings))
+  if(RenderSettings::restartsStill(was, settings)) {
     m_samples = 0;
+    m_band    = 0;
+  }
 
   if(settings.rayReconstruction != was.rayReconstruction) {
     m_rrReset    = true;  // on again: its history is of frames long gone
@@ -423,8 +427,10 @@ void Renderer::setSettings(const RenderSettings& wanted) {
   if(settings.stillDenoiser != was.stillDenoiser) {
     m_still.retry();    // what failed is tried again (on), and the next still is (off)
     m_handoff = false;  // its blend was the other's: the picture is the still's as it now is
-    if(settings.stillDenoiser && m_samples >= settings.stillSamples)
+    if(settings.stillDenoiser && m_samples >= settings.stillSamples) {
       m_samples = 0;  // a finished still adds no samples its guides could begin with: it starts over
+      m_band    = 0;
+    }
     // off: its memory back, as Ray Reconstruction's (and nothing of it before it has started)
     if(!settings.stillDenoiser && m_stillStarted) {
       vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read them
@@ -440,6 +446,26 @@ void Renderer::releaseMovingNetwork() {
   vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read them
   destroyRayReconstructionImages();
   m_rr.release(RayReconstruction::Network::Moving);
+}
+
+void Renderer::setStillOnly(bool stillOnly) {
+  if(stillOnly == m_stillOnly)
+    return;
+  m_stillOnly = stillOnly;
+  lightChanged(false);
+  if(stillOnly)
+    releaseMovingNetwork();  // its memory for the picture's; made again at the next move of the view
+}
+
+uint64_t Renderer::pictureBytes(VkExtent2D extent, const RenderSettings& settings) {
+  // ensureImages', the develop pass's bloom, the still denoiser's once a still begins, and the HDR display's
+  // pictures where frames may be sent in HDR (made at the picture's size, the window showing it scaled)
+  uint64_t bytes = imageBytes(kLightFormat, extent) + imageBytes(kOutputFormat, extent) + BloomPass::imageBytes(extent);
+  if(settings.stillDenoiser)
+    bytes += StillDenoiser::imageBytes(extent);
+  if(settings.hdrDisplay)
+    bytes += uint64_t(HdrPass::kBytesPerPixel) * extent.width * extent.height;
+  return bytes;
 }
 
 void Renderer::setFraming(const scene::Framing& framing) {
@@ -485,8 +511,9 @@ uint64_t Renderer::imagesToCome(VkExtent2D extent) const {
   const bool ngx   = m_rrStarted || m_rrStarting.valid();
   uint64_t   bytes = 0;
   // the moving view's, at its first frame: from the picture's own size, the most NGX denoises up from
-  // (asking it the mode's each frame would cost a call into it); none at a size it failed at
-  if(ngx && m_settings.rayReconstruction && !sameSize(extent, m_rrFailedAt)
+  // (asking it the mode's each frame would cost a call into it); none at a size it failed at, nor while
+  // a picture of a size of its own is drawn (setStillOnly)
+  if(ngx && m_settings.rayReconstruction && !m_stillOnly && !sameSize(extent, m_rrFailedAt)
      && !(m_rrImages.output.image && sameSize(m_rr.createdOutput(RayReconstruction::Network::Moving), extent)))
     bytes += rayReconstructionImageBytes(extent, extent);
   // the still's denoiser's, as a still begins
@@ -499,8 +526,11 @@ uint64_t Renderer::imagesToCome(VkExtent2D extent) const {
 }
 
 bool Renderer::settled() const {
-  // a settled hair's compaction waits on a frame too
-  if(m_settings.keepDrawing || !m_ready || !m_retired.empty() || !m_selection.idle() || m_compaction.pending())
+  // a settled hair's compaction waits on a frame too; a picture of a size of its own is refined and kept,
+  // whatever the view's settings, and a pick waits for the view to come back (recordSelection isn't
+  // recorded meanwhile)
+  if((m_settings.keepDrawing && !m_stillOnly) || !m_ready || !m_retired.empty() || (!m_stillOnly && !m_selection.idle())
+     || m_compaction.pending())
     return false;
   if(m_holding)
     return true;  // the picture held is traced no further: only a setter (its look) changes it
@@ -511,7 +541,7 @@ bool Renderer::settled() const {
     return false;
   if(m_stillGuided && m_still.denoisedSamples() < m_samples)
     return false;  // its last denoise is still to come
-  return std::chrono::steady_clock::now() - m_lastChange >= kDlssHold;
+  return m_stillOnly || std::chrono::steady_clock::now() - m_lastChange >= kDlssHold;
 }
 
 void Renderer::idled() {
@@ -548,7 +578,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_lastFrameBegan != std::chrono::steady_clock::time_point{})
     m_pace.frameBegan(std::chrono::duration<double, std::milli>(began - m_lastFrameBegan).count());
   m_lastFrameBegan = began;
-  if(m_settings.keepDrawing)
+  if(m_settings.keepDrawing && !m_stillOnly)
     lightChanged(false);  // as though the view moved this frame: the moving view's frames, to time them
   m_hdrMade = false;
   if(!m_ready || !ensureImages(extent))
@@ -609,7 +639,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   }
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
-  const bool moving     = std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
+  const bool moving     = !m_stillOnly && std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
   const bool rrStarted  = startedRayReconstruction();  // asked each frame, so the log says when it is
   // the moving view and the denoisers take light alone: display values are path traced as they are
   const bool light = showsLight(mode);
@@ -770,16 +800,20 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
   const uint32_t end = stillEndFor(cap, !m_stillGuided && stillDenoiserStarting(), kSamplesForStartingDenoiser);
   if(m_samples >= end)
     return;
-  if(m_samples == 0) {
+  // a large picture's sample a band of rows a dispatch, the bands of a sample in order
+  const uint32_t rows  = bandRows(extent);
+  const uint32_t bands = bandCount(extent);
+  if(m_samples == 0 && m_band == 0) {
     m_lightStarted = std::chrono::steady_clock::now();
     m_timer.resetTotal();
     m_develop.resetTimes();
     m_mostFrameSamples = 0;
+    m_bands            = bands;
   }
-  // as many as fit the display's frame, at this still's cost a sample once the GPU has timed one
-  const double   sampleMs = m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0;
-  const uint32_t samples  = m_pace.samples(sampleMs, end - m_samples);
-  m_mostFrameSamples      = std::max(m_mostFrameSamples, samples);
+  // as many as fit the display's frame, at this still's cost a band once the GPU has timed one
+  const double   bandMs = m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0;
+  const uint32_t traced = m_pace.samples(bandMs, (end - m_samples) * bands - m_band);
+  m_mostFrameSamples    = std::max(m_mostFrameSamples, (traced + bands - 1) / bands);
 
   // Display › Time's sums of this frame's samples, where it draws
   shaderio::PathFrame frame = pathFrame(extent, glm::vec2(0.0f));
@@ -795,6 +829,7 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
                                  .environmentTable = environmentMap().tableDescriptor(),
                                  .frame            = m_frameData.address,
                                  .extent           = extent,
+                                 .rows             = rows,
                                  .textures         = hasScene() ? m_scene->textureSet() : VK_NULL_HANDLE,
                                  .diffuseAlbedo    = guides.diffuseAlbedo,
                                  .specularAlbedo   = guides.specularAlbedo,
@@ -802,29 +837,34 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
                                  .moments          = guides.moments,
                                  .depth            = guides.depth};
   m_timer.begin(cmd);
-  for(uint32_t i = 0; i < samples; ++i) {
+  for(uint32_t i = 0; i < traced; ++i) {
     in.sample      = m_samples;
     in.guideSample = m_guideSamples;
+    in.firstRow    = m_band * rows;
     pass.record(cmd, in);
     // each sample adds to the mean the last one left, and the denoiser and the develop pass read the last
     nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    if(++m_band < bands)
+      continue;  // the sample's next band, before it counts
+    m_band = 0;
     if(m_stillGuided)
       ++m_guideSamples;
     ++m_samples;
   }
-  m_timer.end(cmd, samples);
+  m_timer.end(cmd, traced);
   if(timed)
     m_pixelTimeSums.end(cmd);
 
-  if(m_samples == cap)
+  if(m_samples == cap && m_band == 0 && traced > 0)
     LOGI(
-        "Renderer: %u samples of each of %u x %u pixels in %.2f s, up to %u a frame; the GPU's path tracer %.2f ms a "
+        "Renderer: %u samples of each of %u x %u pixels in %.2f s, up to %u a frame%s; the GPU's path tracer %.2f ms a "
         "sample%s; its develop %s\n",
         cap, extent.width, extent.height,
         std::chrono::duration<double>(std::chrono::steady_clock::now() - m_lightStarted).count(), m_mostFrameSamples,
-        m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() : 0.0,
+        bands > 1 ? std::format(", each in {} bands of {} rows", bands, rows).c_str() : "",
+        m_timer.count() > 0 ? m_timer.totalMs() / m_timer.count() * double(bands) : 0.0,
         m_stillGuided ? std::format(", {} of them with its guides; denoised {} times, {:.2f} ms each", m_guideSamples,
                                     m_still.count(), m_still.meanMs())
                             .c_str() :
@@ -837,8 +877,12 @@ void Renderer::prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, 
     m_stillGuided = false;
     return;
   }
-  if(m_stillGuided && m_samples > 0)
+  if(m_stillGuided && (m_samples > 0 || m_band > 0))
     return;  // its guides go on with the still
+  // partway through a large picture's sample: its guides begin with the next, or the bands traced before
+  // them would have none of their first sample's (which each band's first writes rather than blends)
+  if(m_band > 0)
+    return;
   // a new still, or the denoiser come up midway: its guides begin, the light goes on; a finished
   // still adds no samples they could begin with
   if(m_samples >= maxSamples() || !m_still.ensure(cmd, m_rr, extent)) {
@@ -1040,6 +1084,7 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   m_lastDlssRay   = ray;
   m_handoff       = true;
   m_samples       = 0;  // the still starts when the network stops
+  m_band          = 0;
   ++m_dlssFrames;
   return true;
 }

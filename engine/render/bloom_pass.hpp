@@ -49,6 +49,9 @@ public:
   /// @return false when the picture is too small to bloom or its images couldn't be made (said in the
   /// log, and not tried again at that size)
   bool ensure(VkCommandBuffer cmd, VkExtent2D extent);
+  /// What ensure() makes of images for a picture `extent` big, bytes: its levels and its star; none for
+  /// one too small to bloom
+  static uint64_t imageBytes(VkExtent2D extent);
   /// Records the pyramid, the glow and the star from the light, at ensure()'s size. The caller makes
   /// the light's writes visible to compute shaders and the last frame's reads of the glow done before
   /// it; their writes are visible to compute shaders after it.

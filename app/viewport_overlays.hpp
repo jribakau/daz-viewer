@@ -196,6 +196,9 @@ public:
   /// Where the stats panel is over the viewport, in its coordinates, while it shows; empty while it
   /// doesn't: what the Display legend keeps clear of
   QRect statsArea() const;
+  /// How much of the viewport's bottom right the stats panel takes, px with its margin: none while it
+  /// is hidden (what stands there, the notices, stands above it)
+  int takenBelow() const;
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;

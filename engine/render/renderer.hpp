@@ -123,6 +123,15 @@ public:
   /// scene's build keeps free for them (SceneBuilder::build's framesToCome); their networks' own memory
   /// isn't known, and kBuildHeadroom keeps room for it.
   uint64_t imagesToCome(VkExtent2D extent) const;
+  /// What the images a picture `extent` big takes as `settings` draw it take, bytes: the light, the
+  /// picture, bloom's and the still denoiser's (when on); not the moving view's network's, which a
+  /// picture of a size of its own (setStillOnly) doesn't make. What making a picture of another size asks
+  /// of the GPU's memory past those it frees.
+  static uint64_t pictureBytes(VkExtent2D extent, const RenderSettings& settings);
+  /// Draws the still alone, or the moving view's network again: a picture rendered at a size of its own
+  /// (Viewport::setPictureSize) is refined and kept, never drawn moving nor kept drawing, and the network's
+  /// memory is given back meanwhile; a pick waits for the view to come back
+  void setStillOnly(bool stillOnly);
   /// The samples the still stops at
   uint32_t maxSamples() const { return stillSamplesIn(displayDrawn(), m_settings.stillSamples); }
 
@@ -150,7 +159,7 @@ public:
   bool hdrShown() const { return m_hdrShown; }
   /// How long the GPU took over a sample of the path tracer's last frame read back (its last DLSS
   /// frame, when the frame was one), ms; 0 before one
-  double traceMs() const { return m_lastFrameDlss ? m_dlssTimer.lastMs() : m_timer.lastMs(); }
+  double traceMs() const { return m_lastFrameDlss ? m_dlssTimer.lastMs() : m_timer.lastMs() * double(m_bands); }
   /// The size Ray Reconstruction denoised the last frame from; zero when the frame wasn't its
   VkExtent2D denoisedFrom() const {
     return m_lastFrameDlss ? m_rr.createdInput(RayReconstruction::Network::Moving) : VkExtent2D{};
@@ -286,19 +295,22 @@ private:
   /// (kSettleAfter), so a drag's steps don't each wait behind one
   std::chrono::steady_clock::time_point m_settleAsked;
   PathTracePass                         m_pathTrace;
-  GpuTimer                              m_timer;           ///< the path tracer's samples, a stretch a frame
+  GpuTimer                              m_timer;           ///< the path tracer's bands of samples, a stretch a frame
   StillPace                             m_pace;            ///< how many of them a frame traces
   std::chrono::steady_clock::time_point m_lastFrameBegan;  ///< record()'s last call, which the pace's gaps are from
   uint32_t       m_mostFrameSamples = 0;                   ///< the most this still's frames have traced, for the log
   DevelopPass    m_develop;
   nvvk::Image    m_light;   ///< the scene's light, linear: the mean of m_samples samples, developed into the picture
   nvvk::Image    m_output;  ///< the frame's picture, sRGB-encoded, blitted to the swapchain
-  EnvironmentMap m_environment;  ///< the studio's image, which lights the scene and the background reads
-  std::shared_ptr<EnvironmentMap>       m_image;      ///< the image loaded last (Source::Image's); none before one is
-  nvvk::Buffer                          m_frameData;  ///< this frame's PathFrame, written before each dispatch
-  nvvk::AccelerationStructure           m_emptyTlas;  ///< what the path tracer traces while there is no scene
-  VkExtent2D                            m_imageExtent{};       ///< m_light's and m_output's
-  uint32_t                              m_samples = 0;         ///< in m_light, since it last started over
+  EnvironmentMap m_environment;                 ///< the studio's image, which lights the scene and the background reads
+  std::shared_ptr<EnvironmentMap> m_image;      ///< the image loaded last (Source::Image's); none before one is
+  nvvk::Buffer                    m_frameData;  ///< this frame's PathFrame, written before each dispatch
+  nvvk::AccelerationStructure     m_emptyTlas;  ///< what the path tracer traces while there is no scene
+  VkExtent2D                      m_imageExtent{};  ///< m_light's and m_output's
+  uint32_t                        m_samples = 0;    ///< in m_light, since it last started over
+  uint32_t m_bands     = 1;  ///< the bands of rows a sample of the picture is traced in (bandCount), m_timer's things
+  uint32_t m_band      = 0;  ///< of the next sample's, those traced: it is added to m_samples once all are
+  bool     m_stillOnly = false;                                ///< setStillOnly's
   std::chrono::steady_clock::time_point m_lightStarted;        ///< when the first of them was recorded
   std::chrono::steady_clock::time_point m_lastChange;          ///< when the light last stopped holding (lightChanged)
   bool                                  m_lightFresh = false;  ///< m_light was just made: nothing in it is kept

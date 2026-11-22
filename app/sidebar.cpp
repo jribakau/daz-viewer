@@ -89,6 +89,22 @@ void Sidebar::showTab(const QString& id) {
   showChoice();
 }
 
+std::vector<Sidebar::Tab> Sidebar::tabs() const {
+  std::vector<Tab> tabs;
+  for(size_t i = 0; i < m_buttons.size(); ++i)
+    tabs.push_back({m_ids.value(qsizetype(i)), m_buttons[i]->text(), m_buttons[i]->toolTip()});
+  return tabs;
+}
+
+void Sidebar::openTab(const QString& id) {
+  const qsizetype tab = m_ids.indexOf(id);
+  if(tab < 0)
+    return;
+  show();
+  if(m_folded || int(tab) != m_pages->currentIndex())
+    choose(int(tab));
+}
+
 void Sidebar::choose(int tab) {
   if(tab == m_pages->currentIndex() && !m_folded)
     setFolded(true);

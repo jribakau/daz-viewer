@@ -1,6 +1,7 @@
 // What a DAZ figure wears in a scene file: every item the old app wrote read, shown or hidden, with its
 // key, number and colour; written back over the entries it was read from, what this app doesn't read of
 // them kept, both ways
+#include "engine/io/scene_animation.hpp"
 #include "engine/io/scene_file.hpp"
 
 #include <gtest/gtest.h>
@@ -166,4 +167,78 @@ TEST(SceneWorn, ANewFiguresRecordHasWhatItWears) {
   ASSERT_TRUE(again.ok()) << again.error;
   ASSERT_EQ(again.props.size(), 1u);
   EXPECT_EQ(again.props[0].worn, save.props[0].worn);
+}
+
+// A figure's record that each part of the app writes into (what it wears, its DAZ animation, its keys) and a
+// camera's and a light's with keys of their own: each written where it changed, over the same records,
+// the rest of each kept, and read back as written
+TEST(SceneWorn, WhatItWearsItsAnimationAndKeysShareTheFiguresRecordAsACamerasAndALightsShareTheirs) {
+  constexpr char kScene[] = R"({"version": 3, "app": "Figure Viewer", "props": [
+    {"id": "p:1", "kind": "character", "name": "Leyla", "parent": null, "visible": true,
+     "transform": {"t": [0, 0, 0], "r": [0, 0, 0, 1], "e": [0, 0, 0], "s": [1, 1, 1]},
+     "source": {"path": null, "rel": "People/Genesis 9/Characters/Leyla 9.duf", "format": "duf"},
+     "figure": {"worn": [{"rel": "People/Genesis 9/Hair/Lena/Lena.duf", "visible": true, "label": "Lena", "id": 4, "key": "w2",
+                          "cloth": {"on": true}}],
+                "morphs": {}, "pose": [], "materials": {}, "materialPresets": [],
+                "animation": {"rel": "People/Genesis 9/Animations/Walk.duf", "time": 1.25, "playing": true}}},
+    {"id": "p:2", "kind": "camera", "name": "Wide", "parent": null, "visible": true,
+     "transform": {"t": [0, 1, 3], "r": [0, 0, 0, 1], "e": [0, 0, 0], "s": [1, 1, 1]},
+     "camera": {"focalLength": 35, "targetDistance": 3, "locked": false, "flash": 0}},
+    {"id": "p:3", "kind": "light", "name": "Key", "parent": null, "visible": true,
+     "transform": {"t": [1, 2, 1], "r": [0, 0, 0, 1], "e": [0, 0, 0], "s": [1, 1, 1]},
+     "light": {"type": "spot", "color": "#ffffff", "intensity": 20, "group": 0, "linking": {"mode": "all"}}}]})";
+  const auto     path     = writeFile("shared.fvscene", kScene);
+  const auto     file     = readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_EQ(file.props.size(), 3u);
+  fv::io::SceneSave save = saveOf(file);
+  // the hair hidden, the animation further on, a key on the camera, the light brighter in another group
+  SceneProp& leyla = save.props[0];
+  ASSERT_EQ(leyla.worn.size(), 1u);
+  leyla.worn[0].visible = false;
+  leyla.writesWorn      = true;
+  ASSERT_TRUE(leyla.animation && leyla.animation->figure);
+  auto walk             = std::make_shared<fv::io::SceneAnimation>(*leyla.animation);
+  walk->figure->time    = 2.5f;
+  walk->figure->playing = false;
+  leyla.animation       = walk;
+  SceneProp& wide       = save.props[1];
+  auto       keyed      = std::make_shared<fv::io::SceneAnimation>();
+  keyed->placementKeys  = {{.time = 0.0f, .placement = wide.transform}, {.time = 1.0f, .placement = wide.transform}};
+  keyed->placementKeys[1].placement.translation.x = 2.0f;
+  wide.animation                                  = keyed;
+  ASSERT_TRUE(wide.camera);
+  wide.camera->lens.focalLengthMm = 50.0f;
+  SceneProp& key                  = save.props[2];
+  ASSERT_TRUE(key.light);
+  key.light->intensity = 40.0f;
+  key.lightGroup       = 2;
+  ASSERT_TRUE(fv::io::writeSceneFile(path, save));
+
+  const Json  written = jsonOf(path);
+  const Json& figure  = written["props"][0]["figure"];
+  EXPECT_FALSE(figure["worn"][0]["visible"].get<bool>());
+  EXPECT_TRUE(figure["worn"][0]["cloth"]["on"].get<bool>());  // what this app doesn't read of it kept
+  EXPECT_FLOAT_EQ(figure["animation"]["time"].get<float>(), 2.5f);
+  EXPECT_EQ(figure["animation"]["rel"], "People/Genesis 9/Animations/Walk.duf");
+  EXPECT_FLOAT_EQ(written["props"][1]["camera"]["focalLength"].get<float>(), 50.0f);
+  EXPECT_TRUE(written["props"][1].contains("keys"));
+  EXPECT_EQ(written["props"][2]["light"]["linking"]["mode"], "all");
+  EXPECT_EQ(written["props"][2]["light"]["group"], 2);
+
+  const auto back = readSceneFile(path);
+  ASSERT_TRUE(back.ok()) << back.error;
+  ASSERT_EQ(back.props.size(), 3u);
+  ASSERT_EQ(back.props[0].worn.size(), 1u);
+  EXPECT_FALSE(back.props[0].worn[0].visible);
+  ASSERT_TRUE(back.props[0].animation && back.props[0].animation->figure);
+  EXPECT_FLOAT_EQ(back.props[0].animation->figure->time, 2.5f);
+  EXPECT_FALSE(back.props[0].animation->figure->playing);
+  ASSERT_TRUE(back.props[1].animation);
+  EXPECT_EQ(back.props[1].animation->placementKeys, keyed->placementKeys);
+  ASSERT_TRUE(back.props[1].camera);
+  EXPECT_FLOAT_EQ(back.props[1].camera->lens.focalLengthMm, 50.0f);
+  ASSERT_TRUE(back.props[2].light);
+  EXPECT_FLOAT_EQ(back.props[2].light->intensity, 40.0f);
+  EXPECT_EQ(back.props[2].lightGroup, 2);
 }

@@ -97,6 +97,10 @@ private:
 /// and a hash of the key, which the file's header holds whole
 std::filesystem::path cacheFile(const std::filesystem::path& folder, std::string_view kind, std::string_view key);
 
+/// Whether `file` is one of a cache's: a name cacheFile gives, or one writeCache writes it through on its
+/// way. What clearing a cache folder deletes, and nothing else that folder holds.
+bool isCacheFile(const std::filesystem::path& file);
+
 /// A cache file read whole; none when it is missing or can't be read
 std::optional<std::vector<std::byte>> readCache(const std::filesystem::path& file);
 

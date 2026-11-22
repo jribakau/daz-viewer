@@ -42,7 +42,9 @@ constexpr std::array<const char*, 3> kAxes = {"X", "Y", "Z"};
 void addRow(QFormLayout* form, const QString& label, const QString& tip, QWidget* field) {
   field->setToolTip(tip);
   form->addRow(label, field);
-  form->labelForField(field)->setToolTip(tip);
+  // a row of no label (a button under the others) has none: QFormLayout makes none of an empty text
+  if(QWidget* title = form->labelForField(field))
+    title->setToolTip(tip);
 }
 
 // Selects what a number's box holds when it is clicked or tabbed into, so what is typed takes its
@@ -279,7 +281,8 @@ void Controls::vector(QFormLayout*                   form,
   if(!range.unit.isEmpty())
     layout->addWidget(new QLabel(range.unit));
   form->addRow(label, row);
-  form->labelForField(row)->setToolTip(tip);
+  if(QWidget* title = form->labelForField(row))
+    title->setToolTip(tip);
   m_refresh.push_back([boxes, get, enabled] {
     const glm::vec3 v  = get();
     const bool      on = !enabled || enabled();

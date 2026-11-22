@@ -86,6 +86,17 @@ void BloomPass::release() {
   m_alloc->destroyImage(m_star);
 }
 
+uint64_t BloomPass::imageBytes(VkExtent2D extent) {
+  // ensure()'s: a level's two images, each level down, and the star
+  const int levels = shaderio::bloomLevels(int(extent.width), int(extent.height));
+  if(levels < shaderio::kBloomStarLevel)
+    return 0;
+  uint64_t bytes = render::imageBytes(kFormat, levelSize(extent, shaderio::kBloomStarLevel));
+  for(int k = 0; k < levels; ++k)
+    bytes += 2 * render::imageBytes(kFormat, levelSize(extent, k + 1));
+  return bytes;
+}
+
 bool BloomPass::ensure(VkCommandBuffer cmd, VkExtent2D extent) {
   if(sameSize(extent, m_extent))
     return !m_levels.empty();

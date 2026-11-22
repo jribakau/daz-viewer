@@ -1,10 +1,15 @@
 // Figure Viewer: the Qt app, with the engine in-process.
 
+#include "app/animation_panel.hpp"
+#include "app/crash_log.hpp"
 #include "app/display_menu.hpp"
 #include "app/drag_steps.hpp"
+#include "app/frame_sequence.hpp"
+#include "app/image_render.hpp"
 #include "app/image_saver.hpp"
 #include "app/main_window.hpp"
 #include "app/model_exporter.hpp"
+#include "app/preferences.hpp"
 #include "app/turntable.hpp"
 #include "app/viewport_overlays.hpp"
 #include "engine/render/device.hpp"
@@ -29,12 +34,25 @@ constexpr int kSaveImageWaitMs = 30000;
 constexpr uint32_t kSmokeTurntableFrames = 4;
 // How long a --smoke run waits for --turntable's frames past its end: each refined to its still first
 constexpr int kTurntableWaitMs = 120000;
+// --frames' frames: the timeline's first few, each refined to its still
+constexpr uint32_t kSmokeFrames = 4;
+// How long a --smoke run waits for --frames' frames past its end: each refined to its still first, a
+// figure reshaped before it (the turntable's wait, which turns no figure, and as long)
+constexpr int kFramesWaitMs = 120000;
+// --render-image's size when --render-size doesn't give one: larger than a smoke run's window in both
+// sides, so the picture is drawn at a size of its own, and small enough to refine in seconds
+constexpr QSize kSmokeRenderSize{1280, 720};
+// How long a --smoke run waits for --render-image's picture past its end: refined to its still first
+constexpr int kRenderWaitMs = 120000;
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  QApplication app(argc, argv);
+  // the settings' names first: the interface's size (File › Preferences) is read before the app is made,
+  // as Qt takes its scale then
   QApplication::setOrganizationName("Figure Viewer");
   QApplication::setApplicationName("Figure Viewer");
+  fv::app::applyInterfaceScale();
+  QApplication app(argc, argv);
 
   QCommandLineParser parser;
   parser.addHelpOption();
@@ -124,9 +142,35 @@ int main(int argc, char* argv[]) {
                                    "the camera and orbit it (moving it), lift the lamps by the light mix, lock the camera and "
                                    "orbit again (holding it), go back to the free view and undo it all, each said in the log; "
                                    "the markers are drawn meanwhile.");
-  parser.addOptions({validation, smoke,   sceneFile, saveImage,      timeEdit, pickAt,    addDaz,
-                     library,    dial,    pose,      materialPreset, wear,     exportGlb, stats,
-                     grid,       readout, turntable, dragSteps,      display,  cameras});
+  const QCommandLineOption play("play",
+                                "Play what moves in the scene opened (a model's clip, a DAZ animation, keys) for the run, "
+                                "and say in the log, as the window closes, how many of its frames were drawn a second.");
+  const QCommandLineOption animation("animation",
+                                     "Once the scene opened is drawn, put the DAZ animation at library path <file> on its "
+                                     "first DAZ figure, playing, as the Animation tab's Import does (one made for another "
+                                     "Genesis is fitted to it).",
+                                     "file");
+  const QCommandLineOption frames("frames",
+                                  QString("Once the scene opened is drawn and something in it moves, save the timeline's first "
+                                          "%1 frames into <folder> as PNGs, as File > Save Animation Frames does, and say in "
+                                          "the log what came of it; with --smoke, close once its time is up and the frames "
+                                          "are saved.")
+                                      .arg(kSmokeFrames),
+                                  "folder");
+  const QCommandLineOption renderImage("render-image",
+                                       "Once the scene opened is drawn, render the picture at a size of its own (--render-size) "
+                                       "to <file> (.png, .jpg or .exr) as File > Render Image does, and say in the log what "
+                                       "came of it; with --smoke, close once its time is up and the file is written.",
+                                       "file");
+  const QCommandLineOption renderSize("render-size",
+                                      QString("--render-image's size, <width>x<height> (%1x%2 when not given).")
+                                          .arg(kSmokeRenderSize.width())
+                                          .arg(kSmokeRenderSize.height()),
+                                      "WxH");
+  parser.addOptions({validation, smoke,   sceneFile,   saveImage,      timeEdit, pickAt,    addDaz,
+                     library,    dial,    pose,        materialPreset, wear,     exportGlb, stats,
+                     grid,       readout, turntable,   dragSteps,      display,  cameras,   play,
+                     animation,  frames,  renderImage, renderSize});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -141,9 +185,12 @@ int main(int argc, char* argv[]) {
   const bool validate = true;
 #endif
   const bool unattended = parser.isSet(smoke);
-  // an unattended run's log file is written line by line: a run that crashes keeps what it said up to there
-  if(unattended)
+  // an unattended run's log file is written line by line, and a crash says in it where it was: a run that
+  // crashes keeps what it said up to there
+  if(unattended) {
     nvutils::Logger::getInstance().setFileFlush(true);
+    fv::app::logCrashes();
+  }
   // what stops the app before it can run: a dialog, or the log on an unattended run, with no one to
   // close the dialog
   auto stopWith = [&](const QString& error, QWidget* parent) {
@@ -167,6 +214,8 @@ int main(int argc, char* argv[]) {
       window.show();
     if(const QString error = window.startViewport(); !error.isEmpty())
       return stopWith(error, &window);
+    if(parser.isSet(play))
+      window.animationPanel().playForRun();  // before the scene opens: it plays as it does
     for(const QString& file : parser.values(sceneFile))
       window.open(file);
     if(parser.isSet(timeEdit))
@@ -233,6 +282,22 @@ int main(int argc, char* argv[]) {
       window.wearWhenDrawn(parser.value(wear));
     if(parser.isSet(cameras))
       window.camerasWhenDrawn();
+    if(parser.isSet(animation))
+      window.animationPanel().putAnimationWhenDrawn(parser.value(animation));
+    if(parser.isSet(frames))
+      window.frameSequence().startWhenDrawn(parser.value(frames), kSmokeFrames);
+    if(parser.isSet(renderImage)) {
+      QSize size = kSmokeRenderSize;
+      if(parser.isSet(renderSize)) {
+        const QStringList sides = parser.value(renderSize).split('x');
+        bool              w = false, h = false;
+        if(sides.size() == 2)
+          size = QSize(sides[0].toInt(&w), sides[1].toInt(&h));
+        if(!w || !h || size.width() <= 0 || size.height() <= 0)
+          return stopWith(QString("--render-size takes <width>x<height>, as 1920x1080"), &window);
+      }
+      window.imageRender().renderWhenDrawn(parser.value(renderImage), size);
+    }
     for(const QString& file : parser.values(addDaz))
       window.addDazAsset(file);
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {
@@ -250,7 +315,8 @@ int main(int argc, char* argv[]) {
         LOGE("Save Image: the picture wasn't saved in time\n");
         window.close();
       });
-    } else if(parser.isSet(smoke) && (parser.isSet(exportGlb) || parser.isSet(turntable))) {
+    } else if(parser.isSet(smoke)
+              && (parser.isSet(exportGlb) || parser.isSet(turntable) || parser.isSet(frames) || parser.isSet(renderImage))) {
       // it closes once its time is up and what it exports is written, whichever comes last; a scene that
       // never draws, past its wait
       const auto waiting = std::make_shared<int>(1);
@@ -272,6 +338,22 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window.turntable(), &fv::app::Turntable::finished, &window, done);
         QTimer::singleShot(ms + kTurntableWaitMs, &window, [&window] {
           LOGE("Turntable: its frames weren't saved in time\n");
+          window.close();
+        });
+      }
+      if(parser.isSet(frames)) {
+        ++*waiting;
+        QObject::connect(&window.frameSequence(), &fv::app::FrameSequence::finished, &window, done);
+        QTimer::singleShot(ms + kFramesWaitMs, &window, [&window] {
+          LOGE("Animation frames: they weren't saved in time\n");
+          window.close();
+        });
+      }
+      if(parser.isSet(renderImage)) {
+        ++*waiting;
+        QObject::connect(&window.imageRender(), &fv::app::ImageRender::finished, &window, done);
+        QTimer::singleShot(ms + kRenderWaitMs, &window, [&window] {
+          LOGE("Render image: the picture wasn't saved in time\n");
           window.close();
         });
       }

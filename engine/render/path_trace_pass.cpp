@@ -1,6 +1,7 @@
 #include "engine/render/path_trace_pass.hpp"
 
 #include "engine/render/images.hpp"
+#include "engine/render/picture.hpp"
 #include "engine/render/scene_textures.hpp"
 
 #include "engine/render/shaders/shader_io.h"
@@ -10,6 +11,7 @@
 #include "path_trace_still.slang.h"  //
 #include "path_trace_time.slang.h"   //
 
+#include <algorithm>
 #include <cstddef>
 #include <vulkan/vk_enum_string_helper.h>
 #include <volk.h>
@@ -20,6 +22,8 @@ namespace fv::render {
 
 namespace {
 constexpr uint32_t kGroupSize = 16;  // path_trace.slang's numthreads, in x and y
+// a band's rows end on a group's: the dispatch's last group traces none of the next band's
+static_assert(kBandRowStep % kGroupSize == 0);
 
 constexpr uint32_t kTlasBinding             = 0;
 constexpr uint32_t kLightBinding            = 1;  // DlssFrame: the sample
@@ -52,7 +56,7 @@ static_assert(offsetof(shaderio::PathFrame, pixelAngle) == 304);
 static_assert(offsetof(shaderio::PathFrame, lights) == 336);
 static_assert(offsetof(shaderio::PathFrame, pixelTimes) == 376);
 static_assert(sizeof(shaderio::PathFrame) == 400);
-static_assert(sizeof(shaderio::PathTracePush) == 16);
+static_assert(sizeof(shaderio::PathTracePush) == 24);
 
 }  // namespace
 
@@ -121,9 +125,12 @@ void PathTracePass::record(VkCommandBuffer cmd, const Inputs& in) const {
   if(hasGuides())
     for(size_t i = 0; i < std::size(kGuideBindings); ++i)
       writes.push_back(storageImage(kGuideBindings[i], &guides[i]));
-  const shaderio::PathTracePush push{.frame = in.frame, .sample = in.sample, .guideSample = in.guideSample};
-  const VkDescriptorSet         textures = in.textures ? in.textures : m_noTextures;
-  m_pipeline.dispatch(cmd, writes, &push, in.extent, kGroupSize, std::span(&textures, 1));
+  const shaderio::PathTracePush push{.frame = in.frame, .sample = in.sample, .guideSample = in.guideSample, .firstRow = in.firstRow};
+  const VkDescriptorSet textures = in.textures ? in.textures : m_noTextures;
+  // its band of the rows: from firstRow down, the rest of them unless it says fewer
+  const uint32_t   left = in.extent.height - std::min(in.firstRow, in.extent.height);
+  const VkExtent2D band{in.extent.width, in.rows > 0 ? std::min(in.rows, left) : left};
+  m_pipeline.dispatch(cmd, writes, &push, band, kGroupSize, std::span(&textures, 1));
 }
 
 void PathTracePass::deinit() {

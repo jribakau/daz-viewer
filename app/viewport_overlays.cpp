@@ -769,6 +769,10 @@ void ViewportOverlays::poll() {
     read(m_reading->at);
 }
 
+int ViewportOverlays::takenBelow() const {
+  return m_stats->isVisible() ? m_stats->height() + OverlayPanel::kMargin : 0;
+}
+
 QStringList ViewportOverlays::statsLines() const {
   const render::Viewport::Stats      stats = m_viewport.viewport().stats();
   const render::FrameProfiler::Times times = m_viewport.viewport().profile();

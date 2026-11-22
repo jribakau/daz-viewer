@@ -1572,26 +1572,28 @@ static const float kPixelTimeFirstScale = 1e-5;
 void main(uint3 id: SV_DispatchThreadID)
 {
   const PathFrame frame = g_push.frame[0];
-  if(id.x >= frame.size.x || id.y >= frame.size.y)
+  // the dispatch's band of the picture's rows (all of them, from row 0, but for a large picture)
+  const uint2 pixel = uint2(id.x, id.y + g_push.firstRow);
+  if(pixel.x >= frame.size.x || pixel.y >= frame.size.y)
     return;
 
 #if FV_DLSS_FRAME
   // the frame's one sample, and what the network denoises it by; no shadow-ray roulette, as there is
   // no mean to go by
-  uint         seed   = xxhash32(uint3(id.xy, g_push.sample));
+  uint         seed   = xxhash32(uint3(pixel, g_push.sample));
   Guide        guide  = {};
-  const float3 sample = keptSample(tracePath(frame, id.xy, 0.0, seed, guide));
-  g_color[id.xy]           = float4(sample, 1.0);
-  g_diffuseAlbedo[id.xy]   = float4(finiteGuide(guide.diffuseAlbedo), 1.0);
-  g_specularAlbedo[id.xy]  = float4(finiteGuide(guide.specularAlbedo), 1.0);
-  g_normalRoughness[id.xy] = float4(finiteGuide(guide.normal), finiteGuide(guide.roughness));
-  g_motion[id.xy]          = finiteGuide(motionOf(frame, guide));
-  g_depth[id.xy]           = guideDepth(frame, guide);
+  const float3 sample = keptSample(tracePath(frame, pixel, 0.0, seed, guide));
+  g_color[pixel]           = float4(sample, 1.0);
+  g_diffuseAlbedo[pixel]   = float4(finiteGuide(guide.diffuseAlbedo), 1.0);
+  g_specularAlbedo[pixel]  = float4(finiteGuide(guide.specularAlbedo), 1.0);
+  g_normalRoughness[pixel] = float4(finiteGuide(guide.normal), finiteGuide(guide.roughness));
+  g_motion[pixel]          = finiteGuide(motionOf(frame, guide));
+  g_depth[pixel]           = guideDepth(frame, guide);
 #else
   // the pixel's mean so far: what this sample adds to, and what its shadow rays' roulette goes by once
   // there are a few samples in it (the earlier samples', which this one has no part in: unbiased)
   const uint   n    = g_push.sample;
-  const float3 mean = n == 0 ? float3(0.0) : g_light[id.xy].rgb;
+  const float3 mean = n == 0 ? float3(0.0) : g_light[pixel].rgb;
 #if FV_PIXEL_TIME
   // Display › Time: the light holds colours, so no shadow ray is rouletted by it; the pixel's thread timed
   // from here to its sample
@@ -1601,25 +1603,25 @@ void main(uint3 id: SV_DispatchThreadID)
   const float rest = n >= kShadowRouletteFrom && frame.shadowShare > 0.0 ? luminance(mean) : 0.0;
 #endif
 
-  uint         seed   = xxhash32(uint3(id.xy, n));
+  uint         seed   = xxhash32(uint3(pixel, n));
   Guide        guide  = {};
-  const float3 sample = keptSample(tracePath(frame, id.xy, rest, seed, guide));
+  const float3 sample = keptSample(tracePath(frame, pixel, rest, seed, guide));
 #if FV_PIXEL_TIME
   // the mean of its samples' times in the light's alpha, the colour of that mean against the frame's
   // average in its colour (a display value), and the sample's time added to the sums of what it met
   const uint64_t ticks = pixelTimeClock() - started;
   // read, so the path it times isn't left out as unused
   const float taken    = luminance(sample) >= 0.0 ? float(ticks) : 0.0;
-  const float meanTime = n == 0 ? taken : (g_light[id.xy].a * float(n) + taken) / float(n + 1);
+  const float meanTime = n == 0 ? taken : (g_light[pixel].a * float(n) + taken) / float(n + 1);
   const float    scale    = frame.pixelTimeScale > 0.0 ? frame.pixelTimeScale : kPixelTimeFirstScale;
-  g_light[id.xy]          = float4(pixelTimeColor(meanTime * scale), meanTime);
+  g_light[pixel]          = float4(pixelTimeColor(meanTime * scale), meanTime);
   if(frame.pixelTimes != nullptr)
     addPixelTime(frame.pixelTimes, g_timeSlot, uint(min(ticks >> kPixelTimeUnitShift, uint64_t(kPixelTimeMostUnits))));
 #else
-  g_light[id.xy] = float4((mean * float(n) + sample) / float(n + 1), 1.0);
+  g_light[pixel] = float4((mean * float(n) + sample) / float(n + 1), 1.0);
 #endif
 #if FV_STILL_GUIDES
-  addStillGuides(frame, id.xy, g_push.guideSample, guide, sample);
+  addStillGuides(frame, pixel, g_push.guideSample, guide, sample);
 #endif
 #endif
 }

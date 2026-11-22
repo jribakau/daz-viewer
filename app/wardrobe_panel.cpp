@@ -38,8 +38,6 @@ namespace fv::app {
 namespace {
 namespace edit = scene::edit;
 
-// what a scene file calls a figure that is a character (a body), which the tab's rule prefers
-constexpr std::string_view kCharacterKind = "character";
 // a colour preset's picture, a map's, a fabric's and a hair colour's swatch, logical px
 constexpr int kColourPicture = 56;
 constexpr int kMapPicture    = 40;

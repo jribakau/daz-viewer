@@ -230,10 +230,17 @@ void Session::newDocument() {
     auto cleared = std::make_shared<doc::Scene>();
     edit(std::move(cleared), "Clear the scene");
   }
-  // a document of no file: a save asks where, and what was saved isn't this
+  // a document of no file: a save asks where, what was saved isn't this, and its figures are read at the
+  // preference's subdivision (m_file's none)
   m_file        = {};
   m_saved       = m_doc.scene;
   m_stageEdited = false;
+  m_savedShown.reset();
+  // the timeline at rest at its start: nothing in the scene moves (an undo brings back what did, at rest)
+  pause();
+  m_playback.time  = 0.0f;
+  m_playback.shown = false;
+  animationChanged();
   drawScene();  // nothing isolated: the empty scene, or what an undo brings back, drawn whole
   documentChanged();
 }

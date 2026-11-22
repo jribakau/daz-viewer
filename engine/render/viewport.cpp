@@ -1,9 +1,12 @@
 #include "engine/render/viewport.hpp"
 
 #include "engine/render/device.hpp"
+#include "engine/render/images.hpp"
+#include "engine/render/picture.hpp"
 #include "engine/render/test_pattern.hpp"
 
 #include <nvutils/logger.hpp>
+#include <nvvk/barriers.hpp>
 
 #include <volk.h>
 #include <vulkan/vk_enum_string_helper.h>
@@ -33,6 +36,9 @@ constexpr double kFrameTimeSmoothing = 0.1;
 constexpr uint64_t kWarmUpFrames = 10;
 // The 8-bit sRGB formats a Windows surface offers, which encode what is written to them
 constexpr VkFormat kSrgbFormats[] = {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_A8B8G8R8_SRGB_PACK32};
+// What shows about a picture of a size of its own scaled to fit the window: a dark grey, as the swapchain
+// takes it (sRGB-encoded already), darker than any panel so the picture's edge reads
+constexpr VkClearColorValue kLetterbox = {{0.08f, 0.08f, 0.08f, 1.0f}};
 
 // What the user is told when `what` failed with `result` and the drawing stopped for good
 std::string stoppedBy(std::string_view what, VkResult result) {
@@ -297,7 +303,20 @@ void Viewport::setEnvironmentImage(std::shared_ptr<const scene::EnvironmentImage
 }
 
 void Viewport::setFraming(const scene::Framing& framing) {
-  post([this, framing] { m_renderer.setFraming(framing); });
+  post([this, framing] {
+    m_framing = framing;
+    if(!m_pictureSize)  // a picture of a size of its own is framed by its own shape
+      m_renderer.setFraming(framing);
+  });
+}
+
+void Viewport::setPictureSize(std::optional<VkExtent2D> size) {
+  post([this, size] {
+    m_pictureSize = size;
+    m_statPictureFailed.store(false, std::memory_order_relaxed);
+    m_renderer.setStillOnly(size.has_value());
+    m_renderer.setFraming(size ? scene::Framing{} : m_framing);
+  });
 }
 
 void Viewport::capture(CaptureKind kind, std::function<void(Capture)> done, std::optional<glm::vec2> at) {
@@ -376,7 +395,10 @@ Viewport::Stats Viewport::stats() const {
           .hdrDisplay         = hdrDisplay,
           .hdr                = hdr.has_value(),
           .hdrSignal          = hdr ? hdr->signal : RenderSettings::HdrSignal::ScRgb,
-          .hdrLevels          = hdr ? hdr->levels : HdrLevels{}};
+          .hdrLevels          = hdr ? hdr->levels : HdrLevels{},
+          .pictureWidth       = m_statPictureWidth.load(std::memory_order_relaxed),
+          .pictureHeight      = m_statPictureHeight.load(std::memory_order_relaxed),
+          .pictureFailed      = m_statPictureFailed.load(std::memory_order_relaxed)};
 }
 
 VkExtent2D Viewport::surfaceExtent() const {
@@ -394,10 +416,17 @@ void Viewport::run(std::stop_token stop) {
     fail(std::format("{} The viewport can't draw: restart Figure Viewer to try again.", error));
     return;
   }
-  const auto                         started     = std::chrono::steady_clock::now();
-  auto                               lastPresent = started;
-  double                             longestMs   = 0;  // between two presents, after the warm-up: a hitch shows here
+  const auto started = std::chrono::steady_clock::now();
+  m_lastPresent      = started;
+  m_longestMs        = 0;
   std::vector<std::function<void()>> commands;
+  // the picture settled: the GPU rests on it, finished or held while a scene builds (Stats::held), and the
+  // gap until the next frame isn't the display's
+  const auto rest = [this] {
+    const Rest resting = m_renderer.holding() ? Rest::Held : m_renderer.waiting() ? Rest::Waiting : Rest::Finished;
+    if(m_statRest.exchange(resting, std::memory_order_relaxed) == Rest::Drawing)
+      m_renderer.idled();
+  };
 
   while(!stop.stop_requested()) {
     // the frame limit's slot, before the commands are taken: the frame draws the latest of them
@@ -416,6 +445,21 @@ void Viewport::run(std::stop_token stop) {
     if(extent.width == 0 || extent.height == 0) {
       m_statWidth  = 0;
       m_statHeight = 0;
+      // a picture of a size of its own is drawn all the same, offscreen, once there are frames to draw it
+      // with: an image rendered goes on while the window is minimised
+      if(m_pictureSize && !m_frames.empty()) {
+        if(!changed && m_capture.idle() && m_renderer.settled()) {
+          rest();
+          m_commands.waitFor(kIdleWait);
+          continue;
+        }
+        m_statRest.store(Rest::Drawing, std::memory_order_relaxed);
+        const auto now = std::chrono::steady_clock::now();
+        if(drawFrame(std::chrono::duration<double>(now - started).count(), false) == FrameOutcome::Failed)
+          break;
+        countFrame(std::chrono::steady_clock::now());
+        continue;
+      }
       m_stageSent.reset();  // shown once the window is back: no measure of how fast
       m_commands.waitFor(kIdleWait);
       continue;
@@ -482,9 +526,7 @@ void Viewport::run(std::stop_token stop) {
     // presenting the same image at the display's rate (or flat out, without vsync or a frame limit); so
     // too a still that waits for its denoiser to start, which a look each kIdleWait takes up
     if(!changed && m_capture.idle() && m_renderer.settled()) {
-      const Rest rest = m_renderer.holding() ? Rest::Held : m_renderer.waiting() ? Rest::Waiting : Rest::Finished;
-      if(m_statRest.exchange(rest, std::memory_order_relaxed) == Rest::Drawing)
-        m_renderer.idled();
+      rest();
       m_commands.waitFor(kIdleWait);
       continue;
     }
@@ -497,45 +539,48 @@ void Viewport::run(std::stop_token stop) {
     if(outcome == FrameOutcome::NotNow)
       continue;
     m_reportedSwapchainError = false;  // working again: a new error is worth saying
-
-    const auto   presented = std::chrono::steady_clock::now();
-    const double ms        = std::chrono::duration<double, std::milli>(presented - lastPresent).count();
-    lastPresent            = presented;
-    const double smoothed  = m_statFrameMs.load(std::memory_order_relaxed);
-    m_statFrameMs.store(smoothed == 0 ? ms : smoothed + kFrameTimeSmoothing * (ms - smoothed), std::memory_order_relaxed);
-    if(m_statFrames.fetch_add(1, std::memory_order_relaxed) >= kWarmUpFrames)
-      longestMs = std::max(longestMs, ms);
-    m_statPresentedNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(presented.time_since_epoch()).count(),
-                            std::memory_order_relaxed);
-    m_history.add(ms, m_renderer.profiler().times().lastFrameGpuMs);
-    if(const auto sent = std::exchange(m_stageSent, std::nullopt)) {
-      const double input = std::chrono::duration<double, std::milli>(presented - *sent).count();
-      const double was   = m_statInputMs.load(std::memory_order_relaxed);
-      m_statInputMs.store(m_statInputSamples.fetch_add(1, std::memory_order_relaxed) == 0 ?
-                              input :
-                              was + kFrameTimeSmoothing * (input - was),
-                          std::memory_order_relaxed);
-      m_statInputLastMs.store(input, std::memory_order_relaxed);
-    }
-    m_statSamples.store(m_renderer.samples(), std::memory_order_relaxed);
-    m_statMaxSamples.store(m_renderer.maxSamples(), std::memory_order_relaxed);
-    m_statTraceMs.store(m_renderer.traceMs(), std::memory_order_relaxed);
-    const VkExtent2D denoisedFrom = m_renderer.denoisedFrom();
-    m_statDenoisedFromWidth.store(denoisedFrom.width, std::memory_order_relaxed);
-    m_statDenoisedFromHeight.store(denoisedFrom.height, std::memory_order_relaxed);
-    m_statStillDenoisedFrom.store(m_renderer.stillDenoisedFrom(), std::memory_order_relaxed);
-    m_imagesToCome.store(m_renderer.imagesToCome(m_extent), std::memory_order_relaxed);
-    m_statDisplay.store(m_renderer.displayDrawn(), std::memory_order_relaxed);
-    m_statDisplayNote.store(m_renderer.displayNote(), std::memory_order_relaxed);
-    if(const std::optional<PixelTimeReading> reading = m_renderer.takePixelTimes()) {
-      std::vector<PixelTimeShare> shares = reading->shares(kPixelTimeParts);
-      std::lock_guard             lock(m_statMutex);
-      m_pixelTimes = std::move(shares);
-    }
+    countFrame(std::chrono::steady_clock::now());
   }
 
   m_device->waitIdle();
-  LOGI("Viewport: stopped after %llu frames, the longest %.1f ms\n", static_cast<unsigned long long>(m_statFrames.load()), longestMs);
+  LOGI("Viewport: stopped after %llu frames, the longest %.1f ms\n", static_cast<unsigned long long>(m_statFrames.load()), m_longestMs);
+}
+
+void Viewport::countFrame(std::chrono::steady_clock::time_point presented) {
+  const double ms       = std::chrono::duration<double, std::milli>(presented - m_lastPresent).count();
+  m_lastPresent         = presented;
+  const double smoothed = m_statFrameMs.load(std::memory_order_relaxed);
+  m_statFrameMs.store(smoothed == 0 ? ms : smoothed + kFrameTimeSmoothing * (ms - smoothed), std::memory_order_relaxed);
+  if(m_statFrames.fetch_add(1, std::memory_order_relaxed) >= kWarmUpFrames)
+    m_longestMs = std::max(m_longestMs, ms);
+  m_statPresentedNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(presented.time_since_epoch()).count(),
+                          std::memory_order_relaxed);
+  m_history.add(ms, m_renderer.profiler().times().lastFrameGpuMs);
+  if(const auto sent = std::exchange(m_stageSent, std::nullopt)) {
+    const double input = std::chrono::duration<double, std::milli>(presented - *sent).count();
+    const double was   = m_statInputMs.load(std::memory_order_relaxed);
+    m_statInputMs.store(m_statInputSamples.fetch_add(1, std::memory_order_relaxed) == 0 ? input : was + kFrameTimeSmoothing * (input - was),
+                        std::memory_order_relaxed);
+    m_statInputLastMs.store(input, std::memory_order_relaxed);
+  }
+  m_statSamples.store(m_renderer.samples(), std::memory_order_relaxed);
+  m_statMaxSamples.store(m_renderer.maxSamples(), std::memory_order_relaxed);
+  m_statTraceMs.store(m_renderer.traceMs(), std::memory_order_relaxed);
+  const VkExtent2D denoisedFrom = m_renderer.denoisedFrom();
+  m_statDenoisedFromWidth.store(denoisedFrom.width, std::memory_order_relaxed);
+  m_statDenoisedFromHeight.store(denoisedFrom.height, std::memory_order_relaxed);
+  m_statStillDenoisedFrom.store(m_renderer.stillDenoisedFrom(), std::memory_order_relaxed);
+  const VkExtent2D picture = m_pictureSize.value_or(m_extent);
+  m_statPictureWidth.store(picture.width, std::memory_order_relaxed);
+  m_statPictureHeight.store(picture.height, std::memory_order_relaxed);
+  m_imagesToCome.store(m_renderer.imagesToCome(picture), std::memory_order_relaxed);
+  m_statDisplay.store(m_renderer.displayDrawn(), std::memory_order_relaxed);
+  m_statDisplayNote.store(m_renderer.displayNote(), std::memory_order_relaxed);
+  if(const std::optional<PixelTimeReading> reading = m_renderer.takePixelTimes()) {
+    std::vector<PixelTimeShare> shares = reading->shares(kPixelTimeParts);
+    std::lock_guard             lock(m_statMutex);
+    m_pixelTimes = std::move(shares);
+  }
 }
 
 uint64_t Viewport::lastSubmittedFrame() const {
@@ -596,7 +641,7 @@ void Viewport::destroyFrames() {
   m_timeline = VK_NULL_HANDLE;
 }
 
-Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
+Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds, bool presented) {
   const VkDevice dev   = m_device->context().getDevice();
   Frame&         frame = m_frames[m_ring];
   // A failed call here leaves the frame ring in a state no later frame can trust: the drawing stops,
@@ -621,7 +666,7 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
   m_renderer.releaseRetired(completed);
   m_capture.poll(completed);
 
-  const VkResult acquired = m_swapchain.acquireNextImage(dev, kAcquireTimeout);
+  const VkResult acquired = presented ? m_swapchain.acquireNextImage(dev, kAcquireTimeout) : VK_SUCCESS;
   if(acquired == VK_ERROR_OUT_OF_DATE_KHR || acquired == VK_TIMEOUT || acquired == VK_NOT_READY)
     return FrameOutcome::NotNow;  // rebuilt next turn, or no image yet: run the commands and try again
   if(isLost(acquired))
@@ -642,21 +687,31 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
 
   FrameProfiler& profiler = m_renderer.profiler();
   profiler.beginFrame(frame.cmd);
-  if(const VkImage picture = m_renderer.record(frame.cmd, m_extent)) {
+  // the window's size, or a picture's of its own (setPictureSize)
+  const VkExtent2D pictureExtent = m_pictureSize.value_or(m_extent);
+  if(const VkImage picture = m_renderer.record(frame.cmd, pictureExtent)) {
     if(!m_capture.idle()) {
       const auto timed = profiler.scope(frame.cmd, FrameProfiler::Section::Capture);
       m_capture.record(frame.cmd, m_renderer.developed());  // a test pattern's frame is no picture: they wait
     }
-    m_renderer.recordSelection(frame.cmd);  // after the capture's copy: a saved picture has no outline
-    const auto    timed = profiler.scope(frame.cmd, FrameProfiler::Section::Present);
-    const VkImage shown = m_renderer.recordOutput(frame.cmd);  // the HDR picture, where frames are HDR
-    if(hdrSignalOf(m_swapchain.getSurfaceFormat().surfaceFormat.colorSpace) && !m_renderer.hdrShown() && !m_hdrFailed) {
-      m_hdrFailed    = true;  // its images couldn't be made (said in the log): SDR from the next turn
-      m_displayAsked = {};
+    if(!m_pictureSize)
+      m_renderer.recordSelection(frame.cmd);  // after the capture's copy: a saved picture has no outline
+    if(presented) {
+      const auto    timed = profiler.scope(frame.cmd, FrameProfiler::Section::Present);
+      const VkImage shown = m_renderer.recordOutput(frame.cmd);  // the HDR picture, where frames are HDR
+      if(hdrSignalOf(m_swapchain.getSurfaceFormat().surfaceFormat.colorSpace) && !m_renderer.hdrShown() && !m_hdrFailed) {
+        m_hdrFailed    = true;  // its images couldn't be made (said in the log): SDR from the next turn
+        m_displayAsked = {};
+      }
+      recordPresent(frame.cmd, shown, pictureExtent);
     }
-    recordPresent(frame.cmd, shown);
-  } else
-    recordTestPattern(frame.cmd, timeSeconds);
+  } else {
+    // its images couldn't be made at its size: said in the log, and the user told (Stats::pictureFailed)
+    if(m_pictureSize)
+      m_statPictureFailed.store(true, std::memory_order_relaxed);
+    if(presented)
+      recordTestPattern(frame.cmd, timeSeconds);
+  }
   profiler.endFrame(frame.cmd);
   if(const VkResult r = vkEndCommandBuffer(frame.cmd); r != VK_SUCCESS)
     return stopped("recording a frame", r);
@@ -665,12 +720,14 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
   m_capture.submitted(frame.signal);
   m_renderer.submitted(frame.signal);
   // the swapchain image, and the first time a scene is drawn, its build on the build thread's queue
-  VkSemaphoreSubmitInfo waits[2]  = {{
-      .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-      .semaphore = m_swapchain.getAcquireSemaphore(),
-      .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-  }};
-  uint32_t              waitCount = 1;
+  VkSemaphoreSubmitInfo waits[2]  = {};
+  uint32_t              waitCount = 0;
+  if(presented)
+    waits[waitCount++] = {
+        .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+        .semaphore = m_swapchain.getAcquireSemaphore(),
+        .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+    };
   if(const auto sceneWait = m_renderer.takeSceneWait())
     waits[waitCount++] = *sceneWait;
   const VkSemaphoreSubmitInfo signals[] = {
@@ -687,34 +744,46 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
       },
   };
   const VkCommandBufferSubmitInfo cmdInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = frame.cmd};
+  // offscreen, the frame timeline's alone
   const VkSubmitInfo2 submit{
       .sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
       .waitSemaphoreInfoCount   = waitCount,
       .pWaitSemaphoreInfos      = waits,
       .commandBufferInfoCount   = 1,
       .pCommandBufferInfos      = &cmdInfo,
-      .signalSemaphoreInfoCount = uint32_t(std::size(signals)),
-      .pSignalSemaphoreInfos    = signals,
+      .signalSemaphoreInfoCount = presented ? uint32_t(std::size(signals)) : 1,
+      .pSignalSemaphoreInfos    = presented ? signals : &signals[1],
   };
   if(const VkResult r = vkQueueSubmit2(m_device->queue().queue, 1, &submit, VK_NULL_HANDLE); r != VK_SUCCESS)
     return stopped("submitting a frame", r);
 
-  m_swapchain.presentFrame(m_device->queue().queue);
+  if(presented)
+    m_swapchain.presentFrame(m_device->queue().queue);
   m_ring = (m_ring + 1) % uint32_t(m_frames.size());
   return FrameOutcome::Presented;
 }
 
-void Viewport::recordPresent(VkCommandBuffer cmd, VkImage picture) {
+void Viewport::recordPresent(VkCommandBuffer cmd, VkImage picture, VkExtent2D pictureExtent) {
   m_swapchain.cmdTransitionImageForOverwrite(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  // the window's size: a copy that converts the picture's format to the swapchain's; another (a picture of
+  // a size of its own), scaled to fit it on a bare window
+  const bool     same = sameSize(pictureExtent, m_extent);
+  const VkRect2D fit  = same ? VkRect2D{{0, 0}, m_extent} : fitInside(pictureExtent, m_extent);
+  if(!same) {
+    const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(cmd, m_swapchain.getImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &kLetterbox, 1, &whole);
+    nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                           VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  }
   const VkImageBlit region{
       .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-      .srcOffsets     = {{0, 0, 0}, {int32_t(m_extent.width), int32_t(m_extent.height), 1}},
+      .srcOffsets     = {{0, 0, 0}, {int32_t(pictureExtent.width), int32_t(pictureExtent.height), 1}},
       .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-      .dstOffsets     = {{0, 0, 0}, {int32_t(m_extent.width), int32_t(m_extent.height), 1}},
+      .dstOffsets     = {{fit.offset.x, fit.offset.y, 0},
+                         {fit.offset.x + int32_t(fit.extent.width), fit.offset.y + int32_t(fit.extent.height), 1}},
   };
-  // the same size: a copy that converts the picture's format to the swapchain's
   vkCmdBlitImage(cmd, picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_swapchain.getImage(),
-                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
+                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
   m_swapchain.cmdTransitionImageForPresent(cmd);
 }
 

@@ -230,3 +230,19 @@ TEST_F(ControlsTest, AVectorsBoxTypedIntoChangesItsPartAlone) {
   controls.refresh();
   EXPECT_EQ(boxes[2]->text(), "7");
 }
+
+TEST_F(ControlsTest, ARowOfNoLabelIsAddedAndItsButtonTakesTheTip) {
+  // the Wardrobe tab's Reset tint: a button under the rows above it, no label of its own
+  int pressed = 0;
+  controls.action(
+      form, {}, QStringLiteral("Back to the colour of the preset on it"), [] { return QStringLiteral("Reset tint"); },
+      [&] { ++pressed; });
+  controls.refresh();
+  auto* button = only<QPushButton>();
+  ASSERT_NE(button, nullptr);
+  EXPECT_EQ(button->text(), "Reset tint");
+  EXPECT_EQ(button->toolTip(), "Back to the colour of the preset on it");
+  EXPECT_EQ(form->labelForField(button), nullptr);
+  button->click();
+  EXPECT_EQ(pressed, 1);
+}

@@ -42,7 +42,7 @@ public:
   ~LibraryDock() override;
 
   /// The content folders it browses, searched in order, and where their index is kept between runs;
-  /// indexed once it shows
+  /// indexed once it shows, and again when they change after it was (Preferences)
   void setLibrary(std::vector<std::filesystem::path> roots, std::filesystem::path cacheFolder);
   /// Says what came of a file put on or added from here, in its status line, in place of "Putting…"
   void showNote(const QString& text);
@@ -67,6 +67,9 @@ public:
 protected:
   /// Esc on a product's page goes back to the products
   void keyPressEvent(QKeyEvent* event) override;
+  /// The display's scale changed (the window moved to a screen of another, or Windows' changed): the
+  /// cards' pictures are decoded at it (the old app's displayScale.ts)
+  bool event(QEvent* event) override;
 
 private:
   /// Indexes the content folders on the indexer; the index is taken in on the UI thread
@@ -103,7 +106,8 @@ private:
   uint32_t    m_product  = library::kNoProduct;  // the product whose page shows
   bool        m_started  = false;                // indexed, or on its way
   bool        m_indexing = false;
-  std::string m_gridShows;  // what the grid was last filled with: unchanged, it keeps its place
+  bool        m_reindex  = false;  // the folders changed while it indexed: again once it lands
+  std::string m_gridShows;         // what the grid was last filled with: unchanged, it keeps its place
 
   Thumbnails*      m_thumbnails   = nullptr;  // a child
   QLineEdit*       m_search       = nullptr;

@@ -296,6 +296,7 @@ waits for its denoiser to start draws nothing meanwhile (`Renderer::waiting`, `S
 the denoiser's pipelines come in long before NGX), one of display values keeps nothing back for it (`denoiserMayStart`),
 and a hand-off longer than the still ends with it (`handoffEndFor`); the log says how many frames before a rest traced
 nothing, and why. `--display mode` draws a smoke run in a mode and logs its legend.
+
 A camera prop carries its lens, its orbit (`targetDistance`) and its lock (`doc::PropCamera`), a light prop its light and its
 light-mix group (`doc::PropLight`, its model made of it: `session/session_props.*`'s `lightModel`), read and written over a
 scene file's records field by field as the old app wrote them (`io/scene_props.*`; what this app doesn't read, a light's
@@ -332,6 +333,70 @@ the settings (`light/presets`, `SavedLightPreset`). File › New (`Session::newD
 step, the stage as it was, the document of no file. View › Frame (F) frames the props chosen, else the scene (Shift+F),
 Numpad 5 is the free view, Ctrl+A chooses every prop. `--cameras` adds a camera and a light in a smoke run, looks
 through and orbits the camera, locks it, mixes the light and undoes it all.
+
+What moves over time is document data (`doc/animation.*`, a prop's `doc::Animation`): the clip of its model that
+plays (a glTF's animations, every one read by `io::importGltf` into `scene::Model::clips` in the file's order and posed
+by `scene::clipPose`; its first unless the prop says another or none, chosen as no undo step), a DAZ animation on a
+figure (`doc::FigureAnimation`: a pose preset whose keys run over time, read and resolved on the loader by
+`daz/pose_clip.*`, one made for another Genesis retargeted from that figure's skeleton by `daz/retarget.*`, the old app's
+retargetClip; with where its channels stood before it came and a time of its own on it), and the user's keys
+(`doc::Keys`: placement keys, and each bone channel a `scene::Curve` of its own). The session's timeline
+(`session/session_animation.cpp`, `Session::Playback`, its limits `scene/playback.hpp`) shows the document at its time by
+putting a version evaluated there (`detail::animatedAt`) in place of the document's as no undo step (the old app's way:
+the pose shown is the figure's, which a save keeps, written against what the file holds, `m_saved`; a saved version
+shown stays unmodified, `m_savedShown`), so figures reshape and models flatten through the usual draw: while it plays
+(`tickAnimation`, the Animation tab's timer) a frame waits only for the reshape of the one before, frames shown while
+one builds coalesce into the newest, the panels read it ten times a second, and a frame that can't be built or shaped
+stops it. A figure's DAZ animation is put at the time only as the timeline moves (a seek, a step, a frame played);
+shown again after an undo or an edit, a figure stays as its version poses it, so what the user posed stays theirs. An
+edit of a prop with keys keys what it changed there (`autoKeyed`, in the edit's own step). A pose preset from the
+Library whose keys run over time is held on its figure at its end, the timeline and the rest staying where they are;
+one put on another takes that one off first; one made for another Genesis goes on retargeted. A scene file keeps a
+figure's animation as the old app did (`figure.animation`: its file, its own time, playing and `before`; a VaM Timeline
+clip the old app played is kept as it came, not played) and this app's own beside it (`model.clip`, a prop's `keys`,
+the file's `animation` timeline; `io/scene_animation.*`); a figure's is in the document as the file names it from the
+open, and read from its file once its figure is (`Session::readAnimations`: a hidden one once shown, one an open of
+another stopped read again), so a save keeps one never read. The Animation tab (`app/animation_panel.*`, its frames and
+strip `app/timeline.*`) lists the clips (a DAZ animation's × takes it off), plays and scrubs them to the millisecond and
+keys the selected prop; File › Save Animation Frames (`app/frame_sequence.*`) saves a range of frames, the timeline
+divided evenly at the rate chosen (the old app's clipTimes), each refined to its still as the turntable does (both a
+`StillSequence`, `app/still_sequence.*`). `--play` plays a smoke run's scene and logs its frames drawn a second,
+`--animation <library path>` puts a DAZ animation on its first figure, and `--frames folder` saves its first four frames.
+
+File › Render Image (`app/image_render.*`, the old app's Export › Image) renders the picture at any size: the old presets,
+the view's own in the frame guide's shape, or one typed, at most `render::kMostPictureSide` a side (`render/picture.hpp`).
+`Viewport::setPictureSize` has the renderer draw at that extent offscreen (`Renderer::setStillOnly`: the still alone,
+framed by its own shape, no moving network, outline, grid or gizmo; drawn while the window is minimised too) and shows it
+scaled to fit the window; a sample past `kMostDispatchPixels` is traced a band of rows a dispatch (`PathTracePush::firstRow`;
+whole `kBandRowStep`s, the work group's rows, so no row is traced twice a sample), as many bands a frame as the pace allows,
+the still denoiser's guides begun only with a sample's first band. Before it begins the GPU's memory is checked for its images
+(`Renderer::pictureBytes`, `render::roomForPicture` against `Device::memoryBudget`) and the dialog warns as a size is
+chosen. One picture, a turntable or the animation's frames at the size go through `StillSequence` (`setPictureSize`,
+`beginOne`; every sequence stops the timeline while it runs and plays it again after, the old app's sequencePlayback);
+`--render-image f` (`--render-size WxH`) renders one in a smoke run. File › Preferences (`app/preferences.*`)
+keeps the content library's folders (`daz/libraries`, in search order after the repository's assets/daz, which is always
+searched first as the old app's installed products were: `contentLibrary`, `searchOrder`; the session, the Library and the
+Material tab read them again at once), the cache folder (`daz/cache`; counted, cleared and moved on the window's
+`CacheJobs`, which outlive the dialog, only `daz::isCacheFile`'s files),
+the largest texture and the subdivision where a scene doesn't say (`Session::setLoading`: the document's level is its
+file's, else the preference's, and a save writes it as the old app did) and the interface's size (`QT_SCALE_FACTOR`, from
+the next start). Help › Commands (Ctrl+K, F1, ?; `app/command_palette.*`, its search `app/command_search.*`) lists every
+menu action and sidebar tab, found by words or letters in order. What the session and the window's parts tell the user is a
+notice over the viewport's bottom right (`app/notices.*`, `app/notice_list.*`, the old app's Notices: an error stays until
+dismissed, the rest go after their time, held while the pointer is on one), never a modal message box; a question still
+asks in one. The session's errors taken at once that share a subject (an open's problems, each `<file>: ...`) are one
+notice that counts them (`foldErrors`), and a failure's notice of where it was asked for isn't told again beside its error.
+
+Where the lanes meet: a frame played is a version flattened on the last (the draw worker's cache), so a pose-only frame
+makes only the sets its joints move and refits their BLASes after its first; a wear, a take-off, a hidden item, a camera
+or a light moved keep the rest on the GPU as an edit does. A picture of a size of its own (Render Image) is traced a band
+at a time in every View › Display mode (Time's variant too), sent as HDR where frames are, and draws no markers, grid,
+outline or gizmo (`recordSelection` isn't recorded); its sequences and the turntable re-send the view through `showView`,
+so a camera looked through, locked or not, stays where it is. File › New also leaves the timeline at rest and the
+subdivision to the preference (the document has no file). The animation's and the wardrobe's scene-file fields go into the
+same `figure` record (`figure.animation`, `figure.worn`), each written over what it read. A smoke run's log is written line
+by line, and a crash says in it where it happened and on which thread (`app/crash_log.*`: each frame a module and an
+offset, which the linker's `build/bin/Release/figure_viewer.map` names).
 
 ## Conventions for `engine/` and `app/`
 

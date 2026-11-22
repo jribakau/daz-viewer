@@ -137,6 +137,12 @@ std::vector<std::string> pushRecentMorphs(const std::vector<std::string>& list, 
 /// `list` with `name` starred, or unstarred if it was
 std::vector<std::string> toggleFavourite(const std::vector<std::string>& list, const std::string& name);
 
+/// What a scene file calls a body (a prop's kindName), not a DAZ prop with dials: the figure a tab goes to by
+/// itself among others (FigureCandidate::character)
+inline constexpr std::string_view kCharacterKind = "character";
+/// morphTarget's none: no prop has this id
+inline constexpr uint32_t kNoFigure = 0;
+
 /// A prop the Morphs tab could edit: a DAZ figure with dials
 struct FigureCandidate {
   uint32_t id        = 0;      ///< the prop's (doc::Prop::id)

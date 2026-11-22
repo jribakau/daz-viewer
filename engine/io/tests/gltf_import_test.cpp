@@ -856,3 +856,80 @@ TEST(GltfImport, ANodeHierarchyThatIsntATreeIsRefused) {
   EXPECT_FALSE(twoParents.ok());
   EXPECT_NE(twoParents.error.find("two parents"), std::string::npos) << twoParents.error;
 }
+
+TEST(GltfImport, AnAnimationIsAClipOfItsNodesChannelsByTheModelsNodes) {
+  const auto   folder = testFolder("animation");
+  GltfBuilder  gltf;
+  const size_t positions = gltf.positions({0, 0, 0, 1, 0, 0, 0, 1, 0});
+  // input keys from half a second to two and a half; a move along x and a turn held at each key
+  const size_t times = gltf.add<float>({0.5f, 2.5f}, 5126, "SCALAR", R"(, "min": [0.5], "max": [2.5])");
+  const size_t moves = gltf.add<float>({0, 0, 0, 4, 0, 0}, 5126, "VEC3");
+  const size_t turns = gltf.add<float>({0, 0, 0, 1, 0, 0.7071068f, 0, 0.7071068f}, 5126, "VEC4");
+  const size_t sizes = gltf.add<float>({1, 1, 1, 2, 2, 2}, 5126, "VEC3");
+  const auto path = gltf.save(folder / "animated.gltf", std::format(R"("meshes": [{{"primitives": [{{"attributes": {{"POSITION": {}}}}}]}}],
+  "nodes": [{{"children": [1]}}, {{"mesh": 0, "translation": [0, 1, 0]}}],
+  "scenes": [{{"nodes": [0]}}],
+  "animations": [
+    {{"name": "Slide", "samplers": [{{"input": {}, "output": {}}}, {{"input": {}, "output": {}, "interpolation": "STEP"}}],
+      "channels": [{{"sampler": 0, "target": {{"node": 1, "path": "translation"}}}}, {{"sampler": 1, "target": {{"node": 1, "path": "rotation"}}}}]}},
+    {{"samplers": [{{"input": {}, "output": {}}}], "channels": [{{"sampler": 0, "target": {{"node": 0, "path": "scale"}}}}]}}])",
+                                                                    positions, times, moves, times, turns, times, sizes));
+  const auto result = importGltf(path);
+  ASSERT_TRUE(result.ok()) << result.error;
+  // the second, of no name, named by its place
+  ASSERT_EQ(result.model.clips.size(), 2u);
+  EXPECT_EQ(result.model.clips[1].name, "Clip 2");
+  EXPECT_EQ(result.model.clips[1].channels[0].path, fv::scene::ClipPath::Scale);
+  const fv::scene::Clip& clip = result.model.clips[0];
+  EXPECT_EQ(clip.name, "Slide");
+  EXPECT_FLOAT_EQ(clip.start, 0.5f);
+  EXPECT_FLOAT_EQ(clip.end, 2.5f);
+  ASSERT_EQ(clip.channels.size(), 2u);
+  EXPECT_EQ(clip.channels[1].interpolation, fv::scene::ClipInterpolation::Step);
+  // a second in, of two: halfway along x (the channel's move in place of its rest's), the turn not yet
+  // taken (a step), its scale its rest's
+  const fv::scene::NodePose pose = clipPose(result.model, clip, 1.0f);
+  ASSERT_EQ(pose.size(), 2u);
+  EXPECT_NEAR(pose[1][3].x, 2.0f, 1e-5f);
+  EXPECT_NEAR(pose[1][3].y, 0.0f, 1e-5f);
+  EXPECT_NEAR(pose[1][0].x, 1.0f, 1e-5f);
+  // at its end the turn is taken: a quarter turn about y
+  EXPECT_NEAR(clipPose(result.model, clip, 2.0f)[1][0].z, -1.0f, 1e-5f);
+}
+
+TEST(GltfImport, EveryAnimationIsAClipInItsPlaceAndOneFastgltfWouldRefuseDoesntRefuseTheFile) {
+  const auto   folder = testFolder("animation-faults");
+  GltfBuilder  gltf;
+  const size_t positions = gltf.positions({0, 0, 0, 1, 0, 0, 0, 1, 0});
+  const size_t times     = gltf.add<float>({0.0f, 2.0f}, 5126, "SCALAR", R"(, "min": [0], "max": [2])");
+  const size_t moves     = gltf.add<float>({0, 0, 0, 4, 0, 0}, 5126, "VEC3");
+  const size_t weights   = gltf.add<float>({0, 1}, 5126, "SCALAR");
+  // the first moves morph weights alone, the second has no channel, the third two on one node's path (the
+  // last of them wins), the fourth a channel whose keys and values don't agree
+  const auto path = gltf.save(folder / "faults.gltf", std::format(R"("meshes": [{{"primitives": [{{"attributes": {{"POSITION": {}}}}}]}}],
+  "nodes": [{{"mesh": 0}}],
+  "scenes": [{{"nodes": [0]}}],
+  "animations": [
+    {{"name": "Blink", "samplers": [{{"input": {}, "output": {}}}], "channels": [{{"sampler": 0, "target": {{"node": 0, "path": "weights"}}}}]}},
+    {{"name": "Empty", "samplers": [], "channels": []}},
+    {{"name": "Twice", "samplers": [{{"input": {}, "output": {}}}],
+      "channels": [{{"sampler": 0, "target": {{"node": 0, "path": "translation"}}}}, {{"sampler": 0, "target": {{"node": 0, "path": "translation"}}}}]}},
+    {{"name": "Short", "samplers": [{{"input": {}, "output": {}}}], "channels": [{{"sampler": 0, "target": {{"node": 0, "path": "translation"}}}}]}}])",
+                                                                  positions, times, weights, times, moves, times, weights));
+  const auto result = importGltf(path);
+  ASSERT_TRUE(result.ok()) << result.error;
+  // each in the file's order, so a scene file's model.clip picks the same one the old app played
+  ASSERT_EQ(result.model.clips.size(), 4u);
+  const auto& clips = result.model.clips;
+  EXPECT_EQ(clips[0].name, "Blink");
+  EXPECT_TRUE(clips[0].channels.empty());
+  EXPECT_EQ(clips[0].unplayed, 1u);
+  EXPECT_FLOAT_EQ(clips[0].duration(), 2.0f);  // its weights' keys
+  EXPECT_EQ(clips[1].name, "Empty");
+  EXPECT_FLOAT_EQ(clips[1].duration(), 0.0f);
+  EXPECT_EQ(clips[2].channels.size(), 2u);
+  EXPECT_NEAR(clipPose(result.model, clips[2], 1.0f)[0][3].x, 2.0f, 1e-5f);
+  EXPECT_TRUE(clips[3].channels.empty());  // left out, with a note
+  EXPECT_TRUE(std::ranges::any_of(result.notes,
+                                  [](const std::string& note) { return note.find("Short") != std::string::npos; }));
+}

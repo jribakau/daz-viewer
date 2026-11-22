@@ -4,11 +4,14 @@
 #include "engine/core/parallel.hpp"
 #include "engine/daz/figure.hpp"
 #include "engine/daz/pose.hpp"
+#include "engine/daz/pose_clip.hpp"
 #include "engine/daz/shape_preset.hpp"
 #include "engine/io/gltf_import.hpp"
 #include "engine/io/image_decode.hpp"
+#include "engine/io/scene_animation.hpp"
 #include "engine/io/scene_file.hpp"
 #include "engine/session/pose_gizmo.hpp"
+#include "engine/session/session_animation.hpp"
 #include "engine/session/session_draw.hpp"
 #include "engine/session/session_materials.hpp"
 #include "engine/session/session_props.hpp"
@@ -42,10 +45,6 @@ std::string libraryPathOf(const std::filesystem::path& path) {
 
 using Clock = std::chrono::steady_clock;
 
-// How many times an added DAZ asset's SubD geometry (a figure, most clothes) is subdivided: once, as
-// DAZ Studio draws a figure in its viewport; smooth at a whole figure's distance, with a quarter of the
-// triangles of twice. A scene file says its own (io::SceneFile::subdivision).
-constexpr int kAddedSubdivision = 1;
 // A figure's reshape longer than this, ms, is logged with its steps: it is more than a slider's drag
 // can follow a frame at a time
 constexpr double kSlowReshapeMs = 100.0;
@@ -285,6 +284,7 @@ void Session::openModel(const std::filesystem::path& path) {
       scene->props.push_back(
           {.id = m_nextPropId++, .kind = doc::Prop::Kind::Model, .kindName = kModelKind, .name = model->name, .source = path, .model = model});
       takeOpened(std::move(scene), {.opened = path});
+      takeTimeline(nullptr);  // its clip shown, playing as the user last chose
     });
   });
 }
@@ -336,6 +336,8 @@ void Session::postLoad(std::string what, std::function<void(std::stop_token)> jo
 void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
   m_doc.scene = std::move(scene);
   m_saved     = m_doc.scene;
+  m_savedShown.reset();
+  m_animationReads.clear();
   ++m_jumps;
   m_history.clear();
   // the document before is gone: its restyles stop, and what its figures' materials were made from goes
@@ -356,12 +358,14 @@ void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
 }
 
 void Session::edit(std::shared_ptr<const doc::Scene> scene, std::string label, std::string kind, doc::History::Merge merge) {
+  scene = autoKeyed(*m_doc.scene, std::move(scene));  // what it changed of a prop with keys, keyed
   m_history.record(m_doc.scene, std::move(label), std::move(kind), doc::History::Clock::now(), merge);
   setScene(std::move(scene));
   thinHistory();
 }
 
 void Session::editLanded(std::shared_ptr<const doc::Scene> scene, std::string label, uint64_t asked, const doc::History::Rebase& rebase) {
+  scene = autoKeyed(*m_doc.scene, std::move(scene));
   m_history.recordLanded(m_doc.scene, std::move(label), asked, rebase);
   setScene(std::move(scene));
   thinHistory();
@@ -408,6 +412,8 @@ void Session::thinHistory() {
   // the version saved stays the one it is
   if(const auto saved = thinned.find(m_saved.get()); saved != thinned.end())
     m_saved = saved->second;
+  if(const auto shown = thinned.find(m_savedShown.get()); shown != thinned.end())
+    m_savedShown = shown->second;
 }
 
 void Session::setScene(std::shared_ptr<const doc::Scene> scene) {
@@ -471,6 +477,7 @@ void Session::select(uint32_t prop, std::optional<uint32_t> node, std::optional<
 
 void Session::drawScene() {
   readUnread();
+  readAnimations();
   reshapeStale();
   // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn; a
   // light mix of the lamps or the glow other than the one it was flattened with is drawn again
@@ -561,17 +568,20 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
       m_info  = {.loadingName = m_info.loadingName, .loading = m_info.loading, .importMs = m_info.importMs};
       m_drawn = emptyStage();
     }
+    pause();      // playing, the next frame would fail as this one did
     drawScene();  // a version made since may fare better
     return;
   }
   const double drawnMs = msSince(since);
-  LOGI(
-      "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances, %u textures (%.0f MB), %u lights, %u emitting "
-      "triangles, %u settling strands; imported in %.0f ms, posed in %.1f ms (%u of %u vertex sets made again), built in "
-      "%.1f ms%s; drawn %.0f ms after its version was made\n",
-      name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances, built.textures,
-      double(built.textureBytes) / 1e6, built.lights, built.emitters, built.settling, m_info.importMs, stats.flattenMs,
-      stats.setsMade, stats.sets, built.buildMs, built.update.empty() ? "" : (" (" + built.update + ")").c_str(), drawnMs);
+  if(!m_playback.playing)  // a frame played isn't logged: the panel's run says how many were drawn
+    LOGI(
+        "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances, %u textures (%.0f MB), %u lights, %u emitting "
+        "triangles, %u settling strands; imported in %.0f ms, posed in %.1f ms (%u of %u vertex sets made again), built in "
+        "%.1f ms%s; drawn %.0f ms after its version was made\n",
+        name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances,
+        built.textures, double(built.textureBytes) / 1e6, built.lights, built.emitters, built.settling, m_info.importMs,
+        stats.flattenMs, stats.setsMade, stats.sets, built.buildMs,
+        built.update.empty() ? "" : (" (" + built.update + ")").c_str(), drawnMs);
   m_info.name      = name;
   m_info.triangles = built.triangles;
   m_info.parts     = built.parts;
@@ -580,7 +590,8 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
   m_info.flattenMs = stats.flattenMs;
   m_info.buildMs   = built.buildMs;
   m_info.drawnMs   = drawnMs;
-  m_drawn          = bounds.empty() ? emptyStage() : bounds;  // a scene of nothing drawn frames as none
+  ++m_info.drawn;
+  m_drawn = bounds.empty() ? emptyStage() : bounds;  // a scene of nothing drawn frames as none
   // an opened scene is framed once it is drawn, not a version from before it, nor each edit after
   if(version == m_doc.scene && std::exchange(m_frameOnDraw, false))
     frameScene();
@@ -598,7 +609,8 @@ void Session::readUnread() {
     m_reading.insert(prop.id);
     m_info.loadingName = prop.name;
     ++m_importsUnderWay;
-    postLoad(prop.name, [this, id = prop.id, unread = found->second, daz = m_daz](std::stop_token stop) {
+    postLoad(prop.name, [this, id = prop.id, unread = found->second, daz = m_daz,
+                         textures = m_loading.maxTextureSize](std::stop_token stop) {
       const io::SceneProp& prop = unread->prop;
       Read                 read;
       if(prop.kind == io::SceneProp::Kind::Daz) {
@@ -607,7 +619,7 @@ void Session::readUnread() {
                                      unread->fileName, prop.name);
         else {
           std::expected<daz::LoadedAsset, std::string> loaded =
-              daz::loadAsset(*daz, requestOf(prop), {.subdivision = unread->subdivision, .stop = stop});
+              daz::loadAsset(*daz, requestOf(prop), {.maxTextureSize = textures, .subdivision = unread->subdivision, .stop = stop});
           read = takeAsset(loaded, prop, unread->fileName);
         }
       } else if(prop.file.empty())
@@ -676,6 +688,7 @@ void Session::takeModel(uint32_t                                   id,
   };
   const std::shared_ptr<const doc::Scene> current = patch(m_doc.scene);
   m_saved                                         = patch(m_saved);
+  m_savedShown                                    = patch(m_savedShown);
   m_history.patch(patch);
   if(current == m_doc.scene)
     return;  // a document opened since has no such prop
@@ -705,8 +718,10 @@ void Session::openSceneFile(const std::filesystem::path& path) {
   m_info.loadingName = path.filename().string();
   ++m_importsUnderWay;
   updateLoading();
-  postLoad(path.filename().string(), [this, path, daz = m_daz](std::stop_token stop) {
+  postLoad(path.filename().string(), [this, path, daz = m_daz, loading = m_loading](std::stop_token stop) {
     io::SceneFile file = io::readSceneFile(path);
+    // its figures at the level it says, else the one figures are read at where none is said
+    const int subdivision = file.subdivision.value_or(loading.subdivision);
     if(!file.ok()) {
       LOGW("Session: %s\n", file.error.c_str());
       toUiUnlessStopped(stop, [this, error = std::move(file.error)]() mutable {
@@ -739,7 +754,8 @@ void Session::openSceneFile(const std::filesystem::path& path) {
     std::vector<io::ImportResult>                             importedFiles(files.size());
     core::parallelFor(assets.size() + files.size(), core::backgroundThreads(), [&](size_t k) {
       if(k < assets.size())
-        loadedAssets[k] = daz::loadAsset(*daz, requestOf(file.props[assets[k]]), {.subdivision = file.subdivision, .stop = stop});
+        loadedAssets[k] = daz::loadAsset(*daz, requestOf(file.props[assets[k]]),
+                                         {.maxTextureSize = loading.maxTextureSize, .subdivision = subdivision, .stop = stop});
       else
         importedFiles[k - assets.size()] = io::importGltf(files[k - assets.size()], stop);
     });
@@ -761,12 +777,13 @@ void Session::openSceneFile(const std::filesystem::path& path) {
                                                                .placement  = prop.transform,
                                                                .shown      = prop.visible,
                                                                .settleHair = prop.dforce,
-                                                               .fileId     = prop.id});
+                                                               .fileId     = prop.id,
+                                                               .animation  = detail::animationOf(prop)});
       const bool           read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
       if(read && !prop.shown) {
         if(prop.kind == io::SceneProp::Kind::Daz)
           out.kindName = detail::dazKindName(prop.kindName, prop.asset, nullptr);  // by its place alone, not read
-        unread[i] = std::make_shared<const Unread>(Unread{.prop = prop, .subdivision = file.subdivision, .fileName = name});
+        unread[i] = std::make_shared<const Unread>(Unread{.prop = prop, .subdivision = subdivision, .fileName = name});
         continue;
       }
       if(prop.kind == io::SceneProp::Kind::Camera && prop.camera)
@@ -826,7 +843,7 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       for(std::string& notice : notices)
         m_notices.push_back({.about = Notice::About::Open, .text = std::move(notice)});
       writeViewCamera();  // a gesture's move of the camera looked through, before the view goes elsewhere
-      File opened{.path = path, .opened = path, .json = file.json};
+      File opened{.path = path, .opened = path, .json = file.json, .subdivision = file.subdivision};
       for(const io::SceneProp& prop : file.props)
         opened.ids.taken.insert(prop.id);
       takeSceneFile(file, opened);
@@ -879,6 +896,7 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       takeOpened(std::move(scene), std::move(opened));
       if(free && m_viewCamera != 0)
         m_freeView = *free;
+      takeTimeline(&file);
     });
   });
 }
@@ -896,9 +914,11 @@ void Session::addDazAsset(const std::string& file, const std::string& kindName) 
   updateLoading();
   // added to a scene, the view on it stays; to none, it is framed (two added at once to none, too)
   const bool keepView = !m_doc.scene->props.empty();
-  postLoad(name, [this, file, kindName, name, keepView, daz = m_daz](std::stop_token stop) {
+  // at the document's level: its scene file's, else the one figures are read at
+  postLoad(name, [this, file, kindName, name, keepView, daz = m_daz, textures = m_loading.maxTextureSize,
+                  subdivision = subdivision()](std::stop_token stop) {
     const auto started = Clock::now();
-    auto       loaded  = daz::loadAsset(*daz, {.asset = file}, {.subdivision = kAddedSubdivision, .stop = stop});
+    auto loaded = daz::loadAsset(*daz, {.asset = file}, {.maxTextureSize = textures, .subdivision = subdivision, .stop = stop});
     core::throwIfStopped(stop);
     const auto importMs = msSince(started);
     if(!loaded) {
@@ -967,7 +987,7 @@ std::string Session::documentName() const {
 }
 
 bool Session::modified() const {
-  return !m_doc.scene->props.empty() && (m_doc.scene != m_saved || m_stageEdited);
+  return !m_doc.scene->props.empty() && ((m_doc.scene != m_saved && m_doc.scene != m_savedShown) || m_stageEdited);
 }
 
 std::string Session::save(const std::filesystem::path& path) {
@@ -976,7 +996,8 @@ std::string Session::save(const std::filesystem::path& path) {
                      .stage           = m_doc.stage,
                      .wasLook         = m_file.look,
                      .wasSurroundings = m_file.surroundings,
-                     .wasView         = m_file.view};
+                     .wasView         = m_file.view,
+                     .subdivision     = subdivision()};
   // looking through a camera, the file's free view is where the free view was left
   if(m_viewCamera != 0)
     save.stage.view = m_freeView;
@@ -1017,6 +1038,7 @@ std::string Session::save(const std::filesystem::path& path) {
     if(prop.camera)
       saved.camera = io::SceneProp::Camera{
           .lens = prop.camera->lens, .targetDistance = prop.camera->targetDistance, .locked = prop.camera->locked};
+    saved.animation = detail::sceneAnimationOf(prop, m_playback.playing);
     // a figure's dials as the old app saved them, those off where its file stands them, and those it
     // hasn't as they came (a product not installed here); its bones' channels the scene or a shape
     // preset set, as its pose. Each over the record's only where it changed since it was opened or saved.
@@ -1037,20 +1059,29 @@ std::string Session::save(const std::filesystem::path& path) {
 
   if(const auto camera = fileIds.find(m_viewCamera); m_viewCamera != 0 && camera != fileIds.end())
     save.activeCamera = camera->second;
+  if(animated())
+    save.playback = std::make_shared<const io::ScenePlayback>(io::ScenePlayback{.time    = m_playback.time,
+                                                                                .playing = m_playback.playing,
+                                                                                .speed   = m_playback.speed,
+                                                                                .loop    = m_playback.loop,
+                                                                                .fps     = m_playback.fps,
+                                                                                .length  = m_playback.length});
   std::expected<std::shared_ptr<const io::SceneJson>, std::string> written = io::writeSceneFile(path, save);
   if(!written) {
     LOGW("Session: %s\n", written.error().c_str());
     return written.error();
   }
   LOGI("Session: saved %s\n", path.filename().string().c_str());
-  m_file        = {.path         = path,
-                   .opened       = path,
-                   .json         = *written,
-                   .look         = save.stage.look,
-                   .surroundings = save.stage.surroundings,
-                   .view         = save.stage.view,
-                   .ids          = std::move(ids)};
-  m_saved       = m_doc.scene;
+  m_file  = {.path         = path,
+             .opened       = path,
+             .json         = *written,
+             .look         = save.stage.look,
+             .surroundings = save.stage.surroundings,
+             .view         = save.stage.view,
+             .ids          = std::move(ids),
+             .subdivision  = save.subdivision};
+  m_saved = m_doc.scene;
+  m_savedShown.reset();
   m_stageEdited = false;
   documentChanged();
   return {};
@@ -1154,11 +1185,18 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
   m_info.loadingName = name;
   ++m_importsUnderWay;
   updateLoading();
-  postLoad(name, [this, id, file, name, kind, about, store, asked = m_history.mark()](std::stop_token stop) {
+  postLoad(name, [this, id, file, name, kind, about, store, library, pose, figure = prop->figure,
+                  asked = m_history.mark()](std::stop_token stop) {
     auto preset = daz::readShapePreset(*store, file);
-    toUiUnlessStopped(stop, [this, id, name, kind, about, asked, preset = std::move(preset)]() mutable {
+    // a pose's keys over time, or made for another Genesis: what goes on of it is read as keys (animation)
+    std::shared_ptr<const daz::FigureClip> clip = pose && preset ? detail::presetClip(*store, file, *figure) : nullptr;
+    core::throwIfStopped(stop);
+    toUiUnlessStopped(stop, [this, id, name, file, library, readFor = figure, clip, kind, about, asked,
+                             preset = std::move(preset)]() mutable {
       --m_importsUnderWay;
       updateLoading();
+      if(takePresetClip(id, readFor, name, file, library, clip, asked))
+        return;
       const doc::Prop* prop = m_doc.scene->find(id);
       if(!preset || !prop || !prop->figure || !prop->shaping) {
         std::string error = preset ? std::format("{}: its figure has left the scene", name) :
@@ -1315,6 +1353,7 @@ void Session::reshaped(uint32_t                                   id,
     const std::string problem = std::format("{}: {}", now ? now->name : std::string("a figure"), failed);
     LOGW("Session: %s\n", problem.c_str());
     m_errors.push_back(problem);
+    pause();  // playing, the next frame's reshape would fail as this one did
     updateLoading();
     return;
   }
@@ -1329,7 +1368,7 @@ void Session::reshaped(uint32_t                                   id,
     if(m_noted.insert(std::format("{}|{}", id, note)).second)
       LOGW("Session: %s: %s\n", name, note.c_str());
   m_info.shapedMs = ms;
-  if(ms > kSlowReshapeMs) {
+  if(ms > kSlowReshapeMs && !m_playback.playing) {  // a frame played isn't logged
     const daz::Reshaped::Steps& steps = made->steps;
     LOGI(
         "Session: %s reshaped in %.0f ms: its formulas in %.0f ms, %zu dials' deltas read in %.0f ms, shaped in %.0f ms, "
@@ -1364,10 +1403,11 @@ void Session::reshaped(uint32_t                                   id,
   };
   const std::shared_ptr<const doc::Scene> current = patch(m_doc.scene);
   m_saved                                         = patch(m_saved);
+  m_savedShown                                    = patch(m_savedShown);
   m_history.patch(patch);
   if(current != m_doc.scene) {
     m_doc.scene = current;
-    documentChanged();
+    documentShown();  // playing, ten times a second
   }
   drawScene();
 }
@@ -1378,6 +1418,7 @@ void Session::undo() {
     ++m_jumps;
     setScene(std::move(before));
     thinHistory();
+    showAnimation();  // what moves, as its timeline stands it now
   }
 }
 
@@ -1387,6 +1428,7 @@ void Session::redo() {
     ++m_jumps;
     setScene(std::move(after));
     thinHistory();
+    showAnimation();
   }
 }
 
@@ -1448,6 +1490,14 @@ void Session::setFraming(const scene::Framing& framing) {
   m_framing = framing;
   m_display.setFraming(framing);
   updateMarkers();  // a camera's is the frame's shape
+}
+
+void Session::setLoading(const Loading& loading) {
+  // a level chosen is the document's from now on, its file's or not (the old app's Render tab took
+  // over the scene's): what it adds is read at it, and a save writes it
+  if(loading.subdivision != m_loading.subdivision)
+    m_file.subdivision.reset();
+  m_loading = loading;
 }
 
 void Session::setContentLibrary(std::vector<std::filesystem::path> folders, std::filesystem::path cacheFolder) {

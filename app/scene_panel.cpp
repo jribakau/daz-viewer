@@ -2,6 +2,7 @@
 
 #include "app/folders.hpp"
 #include "app/light_fields.hpp"
+#include "app/notices.hpp"
 #include "app/prop_tree.hpp"
 #include "app/section.hpp"
 #include "engine/daz/editable.hpp"
@@ -22,7 +23,6 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -730,9 +730,9 @@ void ScenePanel::addModelFile() {
       outside << QDir::toNativeSeparators(path);
   }
   if(!outside.isEmpty())
-    QMessageBox::warning(
-        this, tr("Add"),
-        tr("These DAZ files aren't in the content library, so they can't be added yet:\n%1").arg(outside.join(QLatin1Char('\n'))));
+    notify(*window(),
+           tr("These DAZ files aren't in the content library, so they can't be added yet: %1").arg(outside.join(tr(", "))),
+           NoticeKind::Error);
 }
 
 void ScenePanel::startRename() {

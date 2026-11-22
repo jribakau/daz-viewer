@@ -22,6 +22,9 @@
 
 namespace fv::io {
 
+struct SceneAnimation;  // io/scene_animation.hpp
+struct ScenePlayback;
+
 /// What a scene file changes of a `T` (the look, the surroundings): each value it gives, in the order
 /// read, so what it doesn't give stays as it was (the app's setLighting and setRaster patch the same
 /// way).
@@ -136,6 +139,9 @@ struct SceneProp {
     bool        operator==(const Camera&) const = default;
   };
   std::optional<Camera> camera;  ///< none for a prop that isn't a camera
+  /// What of it moves over time (io/scene_animation.hpp): a DAZ figure's animation, a model's clip that
+  /// plays, the user's keys; none for nothing
+  std::shared_ptr<const SceneAnimation> animation;
 };
 
 /// What tells a scene file's worn item from the others (SceneProp::keptWorn): its key, else its file
@@ -151,19 +157,22 @@ struct SceneJson;
 /// yet is listed in `notes`.
 struct SceneFile {
   std::vector<SceneProp> props;  ///< in the file's order
-  int subdivision = 0;  ///< how many times its SubD figures are subdivided (the app's Subdivision); 0 when it doesn't say
+  /// How many times its SubD figures are subdivided (the old app's Subdivision, which its figures were
+  /// saved at); none when it doesn't say, or says what the app doesn't offer
+  std::optional<int> subdivision;
   /// The view: through the camera prop it looks through, else its free view; none when the file has neither
   std::optional<scene::CameraView> view;
   /// The camera prop the view looks through (its `view.active`), by its id; empty for the free view
   std::string activeCamera;
   /// Its free view (`view.free`), where the view goes back to from the camera it looks through; none
   /// when it has none
-  std::optional<scene::CameraView> freeView;
-  Changes<scene::Look>             look;          ///< the exposure, the tone map and the grade
-  Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
-  std::vector<std::string>         notes;         ///< what isn't drawn yet, a line each, for the log
-  std::string                      error;         ///< empty on success
-  std::shared_ptr<const SceneJson> json;          ///< the file whole, for a save to write over
+  std::optional<scene::CameraView>     freeView;
+  Changes<scene::Look>                 look;          ///< the exposure, the tone map and the grade
+  Changes<scene::Surroundings>         surroundings;  ///< the environment, the sun and the ground
+  std::vector<std::string>             notes;         ///< what isn't drawn yet, a line each, for the log
+  std::string                          error;         ///< empty on success
+  std::shared_ptr<const SceneJson>     json;          ///< the file whole, for a save to write over
+  std::shared_ptr<const ScenePlayback> playback;  ///< its timeline (io/scene_animation.hpp); none when it keeps none
 
   bool ok() const { return error.empty(); }
 };
@@ -207,6 +216,11 @@ struct SceneSave {
   /// parent, kind, light and camera are written where they differ from it. A record no prop is written
   /// over is left out.
   std::vector<SceneProp> props;
+  /// The timeline (io/scene_animation.hpp), written over the file's; none leaves the file's as it is
+  std::shared_ptr<const ScenePlayback> playback;
+  /// How many times its SubD figures are subdivided (`subdivision`, as the old app wrote it each save),
+  /// written over the file's; none leaves the file's as it is
+  std::optional<int> subdivision;
 };
 
 /// Writes a .fvscene (the app's src/lib/scene/sceneFile.ts) to `path`, whole or not at all: into a file

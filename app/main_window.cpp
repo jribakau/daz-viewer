@@ -1,13 +1,19 @@
 #include "app/main_window.hpp"
 
+#include "app/animation_panel.hpp"
+#include "app/command_palette.hpp"
 #include "app/display_menu.hpp"
 #include "app/folders.hpp"
+#include "app/frame_sequence.hpp"
+#include "app/image_render.hpp"
 #include "app/image_saver.hpp"
 #include "app/library_dock.hpp"
 #include "app/material_panel.hpp"
 #include "app/model_exporter.hpp"
 #include "app/morphs_panel.hpp"
+#include "app/notices.hpp"
 #include "app/pose_panel.hpp"
+#include "app/preferences.hpp"
 #include "app/render_panel.hpp"
 #include "app/scene_panel.hpp"
 #include "app/sidebar.hpp"
@@ -37,10 +43,12 @@
 #include <QSettings>
 #include <QStatusBar>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fv::app {
 
@@ -81,8 +89,10 @@ constexpr float kTimingNudge  = 0.01f;
 constexpr int   kTimingPollMs = 100;
 // The undo step --material-preset sets on its figure's first surface, and undoes by its name
 constexpr char kSmokeValueStep[] = "Roughness";
-constexpr int  kLibraryWidth     = 560;   // px, the Library's before it is ever resized: four cards across
-constexpr int  kNoticeMs         = 6000;  // how long a notice (what a shape preset did) stays in the status bar
+constexpr int  kLibraryWidth     = 560;  // px, the Library's before it is ever resized: four cards across
+// How long a notice of the session's (what a shape preset did, what an open left out) stays: a sentence's
+// reading, and a moment more (the old app's notices of them)
+constexpr auto kSessionNote = std::chrono::seconds(6);
 // --cameras: how far it drags the view, pixels (a fifth of a turn); the light mix it sets, the lamps a
 // stop up and the sky a warm tint; and the steps it undoes after: the free view, the lock, the move, the
 // look through, the light and the camera
@@ -110,6 +120,8 @@ MainWindow::MainWindow(render::Device& device)
   });
   m_viewport->setSession(m_session.get());
   m_session->setContentLibrary(contentLibrary(), contentCache());
+  m_session->setLoading(savedLoading());
+  m_notices    = new Notices(*this, *m_viewport);
   m_sidebar    = new Sidebar(this);
   m_scenePanel = new ScenePanel(*m_session, [this] { showLibrary(); });
   m_renderPanel =
@@ -128,6 +140,7 @@ MainWindow::MainWindow(render::Device& device)
         m_sidebar->showTab("material");
         m_materialPanel->pick(material, std::move(group), std::move(groupName));
       });
+  m_animationPanel = new AnimationPanel(*m_session, [this] { m_frameSequence->dialog(); });
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("morphs", tr("Morphs"),
                     tr("The selected DAZ figure's dials: its shape, its face, its expressions and the rest"), m_morphsPanel);
@@ -139,6 +152,11 @@ MainWindow::MainWindow(render::Device& device)
                     tr("What the DAZ figure wears: put on from the Library, shown or hidden, its colour, fit, maps, tiling "
                        "and fabric"),
                     m_wardrobePanel);
+  m_sidebar->addTab("animation", tr("Animation"),
+                    tr("What moves in the scene: a model's clips, a DAZ animation on a figure, your keys; play and scrub "
+                       "them, and save their frames"),
+                    m_animationPanel);
+  m_session->setAnimationListener([this] { m_animationPanel->showTime(); });
   // a click in the view picks a bone, and the gizmo is drawn, while the Pose tab shows; the Wardrobe tab
   // lists a row's colours from the Library's index, which is read once it shows
   m_sidebar->setTabListener([this](const QString& tab) {
@@ -222,7 +240,27 @@ MainWindow::MainWindow(render::Device& device)
   m_overlays      = new ViewportOverlays(*this, *m_viewport, *m_session, device);
   m_displayMenu =
       new DisplayMenu(*this, *m_viewport, *m_session, device, *m_overlays, [this] { return m_renderPanel->settings(); });
-  m_turntable = new Turntable(*this, *m_session, m_viewport->viewport());
+  m_turntable     = new Turntable(*this, *m_session, m_viewport->viewport());
+  m_frameSequence = new FrameSequence(*this, *m_session, m_viewport->viewport());
+  m_imageRender   = new ImageRender(*this, *m_session, m_viewport->viewport(), device, *m_turntable, *m_frameSequence,
+                                    {.frameAspect = [] { return savedFrameAspect(); },
+                                     .settings    = [this] { return m_renderPanel->settings(); },
+                                     .shows =
+                                         [this] {
+                                         // the selected prop, else the document
+                                         const doc::Prop* prop = m_session->document().scene->find(m_session->selected());
+                                         return QString::fromStdString(prop ? prop->name : m_session->documentName());
+                                         }});
+  m_notices->setTakenBelow([this] { return m_overlays->takenBelow(); });
+  m_palette = new CommandPalette(this, [this] {
+    std::vector<PaletteCommand> commands = menuCommands(*menuBar());
+    // and every sidebar tab, shown as a click on it shows it
+    for(const Sidebar::Tab& tab : m_sidebar->tabs())
+      commands.push_back(
+          {.text = {.label = tr("%1 tab").arg(tab.label), .group = tr("Panels"), .keywords = tr("go to panel %1").arg(tab.tip)},
+           .run = [this, id = tab.id] { m_sidebar->openTab(id); }});
+    return commands;
+  });
   buildMenus();
   documentChanged();
 
@@ -278,8 +316,14 @@ void MainWindow::buildMenus() {
   file->addAction(tr("Save &As..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), this, &MainWindow::saveAs);
   file->addSeparator();
   file->addAction(tr("Save &Image..."), QKeySequence(Qt::CTRL | Qt::Key_E), m_imageSaver, &ImageSaver::saveDialog);
+  file->addAction(tr("&Render Image..."), QKeySequence(Qt::CTRL | Qt::Key_R), m_imageRender, &ImageRender::dialog)
+      ->setToolTip(tr("The picture at any size, refined to its still and saved: one image, a turntable or the animation's frames"));
   file->addAction(tr("Save &Turntable..."), m_turntable, &Turntable::dialog);
+  file->addAction(tr("Save A&nimation Frames..."), m_frameSequence, &FrameSequence::dialog);
   file->addAction(tr("E&xport glTF..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E), m_modelExporter, &ModelExporter::exportDialog);
+  file->addSeparator();
+  file->addAction(tr("Pr&eferences..."), QKeySequence(Qt::CTRL | Qt::Key_Comma), this, &MainWindow::preferences)
+      ->setToolTip(tr("The content library's folders, how its assets load, the cache, the interface's size"));
   file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
@@ -292,7 +336,8 @@ void MainWindow::buildMenus() {
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
   m_displayMenu->addToMenu(view);
   m_overlays->addToMenu(view);
-  addCameraActions(view, *m_session, [this](const QString& said) { statusBar()->showMessage(said, kNoticeMs); });
+  addCameraActions(view, *m_session,
+                   [this](const QString& said) { m_notices->notify(said, NoticeKind::Info, kSessionNote); });
   view->addSeparator();
   QAction* sidebar = m_sidebar->toggleViewAction();
   sidebar->setText(tr("&Sidebar"));
@@ -306,6 +351,29 @@ void MainWindow::buildMenus() {
   debug->addAction(tr("&Stall the render thread for %1 s").arg(kStallTest.count()), this,
                    [this] { m_viewport->viewport().stall(kStallTest); });
   debug->addAction(tr("&Time an edit"), this, [this] { timeEdit(); });
+
+  QMenu*   help     = menuBar()->addMenu(tr("&Help"));
+  QAction* commands = help->addAction(tr("&Commands and Keyboard Shortcuts..."), this, &MainWindow::showCommands);
+  commands->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_K), QKeySequence(Qt::Key_F1), QKeySequence(Qt::Key_Question)});
+  commands->setToolTip(tr("Every menu action and sidebar tab by name, found by typing a few letters of it"));
+}
+
+void MainWindow::showCommands() {
+  m_palette->open();
+}
+
+void MainWindow::preferences() {
+  PreferencesDialog dialog(
+      *this, {.libraryChanged = [this] { libraryChanged(); },
+              .loadingChanged = [this](const session::Session::Loading& loading) { m_session->setLoading(loading); },
+              .browseLibrary  = [this] { showLibrary(); }});
+  dialog.exec();
+}
+
+void MainWindow::libraryChanged() {
+  m_session->setContentLibrary(contentLibrary(), contentCache());
+  m_library->setLibrary(contentLibrary(), contentCache());
+  m_materialPanel->setLibraries(contentLibrary());
 }
 
 void MainWindow::buildEditMenu(QMenu* menu) {
@@ -363,6 +431,8 @@ void MainWindow::documentChanged() {
     m_wardrobePanel->refresh();
   if(m_library)
     m_library->refreshSelection();  // Put on figure, or Take off once it is worn
+  if(m_animationPanel)
+    m_animationPanel->refresh();
 }
 
 bool MainWindow::save() {
@@ -370,7 +440,7 @@ bool MainWindow::save() {
   if(path.empty())
     return saveAs();
   if(const std::string error = m_session->save(path); !error.empty()) {
-    QMessageBox::warning(this, tr("Save"), QString::fromStdString(error));
+    m_notices->notify(tr("The scene couldn't be saved: %1").arg(QString::fromStdString(error)), NoticeKind::Error);
     return false;
   }
   return true;
@@ -392,7 +462,7 @@ bool MainWindow::saveAs() {
     chosen += QString::fromLatin1(kSceneExtension);
   settings.setValue(kSaveFolderKey, QFileInfo(chosen).absolutePath());
   if(const std::string error = m_session->save(std::filesystem::path(chosen.toStdWString())); !error.empty()) {
-    QMessageBox::warning(this, tr("Save"), QString::fromStdString(error));
+    m_notices->notify(tr("The scene couldn't be saved: %1").arg(QString::fromStdString(error)), NoticeKind::Error);
     return false;
   }
   return true;
@@ -695,6 +765,10 @@ void MainWindow::showUnattended() {
   m_imageSaver->setUnattended(true);
   m_modelExporter->setUnattended(true);
   m_turntable->setUnattended(true);
+  m_frameSequence->setUnattended(true);
+  m_imageRender->setUnattended(true);
+  m_notices->setUnattended(true);
+  m_session->setPlayOnOpen(false);  // the run's defaults: a scene opened rests, unless --play
   m_overlays->setUnattended(true);
   m_displayMenu->setUnattended(true);
   // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
@@ -793,27 +867,31 @@ void MainWindow::updateStatus() {
   // taken before any dialog: the status timer runs on under it, comes back here, and finds them gone
   const std::vector<std::string>              errors  = m_session->takeErrors();
   const std::vector<session::Session::Notice> notices = m_session->takeNotices();
-  // what isn't a failure is said in the status bar for a while (the log has it too), and a shape
-  // preset's in the Library's status line, where it was put on
+  // what isn't a failure is a notice for a while (the log has it too), and a shape preset's in the
+  // Library's status line as well, where it was put on; a failure a notice that stays until dismissed (the
+  // old app's notices, where modal message boxes stood)
   for(const session::Session::Notice& notice : notices) {
     const QString text = QString::fromStdString(notice.text);
-    LOGI("Notice: %s\n", notice.text.c_str());
-    statusBar()->showMessage(text, kNoticeMs);
-    using About = session::Session::Notice::About;
+    using About        = session::Session::Notice::About;
     if(notice.about == About::ShapePreset || notice.about == About::PosePreset || notice.about == About::Wardrobe)
       m_library->showNote(text);
+    if(!std::ranges::contains(errors, notice.text))  // a failure told where it was asked for: its error says it
+      m_notices->notify(text, NoticeKind::Info, kSessionNote);
   }
-  for(const std::string& error : errors) {
-    if(m_unattended)
-      LOGE("Open: %s\n", error.c_str());
-    else
-      QMessageBox::warning(this, tr("Open"), QString::fromStdString(error));
-  }
+  // an open's problems one notice, as the old app told them: how many, the first few, the rest in the log
+  std::vector<QString> told;
+  for(const std::string& error : errors)
+    told.push_back(QString::fromStdString(error));
+  const FoldedErrors folded = foldErrors(told);
+  for(const QString& error : folded.unshown)
+    LOGW("Notice (error, counted): %s\n", error.toStdString().c_str());
+  for(const QString& error : folded.notices)
+    m_notices->notify(error, NoticeKind::Error);
   // the drawing stopped for good: said once, and kept in the status bar (the log has it too)
   if(const std::string failure = m_viewport->viewport().failure(); !failure.empty()) {
     const QString text = QString::fromStdString(failure);
     if(!std::exchange(m_reportedFailure, true) && !m_unattended)
-      QMessageBox::critical(this, tr("Viewport"), text);
+      m_notices->notify(text, NoticeKind::Error);
     m_status->setText(tr("%1 · %2").arg(QString::fromStdString(m_device.gpuName()), text));
     return;
   }
@@ -844,6 +922,9 @@ void MainWindow::updateStatus() {
     frameText = gpu;
   else if(stats.width == 0)
     frameText = tr("%1 · minimised").arg(gpu);
+  else if(stats.pictureWidth != stats.width || stats.pictureHeight != stats.height)  // a picture of a size of its own
+    frameText =
+        tr("%1 · rendering %2 × %3%4").arg(gpu).arg(stats.pictureWidth).arg(stats.pictureHeight).arg(stats.idle ? tr(" · finished") : QString());
   else if(stats.idle)  // the picture is finished: nothing is drawn until something changes it
     frameText = tr("%1 · %2 × %3 · finished").arg(gpu).arg(stats.width).arg(stats.height);
   else if(stats.waiting)  // no frame until the still's denoiser has started

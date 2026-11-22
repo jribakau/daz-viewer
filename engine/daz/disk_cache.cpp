@@ -8,6 +8,7 @@
 #include <atomic>
 #include <format>
 #include <fstream>
+#include <regex>
 
 namespace fv::daz {
 
@@ -82,6 +83,13 @@ bool CacheReader::get(std::string& text) {
 
 std::filesystem::path cacheFile(const std::filesystem::path& folder, std::string_view kind, std::string_view key) {
   return folder / std::format("{}-{:016x}.bin", kind, hashOf(key));
+}
+
+bool isCacheFile(const std::filesystem::path& file) {
+  // cacheFile's "<kind>-<16 hex digits>.bin", and writeCache's "<that>.<process>-<count>.tmp"
+  static const std::regex kNamed(R"(^[a-z]+-[0-9a-f]{16}\.bin(\.[0-9]+-[0-9]+\.tmp)?$)");
+  const std::u8string     name = file.filename().u8string();
+  return std::regex_match(std::string(name.begin(), name.end()), kNamed);
 }
 
 std::optional<std::vector<std::byte>> readCache(const std::filesystem::path& file) {

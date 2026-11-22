@@ -1,5 +1,6 @@
 #include "app/model_exporter.hpp"
 
+#include "app/notices.hpp"
 #include "engine/core/cancel.hpp"
 #include "engine/doc/document.hpp"
 #include "engine/session/session.hpp"
@@ -30,9 +31,9 @@ namespace fv::app {
 namespace {
 constexpr char   kFolderKey[]    = "export/folder";  // the settings' key for the folder last exported to
 constexpr char   kExtension[]    = ".glb";
-constexpr int    kExportedNoteMs = 15000;  // how long the status bar shows that a file was written
+constexpr auto   kExportedNote   = std::chrono::seconds(15);  // how long a notice says that a file was written
 constexpr double kBytesPerMb     = 1024.0 * 1024.0;
-constexpr int    kMostNotesShown = 8;  // a message box lists this many of an export's notes, and how many more
+constexpr int    kMostNotesShown = 8;  // a notice lists this many of an export's notes, and how many more
 
 // Whether `prop` is `ancestor` or stands in it, through its parents (a loop of parents is cut)
 bool within(const doc::Scene& scene, const doc::Prop& prop, uint32_t ancestor) {
@@ -127,7 +128,7 @@ void ModelExporter::exportDialog() {
   const auto                              all      = exportedProps(scene, ExportScope::Scene, 0);
   const auto                              writes   = [](const io::ExportProp& p) { return p.model != nullptr; };
   if(std::ranges::none_of(all, writes)) {
-    QMessageBox::information(&m_window, tr("Export glTF"), tr("The scene has nothing drawn to export."));
+    notify(m_window, tr("The scene has nothing drawn to export."));
     return;
   }
   auto chosen = id != 0 ? exportedProps(scene, ExportScope::Selection, id) : std::vector<io::ExportProp>{};
@@ -216,7 +217,7 @@ void ModelExporter::report(const QString& path, const io::ExportResult& result, 
       LOGE("Export glTF: %s\n", text.toStdString().c_str());
     else {
       m_window.statusBar()->clearMessage();
-      QMessageBox::warning(&m_window, tr("Export glTF"), text);
+      notify(m_window, text, NoticeKind::Error);
     }
     emit finished(false);
     return;
@@ -233,14 +234,17 @@ void ModelExporter::report(const QString& path, const io::ExportResult& result, 
     for(const std::string& note : result.notes)
       LOGI("Export glTF: %s\n", note.c_str());
   } else {
-    m_window.statusBar()->showMessage(text, kExportedNoteMs);
-    if(!result.notes.empty()) {
+    m_window.statusBar()->clearMessage();
+    if(result.notes.empty())
+      notify(m_window, text, NoticeKind::Info, kExportedNote);
+    else {
+      // what it left out said with it, a warning that stays a while longer
       QStringList lines;
       for(size_t i = 0; i < result.notes.size() && i < size_t(kMostNotesShown); ++i)
         lines << QString::fromStdString(result.notes[i]);
       if(result.notes.size() > size_t(kMostNotesShown))
         lines << tr("and %1 more").arg(result.notes.size() - size_t(kMostNotesShown));
-      QMessageBox::information(&m_window, tr("Export glTF"), tr("%1, but:\n\n%2").arg(text, lines.join(QLatin1Char('\n'))));
+      notify(m_window, tr("%1, but:\n%2").arg(text, lines.join(QLatin1Char('\n'))), NoticeKind::Warning, kExportedNote);
     }
   }
   emit finished(true);
