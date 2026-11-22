@@ -20,6 +20,7 @@ fv_test(core
 fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
+    scene/clip.cpp scene/clip.hpp
     scene/color.cpp scene/color.hpp
     scene/gizmo.cpp scene/gizmo.hpp
     scene/surroundings.cpp scene/surroundings.hpp
@@ -38,7 +39,7 @@ fv_module(scene
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
-  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/gizmo_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
+  SOURCES scene/tests/camera_test.cpp scene/tests/clip_test.cpp scene/tests/color_test.cpp scene/tests/gizmo_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
   DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
@@ -51,12 +52,13 @@ fv_module(io
     io/image_decode.cpp io/image_decode.hpp
     io/image_write.cpp io/image_write.hpp
     io/pose_names.hpp
+    io/scene_animation.cpp io/scene_animation.hpp io/scene_animation_json.hpp
     io/scene_file.cpp io/scene_file.hpp
     io/scene_materials.cpp io/scene_materials.hpp
     io/tiff.cpp io/tiff.hpp
   DEPS fv_scene
   PRIVATE_DEPS fv_core fastgltf fastgltf::simdjson nlohmann_json nvpro2::nvimageformats stb zlibstatic)
-fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/tiff_test.cpp
+fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_animation_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/tiff_test.cpp
   DEPS fv_io nlohmann_json nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
@@ -142,8 +144,10 @@ fv_module(daz
     daz/mesh.cpp daz/mesh.hpp
     daz/morph.cpp daz/morph.hpp
     daz/pose.cpp daz/pose.hpp
+    daz/pose_clip.cpp daz/pose_clip.hpp
     daz/preset.cpp daz/preset.hpp
     daz/restyle.cpp daz/restyle.hpp
+    daz/retarget.cpp daz/retarget.hpp
     daz/rig.cpp daz/rig.hpp
     daz/script_preset.cpp daz/script_preset.hpp
     daz/shape_preset.cpp daz/shape_preset.hpp
@@ -154,7 +158,7 @@ fv_module(daz
 fv_test(daz
   SOURCES daz/tests/dson_test.cpp daz/tests/disk_cache_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
-    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp daz/tests/editable_test.cpp daz/tests/shape_preset_test.cpp daz/tests/pose_test.cpp
+    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp daz/tests/editable_test.cpp daz/tests/shape_preset_test.cpp daz/tests/pose_test.cpp daz/tests/pose_clip_test.cpp
     daz/tests/restyle_test.cpp daz/tests/surfaces_test.cpp daz/tests/script_preset_test.cpp
   DEPS fv_daz fv_io zlibstatic)
 
@@ -172,9 +176,9 @@ fv_test(library
 
 # The document being worked on, as it is saved: plain data, no GPU, no files
 fv_module(doc
-  SOURCES doc/document.cpp doc/document.hpp doc/history.cpp doc/history.hpp doc/materials.cpp doc/materials.hpp
+  SOURCES doc/animation.cpp doc/animation.hpp doc/document.cpp doc/document.hpp doc/history.cpp doc/history.hpp doc/materials.cpp doc/materials.hpp
   DEPS fv_scene)
-fv_test(doc SOURCES doc/tests/document_test.cpp doc/tests/history_test.cpp doc/tests/materials_test.cpp DEPS fv_doc)
+fv_test(doc SOURCES doc/tests/animation_test.cpp doc/tests/document_test.cpp doc/tests/history_test.cpp doc/tests/materials_test.cpp DEPS fv_doc)
 
 # The session: the document on the UI thread, the files it opens (on a loader of its own) and the
 # camera's controls, and what it sends a display to draw (render::Viewport, through the app). No GPU:
@@ -184,9 +188,9 @@ fv_module(session
     session/gizmo_options.hpp
     session/orbit_camera.cpp session/orbit_camera.hpp
     session/pose_gizmo.cpp session/pose_gizmo.hpp
-    session/session.cpp session/session.hpp session/session_pose.cpp
+    session/session.cpp session/session.hpp session/session_animation.cpp session/session_animation.hpp session/session_pose.cpp
     session/session_materials.cpp session/session_materials.hpp
     session/view_presets.cpp session/view_presets.hpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/view_presets_test.cpp DEPS fv_session fv_io fv_daz)
+fv_test(session SOURCES session/tests/animation_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/view_presets_test.cpp DEPS fv_session fv_io fv_daz)

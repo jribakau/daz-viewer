@@ -1,5 +1,7 @@
 // Figure Viewer: the Qt app, with the engine in-process.
 
+#include "app/animation_panel.hpp"
+#include "app/frame_sequence.hpp"
 #include "app/image_saver.hpp"
 #include "app/main_window.hpp"
 #include "app/model_exporter.hpp"
@@ -27,6 +29,8 @@ constexpr int kSaveImageWaitMs = 30000;
 constexpr uint32_t kSmokeTurntableFrames = 4;
 // How long a --smoke run waits for --turntable's frames past its end: each refined to its still first
 constexpr int kTurntableWaitMs = 120000;
+// --frames' frames: the timeline's first few, each refined to its still
+constexpr uint32_t kSmokeFrames = 4;
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -100,8 +104,23 @@ int main(int argc, char* argv[]) {
                                              "does, and say in the log what came of it; with --smoke, close once its time is up and the frames are saved.")
                                          .arg(kSmokeTurntableFrames),
                                      "folder");
+  const QCommandLineOption play("play",
+                                "Play what moves in the scene opened (a model's clip, a DAZ animation, keys) for the run, "
+                                "and say in the log, as the window closes, how many of its frames were drawn a second.");
+  const QCommandLineOption animation("animation",
+                                     "Once the scene opened is drawn, put the DAZ animation at library path <file> on its "
+                                     "first DAZ figure, playing, as the Animation tab's Import does (one made for another "
+                                     "Genesis is fitted to it).",
+                                     "file");
+  const QCommandLineOption frames("frames",
+                                  QString("Once the scene opened is drawn and something in it moves, save the timeline's first "
+                                          "%1 frames into <folder> as PNGs, as File > Save Animation Frames does, and say in "
+                                          "the log what came of it; with --smoke, close once its time is up and the frames "
+                                          "are saved.")
+                                      .arg(kSmokeFrames),
+                                  "folder");
   parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial, pose,
-                     materialPreset, exportGlb, stats, grid, readout, turntable});
+                     materialPreset, exportGlb, stats, grid, readout, turntable, play, animation, frames});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -139,6 +158,8 @@ int main(int argc, char* argv[]) {
       window.show();
     if(const QString error = window.startViewport(); !error.isEmpty())
       return stopWith(error, &window);
+    if(parser.isSet(play))
+      window.animationPanel().playForRun();  // before the scene opens: it plays as it does
     for(const QString& file : parser.values(sceneFile))
       window.open(file);
     if(parser.isSet(timeEdit))
@@ -191,6 +212,10 @@ int main(int argc, char* argv[]) {
       window.turntable().startWhenDrawn(parser.value(turntable), kSmokeTurntableFrames);
     if(parser.isSet(materialPreset))
       window.putMaterialPresetWhenDrawn(parser.value(materialPreset));
+    if(parser.isSet(animation))
+      window.animationPanel().putAnimationWhenDrawn(parser.value(animation));
+    if(parser.isSet(frames))
+      window.frameSequence().startWhenDrawn(parser.value(frames), kSmokeFrames);
     for(const QString& file : parser.values(addDaz))
       window.addDazAsset(file);
     if(parser.isSet(smoke) && parser.isSet(saveImage)) {
@@ -208,7 +233,7 @@ int main(int argc, char* argv[]) {
         LOGE("Save Image: the picture wasn't saved in time\n");
         window.close();
       });
-    } else if(parser.isSet(smoke) && (parser.isSet(exportGlb) || parser.isSet(turntable))) {
+    } else if(parser.isSet(smoke) && (parser.isSet(exportGlb) || parser.isSet(turntable) || parser.isSet(frames))) {
       // it closes once its time is up and what it exports is written, whichever comes last; a scene that
       // never draws, past its wait
       const auto waiting = std::make_shared<int>(1);
@@ -230,6 +255,14 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window.turntable(), &fv::app::Turntable::finished, &window, done);
         QTimer::singleShot(ms + kTurntableWaitMs, &window, [&window] {
           LOGE("Turntable: its frames weren't saved in time\n");
+          window.close();
+        });
+      }
+      if(parser.isSet(frames)) {
+        ++*waiting;
+        QObject::connect(&window.frameSequence(), &fv::app::FrameSequence::finished, &window, done);
+        QTimer::singleShot(ms + kTurntableWaitMs, &window, [&window] {
+          LOGE("Animation frames: they weren't saved in time\n");
           window.close();
         });
       }

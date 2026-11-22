@@ -25,15 +25,10 @@ static_assert(io::kPoseAxisNames.size() == size_t(kGeneralAxis) + 1);
 constexpr size_t kKeyTime  = 0;
 constexpr size_t kKeyValue = 1;
 
-// What an animation's url names: a bone of the figure's (none: its root) or one of its dials, and the property
-struct Target {
-  std::string bone;
-  std::string modifier;
-  std::string property;
-};
+}  // namespace
 
-std::optional<Target> targetOf(std::string_view url) {
-  Target target;
+std::optional<PresetTarget> presetTarget(std::string_view url) {
+  PresetTarget target;
   if(url.starts_with(kSelection)) {
     // "name://@selection/<bone>#<modifier>:?<property>", the bone and the modifier each there or not
     const std::string_view rest = url.substr(kSelection.size());
@@ -63,7 +58,15 @@ std::optional<Target> targetOf(std::string_view url) {
     target.property.resize(target.property.size() - kValueSuffix.size());
   return target;
 }
-}  // namespace
+
+std::optional<std::pair<Motion, int>> boneChannelOf(std::string_view property) {
+  const size_t             slash  = property.find('/');
+  const std::optional<int> motion = io::poseKindOf(property.substr(0, slash));
+  const std::optional<int> axis = slash == std::string_view::npos ? std::nullopt : io::poseAxisOf(property.substr(slash + 1));
+  if(!motion || !axis || (*axis == kGeneralAxis && Motion(*motion) != Motion::Scale))
+    return std::nullopt;
+  return std::pair{Motion(*motion), *axis};
+}
 
 std::expected<ShapePreset, std::string> readShapePreset(AssetStore& store, const std::string& file) {
   const auto duf = store.file(file);
@@ -94,7 +97,7 @@ std::expected<ShapePreset, std::string> readShapePreset(AssetStore& store, const
         continue;
       number = on ? 1.0 : 0.0;
     }
-    const auto target = targetOf(textOf(animation, "url"));
+    const auto target = presetTarget(textOf(animation, "url"));
     if(!target) {
       ++out.unread;
       continue;
@@ -106,16 +109,11 @@ std::expected<ShapePreset, std::string> readShapePreset(AssetStore& store, const
         ++out.unread;
       continue;
     }
-    // a bone's channel: its motion and axis
-    const size_t             slash  = target->property.find('/');
-    const std::optional<int> motion = io::poseKindOf(std::string_view(target->property).substr(0, slash));
-    const std::optional<int> axis =
-        slash == std::string::npos ? std::nullopt : io::poseAxisOf(std::string_view(target->property).substr(slash + 1));
-    if(!motion || !axis || (*axis == kGeneralAxis && Motion(*motion) != Motion::Scale)) {
-      // a node's visibility, a light's or a material's channel: not the figure's shape
+    // a bone's channel: its motion and axis; not a node's visibility, a light's or a material's channel
+    const auto channel = boneChannelOf(target->property);
+    if(!channel)
       continue;
-    }
-    out.pose.push_back({.bone = target->bone, .motion = Motion(*motion), .axis = *axis, .value = float(number)});
+    out.pose.push_back({.bone = target->bone, .motion = channel->first, .axis = channel->second, .value = float(number)});
   }
   return out;
 }

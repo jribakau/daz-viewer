@@ -4,7 +4,9 @@
 #include "engine/daz/library.hpp"
 
 #include <expected>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -20,6 +22,20 @@ struct ShapePreset {
   size_t                 unread = 0;  ///< values for what isn't the figure's own (a worn item's), or of a url not read
   bool                   animated = false;  ///< its keys run over time (an animation's): its last key is what it sets
 };
+
+/// What a preset's animation url names on the figure it is put on ("name://@selection/l_thigh:?rotation/x/value",
+/// "name://@selection#FBMHeavy:?value", a hierarchical "<node>:<file>#<bone>?<property>"): a bone of it (none:
+/// its own bone, its root) or one of its dials, and the property without its "/value"
+struct PresetTarget {
+  std::string bone;
+  std::string modifier;  ///< a dial's id; empty for a bone's channel
+  std::string property;  ///< "rotation/x", "scale/general", a dial's "value"
+};
+/// What `url` names; none for another node's (a worn item's dial) or a url not read
+std::optional<PresetTarget> presetTarget(std::string_view url);
+/// A bone channel's property ("rotation/x", "scale/general") as its motion and axis; none for anything
+/// else (a node's visibility, a light's or a material's channel)
+std::optional<std::pair<Motion, int>> boneChannelOf(std::string_view property);
 
 /// Reads the shape or pose preset at library path `file`
 /// @return what it sets, or why it can't be read: it isn't in the library, isn't DSON, or sets nothing

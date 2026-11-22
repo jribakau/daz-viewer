@@ -189,6 +189,26 @@ the outline on the world's floor (`selection.slang`'s grid and gridOpen, `shader
 behind; the Pose tab's gizmo is drawn after it), off in a smoke run unless `--grid` asks. `--stats`, `--grid` and `--readout u,v`
 show them in a smoke run and log what they say.
 
+What moves over time is document data (`doc/animation.*`, a prop's `doc::Animation`): the clip of its model that
+plays (a glTF's animations, read by `io::importGltf` into `scene::Model::clips` and posed by `scene::clipPose`; its first
+unless the prop says another or none), a DAZ animation on a figure (`doc::FigureAnimation`: a pose preset whose keys run
+over time, read and resolved on the loader by `daz/pose_clip.*`, one made for another Genesis retargeted from that
+figure's skeleton by `daz/retarget.*`, the old app's retargetClip; with where its channels stood before it came), and the
+user's keys (`doc::Keys`: placement keys, and each bone channel a `scene::Curve` of its own). The session's timeline
+(`session/session_animation.cpp`, `Session::Playback`) shows the document at its time by putting a version evaluated there
+(`detail::animatedAt`) in place of the document's as no undo step (the old app's way: the pose shown is the figure's,
+which a save keeps; a saved version stays saved), so figures reshape and models flatten through the usual draw: while it
+plays (`tickAnimation`, the Animation tab's timer) a frame waits only for the reshape of the one before, and frames shown
+while one builds coalesce into the newest. Undo and redo show the timeline again at its time; an edit of a prop with keys
+keys what it changed there (`autoKeyed`, in the edit's own step). A pose preset from the Library whose keys run over time
+is held on its figure at its end; one made for another Genesis goes on retargeted. A scene file keeps a figure's
+animation as the old app did (`figure.animation`: its file, time, playing and `before`) and this app's own beside it
+(`model.clip`, a prop's `keys`, the file's `animation` timeline; `io/scene_animation.*`). The Animation tab
+(`app/animation_panel.*`, its frames and strip `app/timeline.*`) lists the clips, plays and scrubs them and keys the
+selected prop; File › Save Animation Frames (`app/frame_sequence.*`) saves a range of frames, each refined to its still as
+the turntable does. `--play` plays a smoke run's scene and logs its frames drawn a second, `--animation <library path>`
+puts a DAZ animation on its first figure, and `--frames folder` saves its first four frames.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is

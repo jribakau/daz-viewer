@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/doc/animation.hpp"
 #include "engine/doc/materials.hpp"
 #include "engine/scene/model.hpp"
 #include "engine/scene/stage.hpp"
@@ -61,6 +62,10 @@ struct Prop {
   /// What the user made of its materials (the Material tab's edits, a DAZ figure's presets chosen),
   /// shared by every version that has it; none: its model's own
   std::shared_ptr<const PropMaterials> materials;
+  /// What of it moves over time (doc/animation.hpp): the clip of its model that plays, a DAZ animation on a
+  /// figure, the user's keys; shared by every version that has it. None: its model's first clip plays,
+  /// if it has any
+  std::shared_ptr<const Animation> animation;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an

@@ -2,6 +2,7 @@
 
 #include "engine/core/mapped_file.hpp"
 #include "engine/io/pose_names.hpp"
+#include "engine/io/scene_animation_json.hpp"
 #include "engine/io/scene_materials.hpp"
 #include "engine/scene/color.hpp"
 
@@ -563,6 +564,7 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
       prop.dforce        = dforce && dforce->is_boolean() && dforce->get<bool>();
     }
     materials::read(record, prop, out.notes);  // its material edits, and a figure's presets
+    animation::read(record, prop, out.notes);  // what of it moves over time
     if(prop.kind == Kind::Light)
       prop.light = readLight(member(record, "light"), prop.name, out.notes);
     if(prop.kind == Kind::Camera)
@@ -863,6 +865,7 @@ Json newRecord(const SceneProp& prop) {
   if(prop.kind == SceneProp::Kind::Daz && prop.writesPose && !prop.pose.empty())
     objectIn(record, "figure")["pose"] = poseJson(prop.pose);
   materials::write(prop, record);
+  animation::write(prop, record);
   return record;
 }
 
@@ -897,6 +900,7 @@ void writeProps(const std::vector<SceneProp>& props, Json& file) {
       figure["pose"] = poseJson(prop.pose, member(figure, "pose"));
     }
     materials::write(prop, record);
+    animation::write(prop, record);
     out.push_back(std::move(record));
   }
   file["props"] = std::move(out);
@@ -915,6 +919,7 @@ Json sceneJson(const SceneSave& save) {
   writeView(save.stage.view, save.wasView ? &*save.wasView : nullptr, file);
   writeSurroundings(save.stage.surroundings, save.wasSurroundings ? &*save.wasSurroundings : nullptr, file);
   writeLook(save.stage.look, save.wasLook ? &*save.wasLook : nullptr, file);
+  animation::writePlayback(save.playback.get(), file);
   return file;
 }
 
@@ -979,6 +984,7 @@ SceneFile readSceneFile(const std::filesystem::path& path) {
   readLook(json, out);
   readSurroundings(json, folder, out);
   readProps(json, folder, out);
+  animation::readPlayback(json, out);
   readActiveCamera(json, out);
   noteTheRest(json, out);
   out.json = std::make_shared<const SceneJson>(SceneJson{std::move(json)});

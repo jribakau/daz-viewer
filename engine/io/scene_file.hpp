@@ -22,6 +22,9 @@
 
 namespace fv::io {
 
+struct SceneAnimation;  // io/scene_animation.hpp
+struct ScenePlayback;
+
 /// What a scene file changes of a `T` (the look, the surroundings): each value it gives, in the order
 /// read, so what it doesn't give stays as it was (the app's setLighting and setRaster patch the same
 /// way).
@@ -115,6 +118,9 @@ struct SceneProp {
     bool        operator==(const Camera&) const = default;
   };
   std::optional<Camera> camera;  ///< none for a prop that isn't a camera
+  /// What of it moves over time (io/scene_animation.hpp): a DAZ figure's animation, a model's clip that
+  /// plays, the user's keys; none for nothing
+  std::shared_ptr<const SceneAnimation> animation;
 };
 
 /// A scene file whole, as it was read or written, kept so a save writes over it and keeps what this app
@@ -128,12 +134,13 @@ struct SceneFile {
   std::vector<SceneProp> props;  ///< in the file's order
   int subdivision = 0;  ///< how many times its SubD figures are subdivided (the app's Subdivision); 0 when it doesn't say
   /// The view: through the camera prop it looks through, else its free view; none when the file has neither
-  std::optional<scene::CameraView> view;
-  Changes<scene::Look>             look;          ///< the exposure, the tone map and the grade
-  Changes<scene::Surroundings>     surroundings;  ///< the environment, the sun and the ground
-  std::vector<std::string>         notes;         ///< what isn't drawn yet, a line each, for the log
-  std::string                      error;         ///< empty on success
-  std::shared_ptr<const SceneJson> json;          ///< the file whole, for a save to write over
+  std::optional<scene::CameraView>     view;
+  Changes<scene::Look>                 look;          ///< the exposure, the tone map and the grade
+  Changes<scene::Surroundings>         surroundings;  ///< the environment, the sun and the ground
+  std::vector<std::string>             notes;         ///< what isn't drawn yet, a line each, for the log
+  std::string                          error;         ///< empty on success
+  std::shared_ptr<const SceneJson>     json;          ///< the file whole, for a save to write over
+  std::shared_ptr<const ScenePlayback> playback;  ///< its timeline (io/scene_animation.hpp); none when it keeps none
 
   bool ok() const { return error.empty(); }
 };
@@ -170,6 +177,8 @@ struct SceneSave {
   /// transform and model file (a figure's morphs and pose too). A record no prop is written over is
   /// left out.
   std::vector<SceneProp> props;
+  /// The timeline (io/scene_animation.hpp), written over the file's; none leaves the file's as it is
+  std::shared_ptr<const ScenePlayback> playback;
 };
 
 /// Writes a .fvscene (the app's src/lib/scene/sceneFile.ts) to `path`, whole or not at all: into a file

@@ -23,7 +23,9 @@ class Session;
 
 namespace fv::app {
 
+class AnimationPanel;
 class CameraPanel;
+class FrameSequence;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
@@ -65,6 +67,10 @@ public:
   ModelExporter& modelExporter() { return *m_modelExporter; }
   /// File › Save Turntable's: what saves the view turned about its target, a frame at a time
   Turntable& turntable() { return *m_turntable; }
+  /// File › Save Animation Frames': what saves the timeline's frames, each refined to its still
+  FrameSequence& frameSequence() { return *m_frameSequence; }
+  /// The Animation tab: the clips, the transport, the keys
+  AnimationPanel& animationPanel() { return *m_animationPanel; }
   /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
   ViewportOverlays& overlays() { return *m_overlays; }
   /// Once the scene opened is drawn, exports it whole to `path` (File › Export glTF): an unattended
@@ -151,11 +157,13 @@ private:
   bool                                         m_reportedFailure = false;  // the viewport's failure() has been shown
   QTimer                                       m_timingTimer;              // timeEditOnceDrawn's
   int                                          m_timingStep = 0;
-  std::optional<glm::vec2>                     m_pickWhenDrawn;          // pickWhenDrawn's, until it is picked
-  std::optional<std::pair<std::string, float>> m_dialWhenDrawn;          // setDialWhenDrawn's, until it is drawn
-  bool                                         m_dialSet     = false;    // and set
-  MorphsPanel*                                 m_morphsPanel = nullptr;  // m_sidebar's
-  PosePanel*                                   m_posePanel   = nullptr;  // m_sidebar's
+  std::optional<glm::vec2>                     m_pickWhenDrawn;             // pickWhenDrawn's, until it is picked
+  std::optional<std::pair<std::string, float>> m_dialWhenDrawn;             // setDialWhenDrawn's, until it is drawn
+  bool                                         m_dialSet        = false;    // and set
+  MorphsPanel*                                 m_morphsPanel    = nullptr;  // m_sidebar's
+  PosePanel*                                   m_posePanel      = nullptr;  // m_sidebar's
+  AnimationPanel*                              m_animationPanel = nullptr;  // m_sidebar's
+  FrameSequence*                               m_frameSequence  = nullptr;  // a child: File › Save Animation Frames
   // setPoseWhenDrawn's: the bone, the channel's kind and axis, and the value, until it is drawn
   struct PoseWhenDrawn {
     std::string bone, kind, axis;

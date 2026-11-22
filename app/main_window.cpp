@@ -1,6 +1,8 @@
 #include "app/main_window.hpp"
 
+#include "app/animation_panel.hpp"
 #include "app/folders.hpp"
+#include "app/frame_sequence.hpp"
 #include "app/image_saver.hpp"
 #include "app/library_dock.hpp"
 #include "app/material_panel.hpp"
@@ -107,8 +109,9 @@ MainWindow::MainWindow(render::Device& device)
   m_cameraPanel = new CameraPanel(*m_session);
   m_materialPanel =
       new MaterialPanel(*m_session, [this](const QString& text) { m_library->showMaterials(text); }, contentLibrary());
-  m_morphsPanel = new MorphsPanel(*m_session);
-  m_posePanel   = new PosePanel(*m_session);
+  m_morphsPanel    = new MorphsPanel(*m_session);
+  m_posePanel      = new PosePanel(*m_session);
+  m_animationPanel = new AnimationPanel(*m_session, [this] { m_frameSequence->dialog(); });
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("morphs", tr("Morphs"),
                     tr("The selected DAZ figure's dials: its shape, its face, its expressions and the rest"), m_morphsPanel);
@@ -116,6 +119,11 @@ MainWindow::MainWindow(render::Device& device)
                     tr("The selected DAZ figure's bones: pick one in the list or on the figure, and turn it by its "
                        "sliders or the gizmo"),
                     m_posePanel);
+  m_sidebar->addTab("animation", tr("Animation"),
+                    tr("What moves in the scene: a model's clips, a DAZ animation on a figure, your keys; play and scrub "
+                       "them, and save their frames"),
+                    m_animationPanel);
+  m_session->setAnimationListener([this] { m_animationPanel->showTime(); });
   // a click in the view picks a bone, and the gizmo is drawn, while the Pose tab shows
   m_sidebar->setTabListener([this](const QString& tab) { m_posePanel->setShown(tab == "pose"); });
   m_sidebar->addTab("light", tr("Light"),
@@ -167,6 +175,7 @@ MainWindow::MainWindow(render::Device& device)
   });
   m_overlays      = new ViewportOverlays(*this, *m_viewport, *m_session, device);
   m_turntable     = new Turntable(*this, *m_session, m_viewport->viewport());
+  m_frameSequence = new FrameSequence(*this, *m_session, m_viewport->viewport());
   buildMenus();
   documentChanged();
 
@@ -222,6 +231,7 @@ void MainWindow::buildMenus() {
   file->addSeparator();
   file->addAction(tr("Save &Image..."), QKeySequence(Qt::CTRL | Qt::Key_E), m_imageSaver, &ImageSaver::saveDialog);
   file->addAction(tr("Save &Turntable..."), m_turntable, &Turntable::dialog);
+  file->addAction(tr("Save A&nimation Frames..."), m_frameSequence, &FrameSequence::dialog);
   file->addAction(tr("E&xport glTF..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E), m_modelExporter, &ModelExporter::exportDialog);
   file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -271,6 +281,8 @@ void MainWindow::documentChanged() {
     m_morphsPanel->refresh();
   if(m_posePanel)
     m_posePanel->refresh();
+  if(m_animationPanel)
+    m_animationPanel->refresh();
 }
 
 bool MainWindow::save() {
@@ -454,6 +466,8 @@ void MainWindow::showUnattended() {
   m_imageSaver->setUnattended(true);
   m_modelExporter->setUnattended(true);
   m_turntable->setUnattended(true);
+  m_frameSequence->setUnattended(true);
+  m_session->setPlayOnOpen(false);  // the run's defaults: a scene opened rests, unless --play
   m_overlays->setUnattended(true);
   // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
   m_renderPanel->useDefaults();

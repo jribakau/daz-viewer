@@ -48,8 +48,8 @@ constexpr std::array<std::string_view, 3> kUndecodedExtensions = {
 // How deep a node hierarchy may go. The walk that places the parts recurses once a level, so this
 // bounds its stack; a DAZ figure's deepest node is 19 levels down (the port test scene).
 constexpr size_t kMaxNodeDepth = 256;
-// What fastgltf parses: what's drawn, and the skins that pose it
-constexpr fastgltf::Category kParsed = fastgltf::Category::OnlyRenderable | fastgltf::Category::Skins;
+// What fastgltf parses: what's drawn, the skins that pose it, and the animations that move its nodes
+constexpr fastgltf::Category kParsed = fastgltf::Category::OnlyRenderable | fastgltf::Category::Skins | fastgltf::Category::Animations;
 
 // A GLB is a 12-byte header, then chunks of an 8-byte header (length, type) and their data: the JSON
 // chunk first, the binary chunk (if there is one) second.
@@ -491,6 +491,7 @@ public:
       visit(root);
     if(std::string error = readSkins(); !error.empty())
       return error;
+    readAnimations();
 
     prefetchGeometry();
     m_model.vertices.resize(m_vertexSets.size());
@@ -747,6 +748,57 @@ private:
     if(added)
       m_vertexSets.push_back({.attributes = std::move(attributes), .mesh = meshIndex, .primitive = primitiveIndex});
     return found->second;
+  }
+
+  // Each animation, into the model as a clip of its nodes' translations, rotations and scales (its
+  // morph weights aren't, as morph targets aren't read: a note says so); a channel whose sampler's keys
+  // and values don't agree is left out with a note, and an animation left with no channel goes
+  void readAnimations() {
+    size_t weights = 0;
+    for(size_t a = 0; a < m_asset.animations.size(); ++a) {
+      const fastgltf::Animation& animation = m_asset.animations[a];
+      scene::Clip                clip{.name = animation.name.empty() ? std::format("Clip {}", a + 1) :
+                                                                       std::string(std::string_view(animation.name))};
+      for(const fastgltf::AnimationChannel& channel : animation.channels) {
+        if(!channel.nodeIndex || *channel.nodeIndex >= m_nodeIndex.size() || channel.samplerIndex >= animation.samplers.size())
+          continue;
+        if(channel.path == fastgltf::AnimationPath::Weights) {
+          ++weights;
+          continue;
+        }
+        const fastgltf::AnimationSampler& sampler = animation.samplers[channel.samplerIndex];
+        scene::ClipChannel out{.node = m_nodeIndex[*channel.nodeIndex],
+                               .path = channel.path == fastgltf::AnimationPath::Rotation ? scene::ClipPath::Rotation :
+                                       channel.path == fastgltf::AnimationPath::Scale    ? scene::ClipPath::Scale :
+                                                                                           scene::ClipPath::Translation,
+                               .interpolation = sampler.interpolation == fastgltf::AnimationInterpolation::Step ?
+                                                    scene::ClipInterpolation::Step :
+                                                sampler.interpolation == fastgltf::AnimationInterpolation::CubicSpline ?
+                                                    scene::ClipInterpolation::CubicSpline :
+                                                    scene::ClipInterpolation::Linear};
+        std::optional<std::vector<float>> times = read<float>(sampler.inputAccessor, fastgltf::AccessorType::Scalar);
+        if(out.path == scene::ClipPath::Rotation) {
+          if(auto values = read<glm::vec4>(sampler.outputAccessor, fastgltf::AccessorType::Vec4))
+            out.values = std::move(*values);
+        } else if(auto values = read<glm::vec3>(sampler.outputAccessor, fastgltf::AccessorType::Vec3))
+          for(const glm::vec3& v : *values)
+            out.values.emplace_back(v, 0.0f);
+        const size_t perKey = out.interpolation == scene::ClipInterpolation::CubicSpline ? 3 : 1;
+        if(!times || times->empty() || out.values.size() != times->size() * perKey || !std::ranges::is_sorted(*times)) {
+          m_notes.push_back(std::format("{}: a channel's keys and values don't agree: it is left out", clip.name));
+          continue;
+        }
+        out.times  = std::move(*times);
+        clip.start = clip.channels.empty() ? out.times.front() : std::min(clip.start, out.times.front());
+        clip.end   = clip.channels.empty() ? out.times.back() : std::max(clip.end, out.times.back());
+        clip.channels.push_back(std::move(out));
+      }
+      if(!clip.channels.empty())
+        m_model.clips.push_back(std::move(clip));
+    }
+    if(weights > 0)
+      m_notes.push_back(std::format("{} of its animations' channels move morph weights, which aren't played: its morph targets aren't read",
+                                    weights));
   }
 
   // Each skin a vertex set uses, into the model: its joints as the model's nodes, and their inverse
