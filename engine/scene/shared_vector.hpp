@@ -51,6 +51,13 @@ public:
   const_iterator        cend() const { return items().end(); }
   /// Whether `other` holds these very items: neither has been changed since one was copied from the other
   bool shares(const SharedVector& other) const { return m_items == other.m_items; }
+  /// Its items themselves, the same object in every copy that hasn't changed them (what a cache keys on,
+  /// weakly, so a copy freed since is never taken for another made where it was); none while empty
+  std::shared_ptr<const std::vector<T>> shared() const { return m_items; }
+  /// Whether `a` and `b` hold the same items: the same object (shares), else compared item by item
+  friend bool operator==(const SharedVector& a, const SharedVector& b) { return a.shares(b) || a.items() == b.items(); }
+  /// Whether `a` holds `b`'s items, compared item by item
+  friend bool operator==(const SharedVector& a, const std::vector<T>& b) { return a.items() == b; }
 
   /// Its items, to change: its own copy first, when another shares them
   std::vector<T>& edit() {
@@ -189,6 +196,12 @@ public:
   /// Item `i` from now on, the one it was let go (not copied first)
   void replace(size_t i, T value) { spine()[i] = std::make_shared<T>(std::move(value)); }
   void push_back(T value) { spine().push_back(std::make_shared<T>(std::move(value))); }
+  /// Adds `item` itself, shared with whoever holds it (another copy's, or one held apart: a model's
+  /// vertices drawn as they are): it is copied before this one changes it, as any item shared is
+  void share(std::shared_ptr<const T> item) {
+    // never written through while another holds it: own() copies an item held twice first
+    spine().push_back(std::const_pointer_cast<T>(std::move(item)));
+  }
   template <class... Args>
   T& emplace_back(Args&&... args) {
     return *spine().emplace_back(std::make_shared<T>(T{std::forward<Args>(args)...}));

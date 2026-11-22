@@ -29,6 +29,8 @@ constexpr float kByteMax = 255.0f;
 constexpr float kHalfMax = 65504.0f;
 // Where a buffer's second image begins: a multiple of every texel's size, as a copy's offset must be
 constexpr VkDeviceSize kPartAlignment = 16;
+// A linear capture's matrix where the light is display values (DevelopedFrame::flat): none, a row at a time
+const std::array<glm::vec3, 3> kAsTheyAre = {glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)};
 
 // How many bytes a texel of `format` takes
 size_t texelSize(TexelFormat format) {
@@ -174,7 +176,7 @@ void CaptureReadback::record(VkCommandBuffer cmd, const DevelopedFrame& frame) {
                                 .width      = crop.width,
                                 .height     = crop.height,
                                 .lightShare = waiting.kind == CaptureKind::Linear ? frame.lightShare : 1.0f,
-                                .rows       = linearRows(frame.look),
+                                .rows       = frame.flat ? kAsTheyAre : linearRows(frame.look),
                                 .samples    = frame.samples,
                                 .maxSamples = frame.maxSamples},
                     .done    = std::move(waiting.done)};

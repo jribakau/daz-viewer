@@ -1,5 +1,7 @@
 // Figure Viewer: the Qt app, with the engine in-process.
 
+#include "app/display_menu.hpp"
+#include "app/drag_steps.hpp"
 #include "app/image_saver.hpp"
 #include "app/main_window.hpp"
 #include "app/model_exporter.hpp"
@@ -100,8 +102,20 @@ int main(int argc, char* argv[]) {
                                              "does, and say in the log what came of it; with --smoke, close once its time is up and the frames are saved.")
                                          .arg(kSmokeTurntableFrames),
                                      "folder");
+  const QCommandLineOption dragSteps("drag-steps",
+                                     "Once the scene opened is drawn, drag a dial of its first DAZ figure, a bone of it, the "
+                                     "bone again once the polish after that is due, its first material's roughness, move it, "
+                                     "then hide it and show it again, each <n> steps that "
+                                     "wait for the one before to be drawn, as the tabs drag them; the log says how soon each was "
+                                     "drawn after it was set.",
+                                     "n");
+  const QCommandLineOption display("display",
+                                   "Draw the run in View > Display's <mode> (shaded, clay, wireframe, normals, exposure, "
+                                   "material, object, density, facing, time or samples), not kept in the settings; the log "
+                                   "says once it is drawn, and what its legend says as the window closes.",
+                                   "mode");
   parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial, pose,
-                     materialPreset, exportGlb, stats, grid, readout, turntable});
+                     materialPreset, exportGlb, stats, grid, readout, turntable, dragSteps, display});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -143,6 +157,8 @@ int main(int argc, char* argv[]) {
       window.open(file);
     if(parser.isSet(timeEdit))
       window.timeEditOnceDrawn();
+    if(parser.isSet(dragSteps))
+      new fv::app::DragSteps(window.session(), parser.value(dragSteps).toInt(), &window);
     if(parser.isSet(pickAt)) {
       const QStringList at = parser.value(pickAt).split(',');
       bool              u = false, v = false;
@@ -177,6 +193,14 @@ int main(int argc, char* argv[]) {
       window.overlays().showStatsForRun();
     if(parser.isSet(grid))
       window.overlays().showGridForRun();
+    if(parser.isSet(display)) {
+      const std::optional<fv::render::DisplayMode> mode = fv::render::displayModeOf(parser.value(display).toStdString());
+      if(!mode)
+        return stopWith(QString("--display takes a mode: shaded, clay, wireframe, normals, exposure, material, object, "
+                                "density, facing, time or samples"),
+                        &window);
+      window.displayMenu().showForRun(*mode);
+    }
     if(parser.isSet(readout)) {
       const QStringList at = parser.value(readout).split(',');
       bool              u = false, v = false;

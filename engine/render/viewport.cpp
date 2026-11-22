@@ -53,6 +53,7 @@ std::string Viewport::start(Device& device, void* hwnd) {
   if(std::exchange(m_started, true))
     return "The viewport was stopped and can't be started again.";
   m_device              = &device;
+  m_window              = hwnd;
   const VkInstance inst = device.context().getInstance();
   const VkDevice   dev  = device.context().getDevice();
 
@@ -141,6 +142,16 @@ void Viewport::setSettings(const RenderSettings& settings) {
   post([this, settings] {
     m_renderer.setSettings(settings);
     m_pacer.setLimit(settings.frameLimit);
+    // HDR's: the display looked at again and the swapchain asked for its format, HDR tried again
+    const RenderSettings s = settings.sanitized();
+    if(m_hdrWanted != s.hdrDisplay || m_hdrSignal != s.hdrSignal || m_hdrPaperWhite != s.hdrPaperWhite || m_hdrPeak != s.hdrPeak) {
+      m_hdrWanted     = s.hdrDisplay;
+      m_hdrSignal     = s.hdrSignal;
+      m_hdrPaperWhite = s.hdrPaperWhite;
+      m_hdrPeak       = s.hdrPeak;
+      m_hdrFailed     = false;
+      checkDisplay(true);
+    }
     if(m_vsync == settings.vsync)
       return;
     m_vsync = settings.vsync;
@@ -160,24 +171,32 @@ void Viewport::stall(std::chrono::milliseconds duration) {
 void Viewport::setScene(std::shared_ptr<const scene::RenderScene> scene, const scene::Bounds& bounds, std::function<void(Built)> done) {
   if(!running())
     return;
+  m_buildsOnTheWay.fetch_add(1);
   auto build = [this, scene = std::move(scene), bounds, done = std::move(done)] {
     auto gpu     = std::make_shared<GpuScene>();
     bool dropped = false;  // the scene drawn was freed to make room for this one
     if(std::string error = m_builder.build(
-           *scene, gpu, [&] { return dropped = dropDrawnScene(); }, m_imagesToCome.load(std::memory_order_relaxed));
+           scene, gpu, [&] { return dropped = dropDrawnScene(); }, m_imagesToCome.load(std::memory_order_relaxed));
        !error.empty()) {
       if(dropped)  // the picture held is of a scene gone: the stage is drawn empty
         post([this] { m_renderer.dropScene(lastSubmittedFrame(), false); });
+      m_buildsOnTheWay.fetch_sub(1);
       done({.error = std::move(error), .dropped = dropped});
       return;
     }
     // read here, on the thread that built: the next build moves it on
-    const VkSemaphoreSubmitInfo ready = m_builder.ready();
-    const GpuScene::Stats       stats = gpu->stats();
+    const VkSemaphoreSubmitInfo ready      = m_builder.ready();
+    const GpuScene::Stats       stats      = gpu->stats();
+    const bool                  polishable = gpu->polishable();
     // the scene moves into the renderer, so the command holds none once it has run: a drop that runs
     // after it frees it
-    post([this, gpu = std::move(gpu), ready, bounds, done, stats]() mutable {
+    post([this, gpu = std::move(gpu), ready, bounds, done, stats, polishable]() mutable {
       m_renderer.setScene(std::move(gpu), bounds, ready, lastSubmittedFrame());
+      m_drawnBounds = bounds;
+      m_polishAt.reset();
+      if(polishable)
+        m_polishAt = std::chrono::steady_clock::now() + kPolishDelay;
+      m_buildsOnTheWay.fetch_sub(1);
       done({.stats = stats});
     });
   };
@@ -209,6 +228,30 @@ bool Viewport::dropDrawnScene() {
   } catch(const std::future_error&) {
     return false;
   }
+}
+
+void Viewport::polishWhenDue() {
+  if(!m_polishAt || std::chrono::steady_clock::now() < *m_polishAt || m_buildsOnTheWay.load() > 0)
+    return;
+  m_polishAt.reset();
+  m_buildsOnTheWay.fetch_add(1);
+  auto polish = [this, bounds = m_drawnBounds] {
+    // an edit sent since goes first, and is polished in its turn
+    auto gpu = std::make_shared<GpuScene>();
+    if(m_buildsOnTheWay.load() > 1 || !m_builder.polish(gpu, m_imagesToCome.load(std::memory_order_relaxed))) {
+      m_buildsOnTheWay.fetch_sub(1);
+      return;
+    }
+    const VkSemaphoreSubmitInfo ready = m_builder.ready();
+    post([this, gpu = std::move(gpu), ready, bounds]() mutable {
+      m_renderer.setScene(std::move(gpu), bounds, ready, lastSubmittedFrame());
+      m_buildsOnTheWay.fetch_sub(1);
+    });
+  };
+  if(m_builder.besideFrames())
+    m_buildThread.post(std::move(polish));
+  else
+    polish();  // a GPU with a single graphics queue builds on the render thread: here, once, as the edits stop
 }
 
 void Viewport::dropScenesHeld() {
@@ -299,7 +342,14 @@ Viewport::Stats Viewport::stats() const {
   const int64_t presented = m_statPresentedNs.load(std::memory_order_relaxed);
   const int64_t now =
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  const Rest rest = m_statRest.load(std::memory_order_relaxed);
+  const Rest               rest       = m_statRest.load(std::memory_order_relaxed);
+  bool                     hdrDisplay = false;
+  std::optional<HdrOutput> hdr;
+  {
+    std::lock_guard lock(m_statMutex);
+    hdrDisplay = m_statHdrDisplay;
+    hdr        = m_statHdr;
+  }
   return {.frames             = m_statFrames.load(std::memory_order_relaxed),
           .frameMs            = m_statFrameMs.load(std::memory_order_relaxed),
           .width              = m_statWidth.load(std::memory_order_relaxed),
@@ -311,11 +361,18 @@ Viewport::Stats Viewport::stats() const {
           .denoisedFromWidth  = m_statDenoisedFromWidth.load(std::memory_order_relaxed),
           .denoisedFromHeight = m_statDenoisedFromHeight.load(std::memory_order_relaxed),
           .stillDenoisedFrom  = m_statStillDenoisedFrom.load(std::memory_order_relaxed),
-          .idle               = rest != Rest::Drawing,
+          .idle               = rest == Rest::Finished || rest == Rest::Held,
           .held               = rest == Rest::Held,
           .inputMs            = m_statInputMs.load(std::memory_order_relaxed),
           .inputLastMs        = m_statInputLastMs.load(std::memory_order_relaxed),
-          .inputSamples       = m_statInputSamples.load(std::memory_order_relaxed)};
+          .inputSamples       = m_statInputSamples.load(std::memory_order_relaxed),
+          .waiting            = rest == Rest::Waiting,
+          .display            = m_statDisplay.load(std::memory_order_relaxed),
+          .displayNote        = m_statDisplayNote.load(std::memory_order_relaxed),
+          .hdrDisplay         = hdrDisplay,
+          .hdr                = hdr.has_value(),
+          .hdrSignal          = hdr ? hdr->signal : RenderSettings::HdrSignal::ScRgb,
+          .hdrLevels          = hdr ? hdr->levels : HdrLevels{}};
 }
 
 VkExtent2D Viewport::surfaceExtent() const {
@@ -348,6 +405,7 @@ void Viewport::run(std::stop_token stop) {
     if(stop.stop_requested())
       break;
     bool changed = !commands.empty();  // what a command did is drawn, whatever it was
+    polishWhenDue();
 
     // A minimised window has no size to make a swapchain at: wait for it to come back
     const VkExtent2D extent = surfaceExtent();
@@ -359,6 +417,7 @@ void Viewport::run(std::stop_token stop) {
       continue;
     }
 
+    checkDisplay(false);  // HDR or SDR, as the display is now: a swapchain made again below
     if(m_frames.empty()) {
       if(const VkResult r = m_swapchain.initResources(m_extent, m_vsync); r != VK_SUCCESS) {
         // tried again each turn, as the window may come right: said once
@@ -388,6 +447,13 @@ void Viewport::run(std::stop_token stop) {
         r = m_swapchain.reinitResources(m_extent, m_vsync);
       }
       if(r != VK_SUCCESS) {
+        if(hdrSignalOf(m_swapchain.getSurfaceFormat().surfaceFormat.colorSpace) && !m_hdrFailed) {
+          // not in HDR, it seems: SDR from now on, until the settings change
+          LOGW("Viewport: an HDR swapchain could not be made (%s): the picture is sent in SDR\n", string_VkResult(r));
+          m_hdrFailed = true;
+          checkDisplay(true);
+          continue;
+        }
         if(!std::exchange(m_reportedSwapchainError, true))
           LOGE("Viewport: the swapchain could not be made again (%s)\n", string_VkResult(r));
         m_commands.waitFor(kIdleWait);
@@ -406,11 +472,13 @@ void Viewport::run(std::stop_token stop) {
     }
     m_statWidth  = m_extent.width;
     m_statHeight = m_extent.height;
+    changed      = setRendererHdr() || changed;
 
     // a finished picture isn't drawn again until something changes it: the GPU rests rather than
-    // presenting the same image at the display's rate (or flat out, without vsync or a frame limit)
+    // presenting the same image at the display's rate (or flat out, without vsync or a frame limit); so
+    // too a still that waits for its denoiser to start, which a look each kIdleWait takes up
     if(!changed && m_capture.idle() && m_renderer.settled()) {
-      const Rest rest = m_renderer.holding() ? Rest::Held : Rest::Finished;
+      const Rest rest = m_renderer.holding() ? Rest::Held : m_renderer.waiting() ? Rest::Waiting : Rest::Finished;
       if(m_statRest.exchange(rest, std::memory_order_relaxed) == Rest::Drawing)
         m_renderer.idled();
       m_commands.waitFor(kIdleWait);
@@ -453,6 +521,13 @@ void Viewport::run(std::stop_token stop) {
     m_statDenoisedFromHeight.store(denoisedFrom.height, std::memory_order_relaxed);
     m_statStillDenoisedFrom.store(m_renderer.stillDenoisedFrom(), std::memory_order_relaxed);
     m_imagesToCome.store(m_renderer.imagesToCome(m_extent), std::memory_order_relaxed);
+    m_statDisplay.store(m_renderer.displayDrawn(), std::memory_order_relaxed);
+    m_statDisplayNote.store(m_renderer.displayNote(), std::memory_order_relaxed);
+    if(const std::optional<PixelTimeReading> reading = m_renderer.takePixelTimes()) {
+      std::vector<PixelTimeShare> shares = reading->shares(kPixelTimeParts);
+      std::lock_guard             lock(m_statMutex);
+      m_pixelTimes = std::move(shares);
+    }
   }
 
   m_device->waitIdle();
@@ -569,8 +644,13 @@ Viewport::FrameOutcome Viewport::drawFrame(double timeSeconds) {
       m_capture.record(frame.cmd, m_renderer.developed());  // a test pattern's frame is no picture: they wait
     }
     m_renderer.recordSelection(frame.cmd);  // after the capture's copy: a saved picture has no outline
-    const auto timed = profiler.scope(frame.cmd, FrameProfiler::Section::Present);
-    recordPresent(frame.cmd, picture);
+    const auto    timed = profiler.scope(frame.cmd, FrameProfiler::Section::Present);
+    const VkImage shown = m_renderer.recordOutput(frame.cmd);  // the HDR picture, where frames are HDR
+    if(hdrSignalOf(m_swapchain.getSurfaceFormat().surfaceFormat.colorSpace) && !m_renderer.hdrShown() && !m_hdrFailed) {
+      m_hdrFailed    = true;  // its images couldn't be made (said in the log): SDR from the next turn
+      m_displayAsked = {};
+    }
+    recordPresent(frame.cmd, shown);
   } else
     recordTestPattern(frame.cmd, timeSeconds);
   profiler.endFrame(frame.cmd);

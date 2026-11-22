@@ -1,6 +1,8 @@
 #include "engine/daz/editable.hpp"
 #include "engine/daz/figure.hpp"
+#include "engine/daz/pose.hpp"
 #include "engine/io/scene_file.hpp"
+#include "engine/scene/flat_prop.hpp"
 
 #include <gtest/gtest.h>
 
@@ -8,7 +10,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <fstream>
+#include <functional>
 
 using fv::daz::AssetRequest;
 using fv::daz::AssetStore;
@@ -445,4 +449,74 @@ TEST(DazEditable, LeylaIsReshapedFastEnoughToFollowASlider) {
   std::printf("  dilated in %.1f ms: %zu of %zu vertex sets made again\n", msSince(at), moved, dilated.model.vertices.size());
   EXPECT_GE(moved, 1u);
   EXPECT_LT(moved, dilated.model.vertices.size());
+}
+
+// With FV_DAZ_LIBRARY naming a content folder: Leyla 9 flattened as the session draws her (her skinned
+// sets in her own space), then a drag of a body dial and of her left upper arm, each step flattened on the
+// last: what each makes again, and why (her model's set made again by the reshape, or its joints moved)
+TEST(DazEditable, LeylasDragsFlattenOnlyTheSetsTheyMove) {
+  const auto root = realLibrary();
+  if(!root)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  const fv::io::SceneFile scene =
+      fv::io::readSceneFile(std::filesystem::path(__FILE__).parent_path() / "../../../samples/Leyla 9.fvscene");
+  ASSERT_TRUE(scene.ok()) << scene.error;
+  const fv::io::SceneProp& prop = scene.props.front();
+  AssetRequest request{.asset = prop.asset, .morphs = prop.morphs, .choices = prop.choices, .edits = prop.materials};
+  for(const auto& worn : prop.worn)
+    request.worn.push_back({.asset = worn.asset, .color = worn.color});
+  for(const auto& value : prop.pose)
+    request.pose.push_back(
+        {.bone = value.bone, .motion = fv::daz::Motion(value.kind), .axis = value.axis, .value = value.value});
+  AssetStore store(Library({*root}));
+  const auto loaded = loadAsset(store, request, {.subdivision = scene.subdivision});
+  ASSERT_TRUE(loaded) << loaded.error();
+  const fv::scene::FlattenOptions options{.skinInPlace = true};
+  const auto                      named = [&](const fv::scene::Model& model, size_t set) {
+    for(const auto& part : model.parts)
+      if(part.vertices == set)
+        return model.materials[part.material].name;
+    return std::string("?");
+  };
+
+  const auto drag = [&](const std::string& what, const std::function<void(ShapeValues&, int)>& step) {
+    std::shared_ptr<const fv::daz::Shape> made  = loaded->shape;
+    fv::scene::Model                      model = loaded->model;
+    std::shared_ptr<const fv::scene::FlatProp> flat = fv::scene::flattenProp(model, loaded->pose, glm::mat4(1.0f), options);
+    std::vector<double> times;
+    size_t              setsMade = 0, itemsMade = 0;
+    std::string         madeNames;
+    for(int s = 1; s <= 6; ++s) {
+      ShapeValues values = made->values;
+      step(values, s);
+      auto       reshaped = loaded->figure->reshape(store, values, model, made.get());
+      const auto at       = std::chrono::steady_clock::now();
+      auto       next     = fv::scene::flattenProp(reshaped.model, reshaped.pose, glm::mat4(1.0f), options, flat.get());
+      times.push_back(msSince(at));
+      setsMade += next->made;
+      for(size_t set = 0; set < reshaped.model.vertices.size(); ++set) {
+        const bool item = reshaped.model.vertices.item(set) != model.vertices.item(set);
+        itemsMade += item ? 1 : 0;
+        if(s == 2 && next->scene.vertices.item(set) != flat->scene.vertices.item(set))
+          madeNames += std::format(" {}{}", named(reshaped.model, set), item ? "" : " (its joints)");
+      }
+      model = std::move(reshaped.model);
+      made  = std::move(reshaped.shape);
+      flat  = std::move(next);
+    }
+    std::ranges::sort(times);
+    std::printf(
+        "  %s: %zu of %zu sets flattened again over 6 steps (%zu made again by the reshape), %.1f ms median a step;"
+        " a step makes:%s\n",
+        what.c_str(), setsMade, 6 * model.vertices.size(), itemsMade, times[times.size() / 2], madeNames.c_str());
+    return setsMade;
+  };
+  const std::string chest = loaded->figure->nameOf("body_bs_ProportionChestWidth");
+  ASSERT_FALSE(chest.empty());
+  drag("a body dial", [&](ShapeValues& values, int s) { values.dials[chest] = 0.1f * float(s); });
+  const size_t posed = drag("her left upper arm", [&](ShapeValues& values, int s) {
+    const fv::daz::PoseValue bend{.bone = "l_upperarm", .motion = fv::daz::Motion::Rotation, .axis = 2, .value = -5.0f * float(s)};
+    fv::daz::applyPose(values, loaded->figure->poseRig(), std::span(&bend, 1));
+  });
+  EXPECT_LT(posed, 6 * loaded->model.vertices.size());  // something of her stays as it was
 }

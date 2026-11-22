@@ -9,6 +9,7 @@
 #include "engine/io/image_decode.hpp"
 #include "engine/io/scene_file.hpp"
 #include "engine/session/pose_gizmo.hpp"
+#include "engine/session/session_draw.hpp"
 #include "engine/session/session_materials.hpp"
 
 #include <nvutils/logger.hpp>
@@ -212,7 +213,8 @@ struct Session::Unread {
 Session::Session(Display& display, ToUi toUi)
     : m_display(display)
     , m_toUi(std::move(toUi))
-    , m_drawn(emptyStage()) {
+    , m_drawn(emptyStage())
+    , m_drawCache(std::make_unique<detail::DrawCache>()) {
   m_saved = m_doc.scene;
   m_sent  = m_doc.scene;  // nothing in it: what the display draws before it is sent a scene
   // what the loader reads yields to the frames and the UI, as its imports' helpers do: it takes a
@@ -220,6 +222,7 @@ Session::Session(Display& display, ToUi toUi)
   m_loader.post([] { core::lowerThisThreadsPriority(); });
   m_imageLoader.post([] { core::lowerThisThreadsPriority(); });
   m_shaper.post([] { core::lowerThisThreadsPriority(); });
+  m_drawer.post([] { core::lowerThisThreadsPriority(); });
   m_restyler.post([] { core::lowerThisThreadsPriority(); });
   frameScene();
 }
@@ -456,17 +459,15 @@ void Session::drawScene() {
 void Session::startDraw() {
   std::shared_ptr<const doc::Scene> version = m_doc.scene;
   m_drawing                                 = version;
-  m_loader.post([this, version, since = m_versionSince, jumps = m_jumps] {
-    // the version is never changed: it reads here as the UI thread made it
-    const auto started   = Clock::now();
-    auto       flattened = std::make_shared<scene::RenderScene>();
-    for(const doc::Prop& prop : version->props)
-      if(prop.model && doc::drawn(*version, prop))
-        scene::flatten(*prop.model, prop.pose, doc::toWorld(*version, prop), *flattened,
-                       {.settleStrands = prop.settleHair, .prop = prop.id, .materials = doc::drawnMaterials(prop)});
-    const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
-    const double        flattenMs = msSince(started);
-    m_toUi([this, version, flattened, bounds, flattenMs, since, jumps] {
+  m_drawer.post([this, version, since = m_versionSince, jumps = m_jumps] {
+    // the version is never changed: it reads here as the UI thread made it; each prop shares with its
+    // last flatten what didn't change, and each set's bounds are kept while it is placed alike
+    const auto                          started = Clock::now();
+    detail::DrawStats                   stats;
+    std::shared_ptr<scene::RenderScene> flattened = m_drawCache->flatten(*version, stats);
+    const scene::Bounds                 bounds    = m_drawCache->boundsOf(*flattened);
+    stats.flattenMs                               = msSince(started);
+    m_toUi([this, version, flattened, bounds, stats, since, jumps] {
       // the document has moved on: a version that draws as this one does takes it as its own (a
       // figure's new dials, not reshaped yet); one edits went on to from it (a drag's) has it drawn on
       // the way, the newest after it, so a drag shows even while its versions come faster than they
@@ -482,9 +483,9 @@ void Session::startDraw() {
         }
       }
       m_sent = sent;
-      m_display.setScene(flattened, bounds, [this, sent, bounds, flattenMs, since](Display::Built built) {
-        m_toUi([this, sent, built = std::move(built), bounds, flattenMs, since] {
-          sceneDrawn(sent, bounds, flattenMs, since, built);
+      m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since](Display::Built built) {
+        m_toUi([this, sent, built = std::move(built), bounds, stats, since] {
+          sceneDrawn(sent, bounds, stats, since, built);
         });
       });
     });
@@ -493,7 +494,7 @@ void Session::startDraw() {
 
 void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
                          const scene::Bounds&                     bounds,
-                         double                                   flattenMs,
+                         const detail::DrawStats&                 stats,
                          Clock::time_point                        since,
                          const Display::Built&                    built) {
   m_drawing.reset();
@@ -521,17 +522,17 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
   const double drawnMs = msSince(since);
   LOGI(
       "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances, %u textures (%.0f MB), %u lights, %u emitting "
-      "triangles, %u settling strands; imported in %.0f ms, posed in %.0f ms, built in %.0f ms; drawn %.0f ms after its "
-      "version was made\n",
-      name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances,
-      built.textures, double(built.textureBytes) / 1e6, built.lights, built.emitters, built.settling, m_info.importMs,
-      flattenMs, built.buildMs, drawnMs);
+      "triangles, %u settling strands; imported in %.0f ms, posed in %.1f ms (%u of %u vertex sets made again), built in "
+      "%.1f ms%s; drawn %.0f ms after its version was made\n",
+      name.c_str(), static_cast<unsigned long long>(built.triangles), built.parts, built.blases, built.instances, built.textures,
+      double(built.textureBytes) / 1e6, built.lights, built.emitters, built.settling, m_info.importMs, stats.flattenMs,
+      stats.setsMade, stats.sets, built.buildMs, built.update.empty() ? "" : (" (" + built.update + ")").c_str(), drawnMs);
   m_info.name      = name;
   m_info.triangles = built.triangles;
   m_info.parts     = built.parts;
   m_info.blases    = built.blases;
   m_info.instances = built.instances;
-  m_info.flattenMs = flattenMs;
+  m_info.flattenMs = stats.flattenMs;
   m_info.buildMs   = built.buildMs;
   m_info.drawnMs   = drawnMs;
   m_drawn          = bounds.empty() ? emptyStage() : bounds;  // a scene of nothing drawn frames as none

@@ -13,8 +13,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <iterator>
+#include <utility>
 
 namespace fv::render {
 
@@ -26,8 +28,13 @@ constexpr uint32_t kPictureBinding  = 1;
 constexpr uint32_t kDenoisedBinding = 2;
 constexpr uint32_t kGlowBinding     = 3;
 constexpr uint32_t kStarBinding     = 4;
+constexpr uint32_t kHdrBinding      = 5;
+constexpr uint32_t kMomentsBinding  = 6;
+// The moments' format (the still denoiser's), which the binding where there are none holds a texel of
+constexpr VkFormat kMomentsFormat = VK_FORMAT_R32_SFLOAT;
 
-static_assert(sizeof(shaderio::DevelopPush) == 128);
+static_assert(sizeof(shaderio::DevelopPush) == 152);
+static_assert(offsetof(shaderio::DevelopPush, regions) == 128);
 
 // `value` held within 0 and `most`; 0 for what isn't a number
 float within(float value, float most) {
@@ -109,7 +116,12 @@ std::string DevelopPass::init(Device& device) {
       {.binding = kDenoisedBinding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1},
       {.binding = kGlowBinding, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1},
       {.binding = kStarBinding, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1},
+      {.binding = kHdrBinding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1},
+      {.binding = kMomentsBinding, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1},
   };
+  if(const VkResult r = makeImage(device.allocator(), m_noMoments, kMomentsFormat, VK_IMAGE_USAGE_STORAGE_BIT, {1, 1}); r != VK_SUCCESS)
+    return std::format("The develop pass's images could not be made ({}).", string_VkResult(r));
+  m_noMomentsReady = false;
   if(std::string error = m_pipeline.init(dev, "develop pass", bindings, sizeof(shaderio::DevelopPush), develop_slang);
      !error.empty())
     return error;
@@ -131,6 +143,7 @@ void DevelopPass::deinit() {
   m_localExposure.deinit();
   for(GpuTimer* timer : {&m_timer, &m_bloomTimer, &m_localExposureTimer})
     timer->deinit();
+  m_device->allocator().destroyImage(m_noMoments);
   vkDestroySampler(m_device->context().getDevice(), m_sampler, nullptr);
   m_sampler = VK_NULL_HANDLE;
   m_device  = nullptr;
@@ -170,11 +183,23 @@ void DevelopPass::record(VkCommandBuffer cmd, const Inputs& in) {
   using scene::Look;
   const Look& look     = in.look;
   const float exposure = look.toneMapExposure() > 0.0f ? look.toneMapExposure() : 1.0f;
-  // the look's bloom and local exposure where it has them, and they can be drawn at this size
-  float       bloom = within(look.bloom, Look::kMostBloom);
+  // the look's bloom and local exposure where it has them, and they can be drawn at this size; display
+  // values take neither
+  const bool  flat  = in.view == shaderio::kDevelopFlat;
+  float       bloom = flat ? 0.0f : within(look.bloom, Look::kMostBloom);
   const float star  = shaderio::bloomStarLines(in.blades) > 0 ? within(look.bloomStar, 1.0f) : 0.0f;
-  float       lift  = within(look.liftShadows, 1.0f);
-  float       hold  = within(look.holdHighlights, 1.0f);
+  float       lift  = flat ? 0.0f : within(look.liftShadows, 1.0f);
+  float       hold  = flat ? 0.0f : within(look.holdHighlights, 1.0f);
+  // the binding where there are no moments, made GENERAL once
+  if(!std::exchange(m_noMomentsReady, true))
+    nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_noMoments.image,
+                                      .oldLayout     = VK_IMAGE_LAYOUT_UNDEFINED,
+                                      .newLayout     = VK_IMAGE_LAYOUT_GENERAL,
+                                      .srcStageMask  = VK_PIPELINE_STAGE_2_NONE,
+                                      .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      .srcAccessMask = VK_ACCESS_2_NONE,
+                                      .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT});
+  const bool samplesMap = in.view == shaderio::kDevelopSamples && in.moments && in.guideSamples > 0;
   if(bloom > 0.0f && !m_bloom.ensure(cmd, in.extent))
     bloom = 0.0f;
   if((lift > 0.0f || hold > 0.0f) && !m_localExposure.ensure(in.extent))
@@ -222,10 +247,16 @@ void DevelopPass::record(VkCommandBuffer cmd, const Inputs& in) {
   const VkDescriptorImageInfo lightInfo{.imageView = in.light, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
   const VkDescriptorImageInfo pictureInfo{.imageView = in.picture, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
   const VkDescriptorImageInfo denoisedInfo{.imageView = in.denoised, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  // without an HDR display, the picture (of the same format) stands in for its image, unwritten
+  const bool                  hdr = in.hdr != VK_NULL_HANDLE && in.hdrPeak > 0.0f;
+  const VkDescriptorImageInfo hdrInfo{.imageView = hdr ? in.hdr : in.picture, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  const VkDescriptorImageInfo momentsInfo{.imageView   = samplesMap ? in.moments : m_noMoments.descriptor.imageView,
+                                          .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
   const VkWriteDescriptorSet  writes[] = {
       storageImage(kLightBinding, &lightInfo),       storageImage(kPictureBinding, &pictureInfo),
       storageImage(kDenoisedBinding, &denoisedInfo), sampledImage(kGlowBinding, &glow),
-      sampledImage(kStarBinding, &starImage),
+      sampledImage(kStarBinding, &starImage),        storageImage(kHdrBinding, &hdrInfo),
+      storageImage(kMomentsBinding, &momentsInfo),
   };
   const std::array<glm::vec3, 3> rows = developInputRows(look);
   const shaderio::DevelopPush    push{
@@ -243,7 +274,14 @@ void DevelopPass::record(VkCommandBuffer cmd, const Inputs& in) {
       .bloomStar      = star,
       .liftShadows    = lift,
       .holdHighlights = hold,
+      .view           = in.view,
+      .hdrPeak        = hdr ? in.hdrPeak : 0.0f,
+      .samples        = in.samples,
       .regions        = locally ? m_localExposure.regions() : uint64_t(0),
+      .guideSamples   = samplesMap ? in.guideSamples : 0u,
+      .maxSamples     = in.maxSamples,
+      .keepThreshold  = in.keepThreshold,
+      .pad            = 0.0f,
   };
   m_timer.begin(cmd);
   m_pipeline.dispatch(cmd, writes, &push, in.extent, kGroupSize);

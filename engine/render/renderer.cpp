@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <format>
 #include <mutex>
+#include <numeric>
 
 namespace fv::render {
 
@@ -116,6 +117,9 @@ float handoffShare(uint32_t samples, uint32_t end) {
 
 // A scene smaller than this (in scene units) has its ground's fade disk made for this size
 constexpr float kMinSceneRadius = 1e-3f;
+// The least exposure Display › Wire's lines are brightened against: an exposure of 0 shows them black,
+// as it shows the picture
+constexpr float kLeastWireExposure = 1e-6f;
 // Strand hair settling (its small step, shaderio::kSettleStep): how long it settles for, seconds of
 // its own time, by which its damping has brought a 60 cm strand held out level to rest
 // (strand_settle_test); and the steps a frame takes of it, out of sight until the last: about a
@@ -123,6 +127,12 @@ constexpr float kMinSceneRadius = 1e-3f;
 // fell, its BLASes refitted each frame, 7TEST's frames took ten times the settle's own GPU time.
 constexpr double   kSettleSeconds     = 4.0;
 constexpr uint32_t kSettleStepsAFrame = 64;
+// How long after a scene that settles its hair anew is drawn its settle starts, unless another comes
+// first: a drag's edits come faster (a dial's, a bone's, a figure moved), and each would settle its hair
+// again, the next edit's build waiting for the GPU behind a second of the settle's frames (7TEST's two
+// hairs take 60 ms of GPU a frame for 15 frames). Its hair is drawn as styled meanwhile, as it is while
+// it settles.
+constexpr auto kSettleAfter = std::chrono::milliseconds(300);
 // A settle's time, added up a frame's steps at a time, has run its kSettleSeconds within this many
 // seconds: its rounding, far below a step's
 constexpr double kSettleEndSlack = 1e-9;
@@ -219,6 +229,9 @@ std::string Renderer::init(Device& device) {
     return error;
   if(std::string error = m_profiler.init(device); !error.empty())
     return error;
+  if(std::string error = m_hdr.init(device); !error.empty())
+    return error;
+  m_pixelTimeSums.init(*m_alloc);
 
   // NGX takes 1.5 s to start: the first frames don't wait for it (startedRayReconstruction). It records
   // nothing and submits nothing, so it shares the device with them; so do the pipelines only its
@@ -243,18 +256,23 @@ std::string Renderer::init(Device& device) {
 void Renderer::deinit() {
   if(!m_device)
     return;
-  for(std::future<std::string>* starting : {&m_rrStarting, &m_stillStarting})
+  for(std::future<std::string>* starting : {&m_rrStarting, &m_stillStarting, &m_timeStarting})
     if(starting->valid())
       starting->wait();
   m_rrStarting    = {};
   m_stillStarting = {};
+  m_timeStarting  = {};
   m_rrStarted     = false;
   m_stillStarted  = false;
+  m_timeStarted   = false;
+  m_timeFailed    = false;
   m_device->waitIdle();
   m_selection.deinit();  // and the scenes its picks hold
   m_gizmo.deinit();
   m_scene.reset();
   m_retired.clear();
+  m_retiring.clear();
+  m_compaction.reset();
   m_sceneWait.reset();
   m_alloc->destroyImage(m_light);
   m_alloc->destroyImage(m_output);
@@ -270,6 +288,9 @@ void Renderer::deinit() {
   m_rr.deinit();
   m_pathTraceDlss.deinit();
   m_pathTraceStill.deinit();
+  m_pathTraceTime.deinit();
+  m_pixelTimeSums.deinit();
+  m_hdr.deinit();
   m_develop.deinit();
   m_strandSettle.deinit();
   m_timer.deinit();
@@ -281,18 +302,52 @@ void Renderer::deinit() {
 }
 
 void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame) {
+  const GpuScene::Change change = scene ? scene->change() : GpuScene::Change{};
+  if(scene && m_scene)
+    scene->takeSettleScratch(*m_scene);  // a settle still under way goes on in it
   if(m_scene)
     m_retired.push_back({.held = std::move(m_scene), .lastFrame = lastFrame});
   m_scene       = std::move(scene);
   m_sceneWait   = ready;
   m_sceneBounds = bounds;
   m_holding     = false;
-  // its strand hair is drawn as styled: it settles from there, if it settles at all
-  m_settledSeconds = 0.0;
-  m_settleOn       = m_settings.settleHair;
-  m_settleDone     = !m_settleOn || !m_scene || !m_scene->settles();
-  m_settleStarted  = std::chrono::steady_clock::now();
-  lightChanged(true);
+  // its strand hair is the last scene's and nothing it collides with moved: as far as it settled, still
+  // settling if it was. Otherwise it is drawn as styled from its first frame (put back so, where the last
+  // scene's settled: putBackHair), and settles from there once the edits pause, if it settles at all.
+  if(!change.settleKept) {
+    m_settledSeconds = 0.0;
+    m_settleOn       = m_settings.settleHair;
+    m_settleDone     = !m_settleOn || !m_scene || !m_scene->settles();
+    m_settleStarted  = std::chrono::steady_clock::now();
+    m_settleAsked    = m_settleStarted;
+    m_compaction.reset();  // what was to be compacted settles anew first
+    if(m_scene && m_scene->settles()) {
+      m_scene->setSettled(m_settleDone);
+      if(m_settleDone)
+        m_compaction.arm();  // drawn as styled: the settle's scratch goes once it is drawn
+    }
+  }
+  // the picture changed (nearly always): the still starts over and the network's history goes; a
+  // polish draws the same, traced faster, and the still goes on
+  if(!change.samePicture)
+    lightChanged(true);
+  else
+    m_selection.viewChanged();  // each pixel's prop traced against the new TLAS, the same
+}
+
+void Renderer::submitted(uint64_t signal) {
+  m_selection.submitted(signal);
+  m_pixelTimeSums.submitted(signal);
+  for(std::shared_ptr<void>& held : m_retiring)
+    m_retired.push_back({.held = std::move(held), .lastFrame = signal});
+  m_retiring.clear();
+  m_compaction.submitted(signal);
+}
+
+void Renderer::retireReplaced() {
+  if(m_scene)
+    if(std::shared_ptr<void> replaced = m_scene->takeReplaced())
+      m_retiring.push_back(std::move(replaced));
 }
 
 void Renderer::dropScene(uint64_t lastFrame, bool holdPicture) {
@@ -301,6 +356,7 @@ void Renderer::dropScene(uint64_t lastFrame, bool holdPicture) {
   m_scene.reset();
   m_holding    = holdPicture;
   m_settleDone = true;  // nothing settles without a scene: the next scene's starts anew
+  m_compaction.reset();
   if(!holdPicture)
     lightChanged(true);  // the empty stage, traced anew
 }
@@ -310,6 +366,11 @@ void Renderer::setStage(const scene::Stage& stage) {
   // it follows as it would a light moving: a drag of the sun or the environment would otherwise start
   // it over every frame (the old renderer's: lighting restarted the still, not the network)
   if(stage.surroundings != m_stage.surroundings || stage.view != m_stage.view)
+    lightChanged(false);
+  // but a mode whose rays take the exposure (Wire's lines, a check's background) traces it again, as the
+  // light moving would
+  else if(tracesExposure(displayDrawn())
+          && (stage.look.exposure != m_stage.look.exposure || stage.look.toneMap != m_stage.look.toneMap))
     lightChanged(false);
   m_stage = stage;
 }
@@ -388,8 +449,15 @@ void Renderer::setFraming(const scene::Framing& framing) {
 }
 
 void Renderer::releaseRetired(uint64_t completedFrame) {
+  m_compaction.completed(completedFrame);
   std::erase_if(m_retired, [&](const Retired& retired) { return retired.lastFrame <= completedFrame; });
   m_selection.poll(completedFrame);
+  // Display › Time's frames' sums: the next frames' colours are against their average
+  if(std::optional<PixelTimeReading> reading = m_pixelTimeSums.poll(completedFrame)) {
+    if(reading->scale() > 0.0f)
+      m_pixelTimeScale = reading->scale();
+    m_pixelTimeReading = std::move(reading);
+  }
 }
 
 void Renderer::recordSelection(VkCommandBuffer cmd) {
@@ -424,19 +492,52 @@ uint64_t Renderer::imagesToCome(VkExtent2D extent) const {
   // the still's denoiser's, as a still begins
   if(ngx && m_settings.stillDenoiser && (m_stillStarted || m_stillStarting.valid()) && !(m_stillStarted && m_still.madeAt(extent)))
     bytes += StillDenoiser::imageBytes(extent);
+  // the HDR display's pictures, once frames are HDR
+  if(m_hdrOutput && !(m_hdr.made() && sameSize(extent, m_imageExtent)))
+    bytes += uint64_t(HdrPass::kBytesPerPixel) * extent.width * extent.height;
   return bytes;
 }
 
 bool Renderer::settled() const {
-  if(m_settings.keepDrawing || !m_ready || !m_retired.empty() || !m_selection.idle())
+  // a settled hair's compaction waits on a frame too
+  if(m_settings.keepDrawing || !m_ready || !m_retired.empty() || !m_selection.idle() || m_compaction.pending())
     return false;
   if(m_holding)
     return true;  // the picture held is traced no further: only a setter (its look) changes it
-  if(m_samples < m_settings.stillSamples || m_handoff || !m_settleDone)
+  // Display › Time's pipeline made: a frame starts its still
+  if(m_timeStarting.valid() && m_timeStarting.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    return false;
+  if((m_samples < maxSamples() && !waiting()) || m_handoff || !m_settleDone)
     return false;
   if(m_stillGuided && m_still.denoisedSamples() < m_samples)
     return false;  // its last denoise is still to come
   return std::chrono::steady_clock::now() - m_lastChange >= kDlssHold;
+}
+
+void Renderer::idled() {
+  m_lastFrameBegan        = {};
+  const auto     count    = [this](Untraced why) { return m_untraced[size_t(why)]; };
+  const uint32_t untraced = std::accumulate(m_untraced.begin(), m_untraced.end(), 0u);
+  if(untraced > 0)
+    LOGI(
+        "Renderer: %u frames before the picture rested traced nothing: %u for its denoise to come, %u handing off, %u "
+        "holding the view, %u for the rest\n",
+        untraced, count(Untraced::Denoise), count(Untraced::Handoff), count(Untraced::Holding), count(Untraced::Rest));
+  m_untraced = {};
+}
+
+bool Renderer::waiting() const {
+  if(m_stillGuided || !stillDenoiserStarting())
+    return false;
+  // started on its thread since the last frame, where a frame takes it up
+  const auto ready = [](const std::future<std::string>& starting) {
+    return starting.valid() && starting.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+  };
+  if(takesUpDenoiserStart(m_rrStarted, ready(m_rrStarting), ready(m_stillStarting)))
+    return false;
+  const uint32_t cap = maxSamples();
+  const uint32_t end = stillEndFor(cap, true, kSamplesForStartingDenoiser);
+  return end < cap && m_samples >= end;
 }
 
 VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
@@ -449,8 +550,13 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   m_lastFrameBegan = began;
   if(m_settings.keepDrawing)
     lightChanged(false);  // as though the view moved this frame: the moving view's frames, to time them
+  m_hdrMade = false;
   if(!m_ready || !ensureImages(extent))
     return VK_NULL_HANDLE;
+  startedPixelTime();  // asked each frame, so the log says when it is
+  const DisplayMode mode = displayDrawn();
+  if(!showsLight(mode))
+    m_handoff = false;  // display values blend from nothing of the moving view's
 
   // the light is kept from frame to frame: the last frame's path tracer and develop must be done with
   // it (a new one has nothing to keep); the picture isn't: its last copy out must be done with it
@@ -479,28 +585,54 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_stillStarted)
     m_still.poll();
   m_profiler.poll();
+  // here, before anything this frame records into its timers: a timer read back after its slot is recorded
+  // again, before that is submitted, reads what the slot held before (the put back's and the settle's both
+  // time their ribbons and builds)
+  m_strandSettle.poll();
+  // a scene's TLAS is built the first frame it is drawn, before anything reads it: over BLASes built on the
+  // build thread, and its settling hair's as the frames before left it (or as put back here first)
+  if(hasScene() && m_scene->settles())
+    putBackHair(cmd);
+  if(hasScene() && !m_scene->tlasBuilt())
+    m_scene->recordTlasBuild(cmd);
   if(hasScene() && m_scene->settles()) {
     if(!m_settleDone || m_settings.settleHair != m_settleOn) {
       const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Settle);
       recordSettle(cmd);
     } else if(m_settleLog)
       recordSettle(cmd);  // done: it records no more, but reads its timers until the log can say what it took
+    // settled in a frame now done: its BLASes compacted, its scratch let go (the picture as it was); tried
+    // again the next frame while the sizes it asked for aren't in
+    if(m_compaction.due() && m_settleDone && m_scene->compactSettled(cmd))
+      m_compaction.done();
+    retireReplaced();
   }
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
   const bool moving     = std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
   const bool rrStarted  = startedRayReconstruction();  // asked each frame, so the log says when it is
+  // the moving view and the denoisers take light alone: display values are path traced as they are
+  const bool light = showsLight(mode);
   if(m_holding) {
     lightShare = m_lastLightShare;  // the scene is gone: what the last picture was developed from, again
-  } else if(moving && m_settings.rayReconstruction && rrStarted && !sameSize(extent, m_rrFailedAt)
+  } else if(moving && light && m_settings.rayReconstruction && rrStarted && !sameSize(extent, m_rrFailedAt)
             && ensureRayReconstruction(cmd, extent) && recordDlssFrame(cmd)) {
     lightShare = 0.0f;
   } else {
     m_lastFrameDlss = false;
-    prepareStill(cmd, extent, m_settings.stillDenoiser && rrStarted && startedStillDenoiser(), moving);
-    if(m_samples < m_settings.stillSamples) {
+    prepareStill(cmd, extent, light && m_settings.stillDenoiser && rrStarted && startedStillDenoiser(), moving);
+    const uint32_t before = m_samples;
+    if(m_samples < maxSamples()) {
       const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::StillSamples);
       recordSample(cmd, extent);
+    }
+    // a frame that traced nothing, and what drew it: for the log once the viewport rests (idled)
+    if(m_samples == before) {
+      const Untraced why = m_stillGuided && m_still.denoisedSamples() < m_samples ? Untraced::Denoise :
+                           m_handoff                                              ? Untraced::Handoff :
+                           moving                                                 ? Untraced::Holding :
+                                                                                    Untraced::Rest;
+      ++m_untraced[size_t(why)];
     }
     if(m_stillGuided) {
       const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::StillDenoise);
@@ -509,26 +641,37 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
     }
     if(m_handoff) {
       // into the denoised still from its first denoise, the moving view's last frame until then; or
-      // into the still as it is, more slowly
-      lightShare = !m_stillGuided                ? handoffShare(m_samples, kHandoffSamples) :
-                   m_still.denoisedSamples() > 0 ? handoffShare(m_samples, StillDenoiser::kHandoffSamples) :
+      // into the still as it is, more slowly; over no more samples than the still takes for now, so a
+      // short still's blend ends as it does
+      const uint32_t end = stillEndFor(maxSamples(), !m_stillGuided && stillDenoiserStarting(), kSamplesForStartingDenoiser);
+      lightShare = !m_stillGuided ? handoffShare(m_samples, handoffEndFor(kHandoffSamples, end)) :
+                   m_still.denoisedSamples() > 0 ? handoffShare(m_samples, handoffEndFor(StillDenoiser::kHandoffSamples, end)) :
                                                    0.0f;
-      m_handoff  = lightShare < 1.0f;
+      m_handoff = lightShare < 1.0f;
     }
   }
   m_lastLightShare = lightShare;
+  m_displayNote    = noteOf(moving);
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
   const VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
-  const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::Develop);
-  m_develop.record(cmd, {.light         = still,
-                         .picture       = m_output.descriptor.imageView,
-                         .denoised      = denoised,
-                         .lightShare    = lightShare,
-                         .extent        = extent,
-                         .look          = m_stage.look,
-                         .frameRect     = m_framing.rect(m_viewAspect),
-                         .blades        = m_stage.view.lens.blades,
-                         .bladeRotation = m_stage.view.lens.bladeRotationDeg * scene::kDegree});
+  // the picture for an HDR display too, where frames are HDR and its images can be made
+  m_hdrMade = m_hdrOutput && m_hdr.ensure(extent);
+  if(m_hdrMade)
+    m_hdr.begin(cmd);
+  const auto          timed = m_profiler.scope(cmd, FrameProfiler::Section::Develop);
+  DevelopPass::Inputs develop{.light         = still,
+                              .picture       = m_output.descriptor.imageView,
+                              .denoised      = denoised,
+                              .lightShare    = lightShare,
+                              .extent        = extent,
+                              .look          = m_stage.look,
+                              .frameRect     = m_framing.rect(m_viewAspect),
+                              .blades        = m_stage.view.lens.blades,
+                              .bladeRotation = m_stage.view.lens.bladeRotationDeg * scene::kDegree,
+                              .hdr           = m_hdrMade ? m_hdr.view() : VK_NULL_HANDLE,
+                              .hdrPeak       = m_hdrMade ? m_hdrOutput->levels.peak() : 0.0f};
+  displayInputs(develop);
+  m_develop.record(cmd, develop);
   nvvk::cmdImageMemoryBarrier(cmd, {.image         = m_output.image,
                                     .oldLayout     = VK_IMAGE_LAYOUT_GENERAL,
                                     .newLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -536,6 +679,8 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                                     .dstStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                     .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                                     .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT});
+  if(m_hdrMade)
+    m_hdr.keep(cmd, m_output.image, extent);  // before the overlays draw over the picture
   // what a capture of the picture reads (developed): the images the develop pass read above
   const nvvk::Image& stillImage = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.outputImage() : m_light;
   m_developed = {.picture    = {m_output.image, m_output.format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
@@ -546,15 +691,15 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                  .frameRect  = m_framing.rect(m_viewAspect),
                  .extent     = extent,
                  .samples    = m_samples,
-                 .maxSamples = m_settings.stillSamples};
+                 .maxSamples = maxSamples(),
+                 .flat       = !showsLight(mode)};
   return m_output.image;
 }
 
 void Renderer::recordSettle(VkCommandBuffer cmd) {
   if(!hasScene() || !m_scene->settles())
     return;
-  m_strandSettle.poll();
-  // the last settle's times, once the GPU's are read back
+  // the last settle's times, once the GPU's are read back (record() polls them)
   if(m_settleLog && m_strandSettle.drawnTimed()) {
     m_settleLog = false;
     LOGI("Renderer: %u strands settled in %.1f s, %u frames; on the GPU, %s\n", m_scene->stats().settlingStrands,
@@ -567,10 +712,15 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
     m_settledSeconds = 0.0;
     m_settleDone     = false;
     m_settleStarted  = std::chrono::steady_clock::now();
+    m_compaction.reset();  // what was to be compacted is built again first
   } else if(m_settleDone)
     return;
   const bool fresh = m_settledSeconds == 0.0;
+  // a settle anew waits for the edits to pause (one turned off goes back as drawn at once)
+  if(fresh && on && std::chrono::steady_clock::now() - m_settleAsked < kSettleAfter)
+    return;
   if(fresh) {
+    m_settleStarted = std::chrono::steady_clock::now();
     m_strandSettle.resetTimes();
     m_settleFrames = 0;
   }
@@ -579,6 +729,9 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
   if(!on) {
     m_strandSettle.record(cmd, *m_scene, 0, 0.0f, ground, true, true);
     m_settleDone = true;
+    m_scene->setSettled(true);
+    m_scene->setDrawnStyled(true);
+    m_compaction.arm();
     lightChanged(false);
     return;
   }
@@ -588,18 +741,33 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
   const auto steps = uint32_t(std::clamp(std::ceil(left / double(shaderio::kSettleStep)), 1.0, double(kSettleStepsAFrame)));
   m_settledSeconds += double(steps) * double(shaderio::kSettleStep);
   m_settleDone = m_settledSeconds >= kSettleSeconds - kSettleEndSlack;
+  if(fresh)
+    m_scene->setSettled(false);  // the next scene built on it makes room for its builds
   m_strandSettle.record(cmd, *m_scene, steps, shaderio::kSettleStep, ground, fresh, m_settleDone);
   // the view as drawn is about to change: the moving view's frames, not samples of a still it drops
   lightChanged(false);
   if(m_settleDone) {
     m_settleSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_settleStarted).count();
     m_settleLog     = true;
+    m_scene->setSettled(true);
+    m_scene->setDrawnStyled(false);
+    m_compaction.arm();  // once this frame is done
   }
 }
 
+void Renderer::putBackHair(VkCommandBuffer cmd) {
+  // a settle anew to come (waiting for the edits to pause, or starting): the hair shows as styled meanwhile
+  const bool anew = !m_settleDone && m_settledSeconds == 0.0;
+  if(m_scene->settleBuilt() && !(anew && !m_scene->drawnStyled()))
+    return;
+  m_strandSettle.record(cmd, *m_scene, 0, 0.0f, shaderio::kNoGround, true, true);
+  m_scene->setDrawnStyled(true);
+  lightChanged(false);  // as the settle's last frame draws it
+}
+
 void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
-  const uint32_t cap = m_settings.stillSamples;
-  const uint32_t end = !m_stillGuided && stillDenoiserStarting() ? cap - std::min(kSamplesForStartingDenoiser, cap / 2) : cap;
+  const uint32_t cap = maxSamples();
+  const uint32_t end = stillEndFor(cap, !m_stillGuided && stillDenoiserStarting(), kSamplesForStartingDenoiser);
   if(m_samples >= end)
     return;
   if(m_samples == 0) {
@@ -613,9 +781,14 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
   const uint32_t samples  = m_pace.samples(sampleMs, end - m_samples);
   m_mostFrameSamples      = std::max(m_mostFrameSamples, samples);
 
-  writeFrameData(cmd, pathFrame(extent, glm::vec2(0.0f)));
+  // Display › Time's sums of this frame's samples, where it draws
+  shaderio::PathFrame frame = pathFrame(extent, glm::vec2(0.0f));
+  const bool          timed = displayDrawn() == DisplayMode::Time;
+  if(timed)
+    frame.pixelTimes = m_pixelTimeSums.begin(cmd);
+  writeFrameData(cmd, frame);
   const StillDenoiser::Guides guides = m_stillGuided ? m_still.guides() : StillDenoiser::Guides{};
-  const PathTracePass&        pass   = m_stillGuided ? m_pathTraceStill : m_pathTrace;
+  const PathTracePass&        pass   = stillPass();
   PathTracePass::Inputs       in{.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
                                  .light            = m_light.descriptor.imageView,
                                  .environment      = environmentMap().descriptor(),
@@ -642,6 +815,8 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
     ++m_samples;
   }
   m_timer.end(cmd, samples);
+  if(timed)
+    m_pixelTimeSums.end(cmd);
 
   if(m_samples == cap)
     LOGI(
@@ -666,7 +841,7 @@ void Renderer::prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, 
     return;  // its guides go on with the still
   // a new still, or the denoiser come up midway: its guides begin, the light goes on; a finished
   // still adds no samples they could begin with
-  if(m_samples >= m_settings.stillSamples || !m_still.ensure(cmd, m_rr, extent)) {
+  if(m_samples >= maxSamples() || !m_still.ensure(cmd, m_rr, extent)) {
     m_stillGuided = false;  // a failure is said in the log: the still is shown as it is at this size
     return;
   }
@@ -689,7 +864,7 @@ StillDenoiser::Still Renderer::stillOf(VkExtent2D extent) const {
 bool Renderer::stillDenoiserStarting() const {
   const bool rrStarting    = !m_rrStarted && m_rrStarting.valid();
   const bool stillStarting = !m_stillStarted && m_stillStarting.valid();
-  return m_settings.stillDenoiser && (rrStarting || (m_rrStarted && stillStarting));  // without NGX it never starts
+  return denoiserMayStart(m_settings.stillDenoiser, showsLight(displayDrawn()), rrStarting, m_rrStarted, stillStarting);
 }
 
 bool Renderer::startedStillDenoiser() {
@@ -883,6 +1058,7 @@ bool Renderer::ensureImages(VkExtent2D extent) {
   vkQueueWaitIdle(m_device->queue().queue);  // earlier frames may still read the old ones
   m_alloc->destroyImage(m_light);
   m_alloc->destroyImage(m_output);
+  m_hdr.release();  // made again at the new size by the next frame that is HDR
   m_imageExtent = {};
 
   VkResult r = makeImage(*m_alloc, m_light, kLightFormat, kLightUsage, extent);
@@ -969,6 +1145,13 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .emitters         = hasScene ? m_scene->emitters() : 0,
       .instanceEmitters = hasScene ? m_scene->instanceEmitters() : 0,
       .lightProfiles    = hasScene ? m_scene->lightProfiles() : 0,
+      // View › Display: Wire's red as bright before the tone map at any exposure
+      .display        = pathView(displayDrawn()),
+      .pixelTimeScale = m_pixelTimeScale,
+      .pixelTimes     = 0,  // recordSample's, on a frame of Time's still
+      .pixelTimeSlots = PixelTimeSums::kSlots,
+      .wireScale      = 1.0f / std::max(m_stage.look.toneMapExposure(), kLeastWireExposure),
+      .flatExposure   = m_stage.look.exposure,
   };
 }
 

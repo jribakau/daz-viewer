@@ -29,7 +29,7 @@ struct Luminance {
 
 // A luminance `stops` from mid grey
 float level(float stops) {
-  return kLocalExposureMidGrey * std::exp2(stops);
+  return kMidGrey * std::exp2(stops);
 }
 
 // Each pixel's gain in stops at exposure 1, as localExposureSplat, localExposureBlur and the develop

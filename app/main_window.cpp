@@ -1,5 +1,6 @@
 #include "app/main_window.hpp"
 
+#include "app/display_menu.hpp"
 #include "app/folders.hpp"
 #include "app/image_saver.hpp"
 #include "app/library_dock.hpp"
@@ -166,7 +167,9 @@ MainWindow::MainWindow(render::Device& device)
     return m_viewport->height() > 0 ? float(m_viewport->width()) / float(m_viewport->height()) : 1.0f;
   });
   m_overlays      = new ViewportOverlays(*this, *m_viewport, *m_session, device);
-  m_turntable     = new Turntable(*this, *m_session, m_viewport->viewport());
+  m_displayMenu =
+      new DisplayMenu(*this, *m_viewport, *m_session, device, *m_overlays, [this] { return m_renderPanel->settings(); });
+  m_turntable = new Turntable(*this, *m_session, m_viewport->viewport());
   buildMenus();
   documentChanged();
 
@@ -231,6 +234,7 @@ void MainWindow::buildMenus() {
   QMenu* view = menuBar()->addMenu(tr("&View"));
   view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_session->frameScene(); });
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
+  m_displayMenu->addToMenu(view);
   m_overlays->addToMenu(view);
   view->addSeparator();
   QAction* sidebar = m_sidebar->toggleViewAction();
@@ -455,6 +459,7 @@ void MainWindow::showUnattended() {
   m_modelExporter->setUnattended(true);
   m_turntable->setUnattended(true);
   m_overlays->setUnattended(true);
+  m_displayMenu->setUnattended(true);
   // the defaults, and the whole window the view's: a run's numbers don't hang on the last one's choices
   m_renderPanel->useDefaults();
   m_sidebar->hide();
@@ -604,6 +609,8 @@ void MainWindow::updateStatus() {
     frameText = tr("%1 · minimised").arg(gpu);
   else if(stats.idle)  // the picture is finished: nothing is drawn until something changes it
     frameText = tr("%1 · %2 × %3 · finished").arg(gpu).arg(stats.width).arg(stats.height);
+  else if(stats.waiting)  // no frame until the still's denoiser has started
+    frameText = tr("%1 · %2 × %3 · waiting for the denoiser").arg(gpu).arg(stats.width).arg(stats.height);
   else if(stats.sinceFrameMs > kBusyAfterMs)
     frameText =
         tr("%1 · %2 × %3 · render thread busy for %4 s").arg(gpu).arg(stats.width).arg(stats.height).arg(stats.sinceFrameMs / 1000.0, 0, 'f', 1);

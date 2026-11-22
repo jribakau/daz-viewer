@@ -24,6 +24,7 @@ class Session;
 namespace fv::app {
 
 class CameraPanel;
+class DisplayMenu;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
@@ -61,12 +62,16 @@ public:
   void showUnattended();
   /// File › Save Image's: what saves the picture the viewport shows
   ImageSaver& imageSaver() { return *m_imageSaver; }
+  /// The document and what draws it (a smoke run's steps drive it)
+  session::Session& session() { return *m_session; }
   /// File › Export glTF's: what writes the scene, or the selection, as a .glb
   ModelExporter& modelExporter() { return *m_modelExporter; }
   /// File › Save Turntable's: what saves the view turned about its target, a frame at a time
   Turntable& turntable() { return *m_turntable; }
   /// The viewport's overlays: the stats, the axis gizmo, the pixel readout (View menu)
   ViewportOverlays& overlays() { return *m_overlays; }
+  /// View › Display: how the viewport draws the scene, and its legend
+  DisplayMenu& displayMenu() { return *m_displayMenu; }
   /// Once the scene opened is drawn, exports it whole to `path` (File › Export glTF): an unattended
   /// run's (--export-glb); the log says what came of it
   void exportWhenDrawn(const QString& path);
@@ -146,6 +151,7 @@ private:
   ImageSaver*                                  m_imageSaver    = nullptr;  // a child: File › Save Image
   ModelExporter*                               m_modelExporter = nullptr;  // a child: File › Export glTF
   ViewportOverlays*                            m_overlays      = nullptr;  // a child: the stats, the gizmo, the readout
+  DisplayMenu*                                 m_displayMenu   = nullptr;  // a child: View › Display
   Turntable*                                   m_turntable     = nullptr;  // a child: File › Save Turntable
   bool                                         m_unattended    = false;
   bool                                         m_reportedFailure = false;  // the viewport's failure() has been shown

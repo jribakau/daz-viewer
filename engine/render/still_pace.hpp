@@ -71,4 +71,35 @@ private:
   size_t                         m_count = 0;  // gaps written, up to kGapFrames
 };
 
+/// The samples a still stops at for now (Renderer::recordSample): `cap`, but `keepBack` short of it while
+/// its denoiser is starting (NGX takes 1.5 s from launch), or half of a still of fewer than twice those,
+/// so one done sooner keeps samples its denoiser's guides can begin with. A still there waits for the
+/// denoiser without drawing (Renderer::waiting): another frame would draw the same picture.
+inline uint32_t stillEndFor(uint32_t cap, bool denoiserStarting, uint32_t keepBack) {
+  return denoiserStarting ? cap - std::min(keepBack, cap / 2) : cap;
+}
+
+/// Whether a still's denoiser may yet start and denoise it, so the still keeps samples back for it
+/// (stillEndFor): it is `on`, the still is of light (`light`: not display values, which it never
+/// denoises) and NGX is starting (`rrStarting`), or has started (`rrStarted`) with the denoiser's own
+/// pipelines starting (`stillStarting`); without NGX it never starts
+inline bool denoiserMayStart(bool on, bool light, bool rrStarting, bool rrStarted, bool stillStarting) {
+  return on && light && (rrStarting || (rrStarted && stillStarting));
+}
+
+/// Whether the next frame takes up the still denoiser's start, so a still waiting for it (stillEndFor)
+/// draws again: NGX's start come in (`rrReady`, taken up each frame), or the denoiser's own pipelines
+/// (`stillReady`) once NGX has started (`rrStarted`); those come in long before NGX's 1.5 s, and are
+/// taken up only after it, so until then another frame would draw the same picture
+inline bool takesUpDenoiserStart(bool rrStarted, bool rrReady, bool stillReady) {
+  return rrReady || (rrStarted && stillReady);
+}
+
+/// The samples over which a still's picture blends from the moving view's last frame into its own:
+/// `handoff`, or as many as the still takes for now (`end`, stillEndFor) where those are fewer, so a short
+/// still's blend is done as it is, and the frames stop
+inline uint32_t handoffEndFor(uint32_t handoff, uint32_t end) {
+  return std::max(1u, std::min(handoff, end));
+}
+
 }  // namespace fv::render

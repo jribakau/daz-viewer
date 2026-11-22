@@ -4,6 +4,9 @@ qt_add_executable(figure_viewer WIN32
   main.cpp
   click.hpp
   controls.cpp controls.hpp
+  display_legend.cpp display_legend.hpp
+  display_menu.cpp display_menu.hpp
+  drag_steps.cpp drag_steps.hpp
   folders.cpp folders.hpp
   image_saver.cpp image_saver.hpp
   library_cards.cpp library_cards.hpp
@@ -48,9 +51,9 @@ add_custom_command(TARGET figure_viewer POST_BUILD
 
 # The app's widgets, never shown: Qt's DLLs are those put beside figure_viewer, in the same folder
 fv_test(app
-  SOURCES tests/click_test.cpp tests/controls_test.cpp tests/library_images_test.cpp tests/light_presets_test.cpp tests/material_values_test.cpp
+  SOURCES tests/click_test.cpp tests/controls_test.cpp tests/display_legend_test.cpp tests/library_images_test.cpp tests/light_presets_test.cpp tests/material_values_test.cpp
     tests/model_exporter_test.cpp tests/morph_list_test.cpp tests/pose_bones_test.cpp tests/pose_list_test.cpp tests/readout_text_test.cpp
-    click.hpp controls.cpp controls.hpp
+    click.hpp controls.cpp controls.hpp display_legend.cpp display_legend.hpp
     folders.cpp folders.hpp library_images.cpp library_images.hpp light_presets.cpp light_presets.hpp material_values.cpp material_values.hpp
     model_exporter.cpp model_exporter.hpp morph_list.cpp morph_list.hpp pose_bones.cpp pose_bones.hpp pose_list.cpp pose_list.hpp
     readout_text.cpp readout_text.hpp

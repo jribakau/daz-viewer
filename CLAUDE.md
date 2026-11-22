@@ -76,11 +76,41 @@ The document (`engine/doc`) is its stage and a version of its scene: every prop 
 a group, one hidden or unreadable too; a hidden one is read once it is shown), each placed in its parent. A
 version is never changed: an edit (`Session::setPlacement`, `setShown`) makes a new one sharing the models,
 and undo and redo move between versions (`doc::History`; quick edits of a kind merge into one step). The
-stage is saved but isn't an undo step. The newest version is drawn whole, one at a time (flattened, then a
-new `GpuScene`); edits made meanwhile coalesce into the next draw. A save (`io::writeSceneFile`) writes over
+stage is saved but isn't an undo step. The newest version is drawn one at a time, sharing with the one drawn
+what didn't change (below); edits made meanwhile coalesce into the next draw. A save (`io::writeSceneFile`) writes over
 the JSON the file was read as, so what the app doesn't read is kept, and writes only what changed since it
 was read: a field of the look is a line in `writeLook`, beside `readLook`. The Scene tab (`app/scene_panel.*`)
 lists and places props; File › Save, Save As and Edit › Undo, Redo are the main window's.
+
+A draw makes only what changed, end to end. The session flattens a version on a draw worker of its own
+(`m_drawer`, not the loader; `session/session_draw.*`, `detail::DrawCache`), each prop by `scene::flattenProp`
+(`scene/flat_prop.*`) sharing with its last flatten: a prop as it was is placed anew, and a figure's vertex set is
+made again only where its model's set (the `SharedItems` object a reshape kept) or the joints that move it changed
+(`skinning.*`, posed on the pool's threads). Skinned sets are posed in the prop's own space and placed by its
+transform (`FlattenOptions::skinInPlace`), so a move moves no vertex (settling hair stays posed in the world); a set
+drawn as it is is its model's own object. `RenderScene::vertices` (`SharedItems`) and `Part::indices` (`SharedVector`)
+are shared objects, which the GPU knows a set and its triangles by, and each set's bounds are kept
+(`scene::BoundsCache`). On the GPU a version is a `GpuScene` planned on the one built last (`SceneBuilder::m_previous`,
+its scene kept for a polish) and sharing with it by those objects: vertex sets (`Geometry`, a buffer of what moves and
+a `Still` one of texture coordinates and triangles, shared by a set posed again), BLASes (each prop's own and each
+posed set's own: `layOutBlases`), images (each version's texture set over shared images), and settling hair
+(`GpuScene::Settle`, kept settled unless it, its parts' opacity or what it collides with changed: `Change::settleKept`).
+A BLAS an edit changed is built to be refitted and refitted from then on (`movedFar` builds it again, `blasMakeOf`), and a
+polish (`SceneBuilder::polish`, `Viewport::kPolishDelay` after the last edit, on the render thread where the GPU has no
+upload queue) builds those again compacted and still refittable (the old renderer's blasCompactDeforming), so a later
+drag refits from its first step, drawing the same picture (`Change::samePicture`: the still goes on). The tables are each
+version's; its TLAS is built by the first frame that draws it (`GpuScene::recordTlasBuild`), so nothing a frame reads is
+written by the build thread; what the build thread counts of what the render thread moves is atomic
+(`Settle::blasBytes`, `m_settleScratchBytes`). A settle anew shows the hair as styled from its first frame
+(`Renderer::putBackHair`), and a new settle over vertex sets a version before has (whose ribbons the frames write) has
+its BLASes built by that frame, not the build thread (`GpuScene::settleBuilt`). The memory check counts what an
+update makes (`need`) and frees only what it doesn't share (`markShared`); one that doesn't fit beside the scenes held
+lets go of what the props hidden kept, then is built whole. What a hidden prop drew (`RenderScene::hidden`, from the
+draw's kept flatten) is kept by the builder (`GpuScene::Hidden`: vertex sets, BLASes, images), so showing it again
+shares them. Settled hair's BLASes are compacted and its scratch let go once its last frame is done (`compactSettled`,
+`render/after_frame.hpp`, tried again while the sizes aren't in), made again by what settles it anew.
+`--drag-steps n` drags a dial, a bone, the bone again once its polish is due, a material value and the figure, then
+hides and shows it, each step waiting for the last to be drawn, and logs how soon each was drawn (`app/drag_steps.*`).
 
 The Library (`app/library_dock.*`, a dock of its own beside the viewport, View › Library) browses the content library by
 product or by file, by kind and by search, from `library::buildIndex` (`engine/library/*`): each content folder listed a
@@ -188,6 +218,39 @@ the outline on the world's floor (`selection.slang`'s grid and gridOpen, `shader
 10 cm to 1 km, the Y axis upright; none over a picture held while a scene builds, which has no scene to hide it
 behind; the Pose tab's gizmo is drawn after it), off in a smoke run unless `--grid` asks. `--stats`, `--grid` and `--readout u,v`
 show them in a smoke run and log what they say.
+
+View › Display (`app/display_menu.*`; `render::DisplayMode`, `render/display_mode.*`) draws the old Display menu's modes, kept
+in the settings: Clay (one material on every surface a ray meets; an emitter lights it as it lights the picture, but
+the camera sees it as clay), Wire (the camera's triangles' edges mixed into the light, red at any exposure:
+`PathFrame::wireScale`, and into the guides' albedo so a denoiser keeps them), Exposure (the develop pass's false
+colour), and the views that check the scene (Normals, Material, Object, Density, Facing, Time), whose camera hit is a
+colour (`shaders/display_modes.h`, the old renderer's debug colours, C++ and Slang) that the develop pass shows as it is
+(`kDevelopFlat`): no moving network or denoiser, a still of `kFlatStillSamples`, a linear capture taking them unexposed;
+where the ray misses, the background as the picture shows it, through the look's exposure and Neutral's curve
+(`PathFrame::flatExposure`). A mode whose rays take the exposure is traced again for a new one (`tracesExposure`).
+Object's colour is a prop's node's (`GpuPart::node`, `entryNodes`). Time is a fourth path tracer
+variant (`path_trace_time.slang`, made on a thread the first time it is asked for, and again when asked for after it
+failed, on a GPU with VK_KHR_shader_clock's device clock: `Device::shaderClock`): each pixel's sample timed against the
+last frame's average, summed by what its camera ray met into a ring of host-visible buffers read back without waiting
+(`render/pixel_times.*`), the legend's breakdown by prop. Samples maps how many samples each pixel needs before its noise
+settles under Keep detail's threshold, from the still denoiser's moments (there is no adaptive stop to map). A saved
+image shows the mode, as the old app's did; the legend (its content `app/display_legend.*`) is an overlay panel in the
+viewport's corner, never saved, that names every mode but Shaded, says on hover what each part stands for, folds to its
+title at a click (kept in the settings) and goes above the stats panel where the two would meet; why Time or Samples
+isn't drawn as it says (being made, failed, no still denoiser running) it reads from `Viewport::Stats::displayNote`
+(`displayNoteOf`). The stats overlay names the mode too. Mid grey is one value for the shaders and the scene
+(`shaders/mid_grey.h`, `scene::kMidGrey`), and Khronos PBR Neutral one curve for SDR and HDR (`hdr_output.h`'s
+`hdrNeutral`, display.h.slang's `tonemapNeutral` at a peak of 1). HDR display
+output (Render tab › Display › HDR, on by default as the old app's, and set ahead of a display in HDR as on one; the old
+renderer's HdrOutput): on a display Windows shows in HDR
+(`render/display_hdr.*`: DXGI's output, the display configuration's SDR white level; looked at once a second), the
+swapchain is made scRGB or HDR10 (`Viewport::checkDisplay`, VK_EXT_swapchain_colorspace), the develop pass writes the
+picture a second time with its highlights raised toward the peak (`shaders/hdr_output.h`'s gain), and `render/hdr_pass.*`
+puts what the overlays drew at paper white and encodes the signal (PQ for HDR10); saved images stay SDR. A still that
+waits for its denoiser to start draws nothing meanwhile (`Renderer::waiting`, `Stats::waiting`; `takesUpDenoiserStart`:
+the denoiser's pipelines come in long before NGX), one of display values keeps nothing back for it (`denoiserMayStart`),
+and a hand-off longer than the still ends with it (`handoffEndFor`); the log says how many frames before a rest traced
+nothing, and why. `--display mode` draws a smoke run in a mode and logs its legend.
 
 ## Conventions for `engine/` and `app/`
 

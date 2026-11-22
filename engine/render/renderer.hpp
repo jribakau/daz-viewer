@@ -1,11 +1,15 @@
 #pragma once
 
+#include "engine/render/after_frame.hpp"
 #include "engine/render/develop_pass.hpp"
+#include "engine/render/display_mode.hpp"
 #include "engine/render/environment.hpp"
 #include "engine/render/frame_profiler.hpp"
 #include "engine/render/gpu_scene.hpp"
 #include "engine/render/gpu_timer.hpp"
+#include "engine/render/hdr_pass.hpp"
 #include "engine/render/path_trace_pass.hpp"
+#include "engine/render/pixel_times.hpp"
 #include "engine/render/ray_reconstruction.hpp"
 #include "engine/render/readback.hpp"
 #include "engine/render/render_settings.hpp"
@@ -64,9 +68,11 @@ public:
   [[nodiscard]] std::string init(Device& device);
   void                      deinit();
 
-  /// Draws `scene` from the next frame on, in place of the last one, its ground under `bounds`. The
-  /// next submission waits for `ready` first (takeSceneWait). The last scene is kept until no frame in
-  /// flight reads it: frames up to `lastFrame`, the frame timeline's value last submitted.
+  /// Draws `scene` from the next frame on, in place of the last one, its ground under `bounds`: its TLAS
+  /// built first, in that frame. The next submission waits for `ready` first (takeSceneWait). The last
+  /// scene is kept until no frame in flight reads it: frames up to `lastFrame`, the frame timeline's value
+  /// last submitted. What its change from the last says still holds is kept (GpuScene::Change): the still
+  /// where it draws the same picture, the settled hair where it and what it collides with stayed.
   void setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bounds, const VkSemaphoreSubmitInfo& ready, uint64_t lastFrame);
   /// Lets go of the scene drawn, which is freed once no frame in flight reads it (frames up to
   /// `lastFrame`, as setScene's): a scene about to be built needs its memory. With `holdPicture` the
@@ -97,14 +103,20 @@ public:
   uint32_t samples() const { return m_samples; }
   /// Whether another frame would draw the picture as the last one did: the still has every sample it
   /// takes and its last denoise, nothing settles or hands off, the view stands, and nothing waits on a
-  /// frame (a pick, a scene or image to free); a picture held (dropScene) is, as nothing traces it.
-  /// Until something changes it (a setter), the viewport needn't draw.
+  /// frame (a pick, a scene or image to free); a picture held (dropScene) is, as nothing traces it; and
+  /// one that waits for its denoiser to start (waiting()). Until something changes it (a setter), the
+  /// viewport needn't draw.
   bool settled() const;
+  /// Whether the still is settled only for now: it has every sample it takes before its denoiser starts
+  /// (NGX's 1.5 s from launch), which hasn't yet, and draws on once it has, as nothing else changes it.
+  /// A frame before then would draw the picture as the last one did (the old renderer drew them flat out).
+  bool waiting() const;
   /// Whether the picture is the last scene's, held while a build waits for its memory (dropScene): not
   /// traced, so neither the view's still nor its scene's, whatever the view does meanwhile
   bool holding() const { return m_holding; }
-  /// The viewport stopped drawing a settled picture: the gap until the next frame isn't the display's
-  void idled() { m_lastFrameBegan = {}; }
+  /// The viewport stopped drawing a settled picture: the gap until the next frame isn't the display's.
+  /// The log says how many frames before it traced nothing, and why they were drawn.
+  void idled();
   /// What the images the frames make only once they use them would take for a picture `extent`'s size
   /// that aren't made yet, bytes: Ray Reconstruction's for the moving view (from the picture's size, the
   /// most it takes) and the still denoiser's, for those turned on and NGX has or may yet have. What a
@@ -112,7 +124,30 @@ public:
   /// isn't known, and kBuildHeadroom keeps room for it.
   uint64_t imagesToCome(VkExtent2D extent) const;
   /// The samples the still stops at
-  uint32_t maxSamples() const { return m_settings.stillSamples; }
+  uint32_t maxSamples() const { return stillSamplesIn(displayDrawn(), m_settings.stillSamples); }
+
+  /// Draws as View › Display's `mode` says from the next frame on (DisplayMode): a mode whose rays draw
+  /// other than the last's starts the still over, one that only develops it otherwise doesn't. Time's
+  /// pipeline is made on a thread of its own the first time it is asked for, the picture shaded meanwhile.
+  void setDisplay(DisplayMode mode);
+  /// The mode the frames draw: the one set, but Shaded while Time's pipeline is being made, or where it
+  /// can't be (a GPU without the device's clock)
+  DisplayMode displayDrawn() const;
+  /// Whether `mode` can be drawn on this GPU: Time takes the device's clock (Device::shaderClock)
+  bool canDisplay(DisplayMode mode) const;
+  /// What keeps the mode set from being drawn as it says, as the last frame recorded found it: Time's
+  /// pipeline being made or failed, Samples' map not drawn and why
+  DisplayNote displayNote() const { return m_displayNote; }
+  /// Display › Time's newest reading, once: the breakdown of a frame's time by what its pixels met; none new
+  std::optional<PixelTimeReading> takePixelTimes() { return std::exchange(m_pixelTimeReading, std::nullopt); }
+  /// Writes the picture for an HDR display as `output` says from the next frame on; none: SDR alone
+  void setHdrOutput(std::optional<HdrOutput> output);
+  /// After recordSelection: what the swapchain is given, the picture's size in
+  /// VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL with its writes visible to transfers: the HDR picture where frames
+  /// are HDR and this frame made it (hdrShown()), else the picture record() returned
+  [[nodiscard]] VkImage recordOutput(VkCommandBuffer cmd);
+  /// Whether the last recordOutput() gave the HDR picture
+  bool hdrShown() const { return m_hdrShown; }
   /// How long the GPU took over a sample of the path tracer's last frame read back (its last DLSS
   /// frame, when the frame was one), ms; 0 before one
   double traceMs() const { return m_lastFrameDlss ? m_dlssTimer.lastMs() : m_timer.lastMs(); }
@@ -145,8 +180,9 @@ public:
   /// picture record() returned, which it leaves as record() did: after the caller has copied what a
   /// capture takes of the picture, so a saved picture has none of them
   void recordSelection(VkCommandBuffer cmd);
-  /// The frame recorded last is submitted, done when the frame timeline reaches `signal`: its picks'
-  void submitted(uint64_t signal) { m_selection.submitted(signal); }
+  /// The frame recorded last is submitted, done when the frame timeline reaches `signal`: its picks', and
+  /// what it replaced (the settled hair's BLASes compacted) is freed once it is done
+  void submitted(uint64_t signal);
   /// What each stretch of a frame takes (the stats overlay's): the caller begins and ends each frame
   /// round what it records, the renderer times its passes inside
   FrameProfiler&       profiler() { return m_profiler; }
@@ -162,15 +198,22 @@ private:
   void recordSample(VkCommandBuffer cmd, VkExtent2D extent);
   /// Settles the scene's strand hair by a frame's share of its steps, out of sight, while it settles,
   /// and draws it where it came to rest on the last; puts it back as drawn when the settings turn
-  /// settling off, and settles it anew when on. The light changes as it is drawn.
+  /// settling off, and settles it anew when on. The light changes as it is drawn. Once the frame that
+  /// drew it is done, its BLASes are compacted and its scratch let go (GpuScene::compactSettled).
   void recordSettle(VkCommandBuffer cmd);
+  /// Puts the scene's settling hair back as styled, its BLASes built over it, before the frame's first TLAS
+  /// build reads them: where the build left them to the first frame that draws it (GpuScene::settleBuilt),
+  /// or where it shows as it settled while a settle anew waits (kSettleAfter) for the edits to pause
+  void putBackHair(VkCommandBuffer cmd);
+  /// What the scene replaced as it was recorded (GpuScene::takeReplaced), freed once this frame is done
+  void retireReplaced();
   /// Whether NGX has started (on its thread, since init): said in the log the frame it's known
   bool startedRayReconstruction();
   /// Whether the still denoiser's pipelines have been made (on their thread, since init): said in the
   /// log the frame it's known
   bool startedStillDenoiser();
   /// Whether the still's denoiser is on and hasn't started yet, NGX or its pipelines, as far as this
-  /// frame knows: it may yet denoise this still
+  /// frame knows: it may yet denoise this still (never one of display values, View › Display's checks)
   bool stillDenoiserStarting() const;
   /// Decides whether this frame's sample of the still carries the still denoiser's guides (`ready`:
   /// it can run), making its images when they aren't. None while the view `moving`: the still starts
@@ -192,6 +235,18 @@ private:
   void writeFrameData(VkCommandBuffer cmd, const shaderio::PathFrame& frame);
   /// What the path tracer reads this frame, at `extent`, its rays `jitter`ed in a DLSS frame
   shaderio::PathFrame pathFrame(VkExtent2D extent, glm::vec2 jitter) const;
+  /// Whether Display › Time's pipeline has been made (on its thread, since setDisplay asked): said in the
+  /// log the frame it's known
+  bool startedPixelTime();
+  /// The path tracer the still's samples go through in the mode drawn
+  const PathTracePass& stillPass() const;
+  /// The develop pass's light and view for the mode drawn: the Samples map's moments, where they are
+  void displayInputs(DevelopPass::Inputs& in) const;
+  /// Whether this frame's develop pass draws Display › Samples' map: a still whose denoiser takes its
+  /// moments, not the moving view's frame
+  bool samplesMapped() const;
+  /// The note on the mode set for this frame, the view `moving` or not (displayNoteOf)
+  DisplayNote noteOf(bool moving) const;
 
   // A scene or an environment image replaced while frames up to `lastFrame` may still read it
   struct Retired {
@@ -207,11 +262,15 @@ private:
   std::shared_ptr<GpuScene>            m_scene;
   std::optional<VkSemaphoreSubmitInfo> m_sceneWait;
   std::vector<Retired>                 m_retired;
-  scene::Bounds                        m_sceneBounds;
-  scene::Stage                         m_stage;
-  scene::Framing                       m_framing;
-  RenderSettings                       m_settings;           ///< as setSettings was given them, within their ranges
-  float                                m_viewAspect = 0.0f;  // this frame's width over height
+  std::vector<std::shared_ptr<void>>   m_retiring;  // replaced in the frame being recorded, until it is submitted
+  /// The settled hair's compaction, once the frame its settle ended in is done (and again each frame until
+  /// its answers are in)
+  AfterFrame     m_compaction;
+  scene::Bounds  m_sceneBounds;
+  scene::Stage   m_stage;
+  scene::Framing m_framing;
+  RenderSettings m_settings;           ///< as setSettings was given them, within their ranges
+  float          m_viewAspect = 0.0f;  // this frame's width over height
 
   StrandSettlePass m_strandSettle;
   double           m_settledSeconds = 0.0;    ///< how long the scene's strand hair has settled, of kSettleSeconds
@@ -221,6 +280,9 @@ private:
   double           m_settleSeconds  = 0.0;    ///< and how long that took
   bool             m_settleLog      = false;  ///< the log is yet to say so, once the GPU's times are read back
   std::chrono::steady_clock::time_point m_settleStarted;  ///< for the log
+  /// When a scene that settles its hair anew was drawn: its settle waits for the edits to pause
+  /// (kSettleAfter), so a drag's steps don't each wait behind one
+  std::chrono::steady_clock::time_point m_settleAsked;
   PathTracePass                         m_pathTrace;
   GpuTimer                              m_timer;           ///< the path tracer's samples, a stretch a frame
   StillPace                             m_pace;            ///< how many of them a frame traces
@@ -277,6 +339,33 @@ private:
   SelectionPass  m_selection;  ///< picks, and the selection's outline over the picture
   GizmoPass      m_gizmo;      ///< a posed bone's handles over the picture, after the outline
   FrameProfiler  m_profiler;   ///< each stretch of a frame's time
+
+  // View › Display (renderer_display.cpp)
+  DisplayMode   m_display = DisplayMode::Shaded;  ///< as setDisplay was given it
+  PathTracePass m_pathTraceTime;                  ///< Display › Time's still
+  /// its pipeline, made on a thread of its own the first time Time is asked for: what went wrong
+  std::future<std::string> m_timeStarting;
+  bool                     m_timeStarted = false;  ///< m_timeStarting came back empty
+  bool                     m_timeFailed  = false;  ///< it came back with an error: asked for again, it is tried again
+  DisplayNote              m_displayNote = DisplayNote::None;  ///< displayNote()'s, the last frame's
+  PixelTimeSums            m_pixelTimeSums;                    ///< Time's sums, read back
+  float                    m_pixelTimeScale = 0.0f;            ///< from the newest reading (PathFrame::pixelTimeScale)
+  std::optional<PixelTimeReading> m_pixelTimeReading;          ///< the newest, until taken
+  // HDR display output
+  HdrPass                  m_hdr;
+  std::optional<HdrOutput> m_hdrOutput;         ///< as setHdrOutput was given it
+  bool                     m_hdrMade  = false;  ///< this frame's develop wrote the HDR picture
+  bool                     m_hdrShown = false;  ///< recordOutput() gave it
+  /// What kept a frame that traced nothing (no sample, not the network's) from letting the picture settle
+  enum class Untraced : uint8_t {
+    Denoise,  ///< the still's last denoise was still to come
+    Handoff,  ///< the picture still blended from the network's last frame
+    Holding,  ///< the view changed a moment ago (kDlssHold)
+    Rest,     ///< anything else
+    Count,
+  };
+  /// The frames since the viewport last rested that traced nothing, by what kept the picture from settling
+  std::array<uint32_t, size_t(Untraced::Count)> m_untraced{};
 };
 
 }  // namespace fv::render

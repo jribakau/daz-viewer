@@ -97,7 +97,7 @@ TEST(Strands, APosedModelsStrandsAreDrawnWhereItsSkinPutsThemAndWhatCantBeIsName
   model.vertices.push_back(set);
   model.parts = {{.vertices = 0, .material = 0}};
   for(size_t i = 0; i < 2; ++i)
-    set.strands->appendTriangles(i, model.parts[0].indices);
+    set.strands->appendTriangles(i, model.parts[0].indices.edit());
   model.placements = {{.part = 0, .node = 0}};
   ASSERT_TRUE(model.firstProblem().empty()) << model.firstProblem();
 
@@ -139,7 +139,7 @@ TEST(Strands, StrandsThatSettleAreListedForTheRendererWithTheirCageAsPosed) {
   model.vertices.push_back(set);
   model.parts = {{.vertices = 0, .material = 0}};
   for(size_t i = 0; i < 2; ++i)
-    set.strands->appendTriangles(i, model.parts[0].indices);
+    set.strands->appendTriangles(i, model.parts[0].indices.edit());
   model.placements = {{.part = 0, .node = 0}};
   ASSERT_TRUE(model.firstProblem().empty()) << model.firstProblem();
 

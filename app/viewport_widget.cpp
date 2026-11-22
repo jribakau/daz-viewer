@@ -71,7 +71,8 @@ void ViewportWidget::setScene(std::shared_ptr<const scene::RenderScene> scene,
           .emitters     = built.stats.emitters,
           .settling     = built.stats.settlingStrands,
           .buildMs      = built.stats.buildMs,
-          .dropped      = built.dropped});
+          .dropped      = built.dropped,
+          .update       = built.stats.update()});
   });
 }
 

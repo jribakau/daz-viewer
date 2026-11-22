@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/scene/math.hpp"
+#include "engine/scene/shared_vector.hpp"
 
 #include <glm/glm.hpp>
 
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -182,14 +184,18 @@ struct Vertices {
   /// its own): xyz the way texture u grows, perpendicular to the normal; w the bitangent's sign, its
   /// direction w * cross(normal, tangent)
   std::vector<glm::vec4> tangents;
+  /// Posed by a skin as it was flattened (scene::flatten): a pose or a reshape moves it on its own, so
+  /// the renderer gives it an acceleration structure of its own, built again alone. False at rest.
+  bool posed = false;
 };
 
 /// Triangles of one material: one glTF primitive. Its indices are into a vertex set other parts may
 /// share (0, 1, 2, ... where the file gives none).
 struct Part {
-  uint32_t              vertices = 0;  ///< the vertex set it indexes, of those beside it
-  std::vector<uint32_t> indices;
-  uint32_t              material = 0;
+  uint32_t vertices = 0;  ///< the vertex set it indexes, of those beside it
+  /// Shared by its copies (a model's versions, the scenes flattened of it) until one changes them
+  SharedVector<uint32_t> indices;
+  uint32_t               material = 0;
 
   size_t triangleCount() const { return indices.size() / 3; }
 };
@@ -223,11 +229,20 @@ struct RenderScene {
   std::string                               name;
   std::vector<Material>                     materials;
   std::vector<std::shared_ptr<const Image>> images;  ///< shared with the models they came from, never changed
-  std::vector<Vertices>                     vertices;
-  std::vector<Part>                         parts;
-  std::vector<Placement>                    placements;
-  std::vector<PlacedLight>                  lights;
-  std::vector<SettlingStrands>              settling;  ///< its strand hair that settles, one a vertex set
+  /// Each shared, as flattened, with whoever holds it (the model it came from, drawn as it is; the last
+  /// flatten of its prop, unmoved since): the renderer knows a set it has by the object
+  SharedItems<Vertices>        vertices;
+  std::vector<Part>            parts;
+  std::vector<Placement>       placements;
+  std::vector<PlacedLight>     lights;
+  std::vector<SettlingStrands> settling;  ///< its strand hair that settles, one a vertex set
+  /// What its props hidden drew when last shown, kept for when they are shown again (their flatten's sets
+  /// and images, the same objects): never drawn, but what the GPU keeps of them while they are hidden
+  struct Hidden {
+    std::vector<std::shared_ptr<const Vertices>> vertices;
+    std::vector<std::shared_ptr<const Image>>    images;
+  };
+  Hidden hidden;  ///< its props hidden, kept as they were drawn
 
   /// The placed triangles' bounds in world space
   Bounds bounds() const;
@@ -236,6 +251,9 @@ struct RenderScene {
   /// What makes this scene unfit to render (an index past a part's vertices, a part or material
   /// that doesn't exist, ...), or empty when it is fine
   [[nodiscard]] std::string firstProblem() const;
+  /// firstProblem() but for the vertex sets `checked` says were checked before (as drawn before: the
+  /// same objects), whose vertices and the triangles that index them aren't gone over again
+  [[nodiscard]] std::string firstProblem(const std::function<bool(size_t set)>& checked) const;
 };
 
 }  // namespace fv::scene

@@ -54,6 +54,10 @@ public:
   MemoryBudget memoryBudget() const;
   /// The GPU's name, as the driver gives it
   const std::string& gpuName() const { return m_gpuName; }
+  /// Whether shaders may read the device's clock (VK_KHR_shader_clock's shaderDeviceClock): Display › Time's
+  bool shaderClock() const { return m_shaderClock; }
+  /// Whether a swapchain may be made in an HDR colour space (VK_EXT_swapchain_colorspace)
+  bool hdrColorSpaces() const { return m_hdrColorSpaces; }
 
 private:
   // the instance extensions NGX asked for, which the context points into while it lives
@@ -66,6 +70,8 @@ private:
   uint32_t                      m_budgetHeaps    = 0;      // the heaps a scene is put in, a mask (budgetHeaps)
   uint64_t                      m_budgetHeapSize = 0;      // their size, bytes
   bool                          m_budgetFromOs   = false;  // VK_EXT_memory_budget is on: VMA reports the OS's numbers
+  bool                          m_shaderClock    = false;  // shaderClock()
+  bool                          m_hdrColorSpaces = false;  // hdrColorSpaces()
   mutable std::atomic<uint32_t> m_budgetLooks{0};          // memoryBudget()'s calls, VMA's frame index
   bool                          m_ready = false;
 };

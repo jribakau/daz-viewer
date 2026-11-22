@@ -37,6 +37,9 @@ std::string Device::init(const Options& options) {
   // The OS's share of the GPU's memory for this process, other programs' use taken out (memoryBudget):
   // what a scene's build checks it has room in. Not required: VMA guesses without it.
   info.deviceExtensions.push_back({.extensionName = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, .required = false});
+  // Display › Time's clock (shaderClock): a GPU without it has no Time view
+  VkPhysicalDeviceShaderClockFeaturesKHR clock{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CLOCK_FEATURES_KHR};
+  info.deviceExtensions.push_back({.extensionName = VK_KHR_SHADER_CLOCK_EXTENSION_NAME, .feature = &clock, .required = false});
 
   // DLSS Ray Reconstruction's, as NGX names them: never required, so a GPU without them still gets a
   // device, and Ray Reconstruction then says it isn't available. nvvk requires every instance extension
@@ -54,6 +57,11 @@ std::string Device::init(const Options& options) {
     if(std::ranges::any_of(loaderHas, [&](const VkExtensionProperties& has) { return name == has.extensionName; })
        && std::ranges::none_of(info.instanceExtensions, [&](const char* had) { return name == had; }))
       info.instanceExtensions.push_back(name.c_str());
+  // a swapchain in an HDR colour space (scRGB, HDR10: the viewport's HDR output), where the loader has it
+  const std::string_view colorSpaces = VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME;
+  if(std::ranges::any_of(loaderHas, [&](const VkExtensionProperties& has) { return colorSpaces == has.extensionName; })
+     && std::ranges::none_of(info.instanceExtensions, [&](const char* had) { return colorSpaces == had; }))
+    info.instanceExtensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
   for(const char* name : RayReconstruction::deviceExtensions())
     if(std::ranges::none_of(info.deviceExtensions,
                             [&](const nvvk::ExtensionInfo& had) { return std::string_view(name) == had.extensionName; }))
@@ -70,6 +78,8 @@ std::string Device::init(const Options& options) {
   m_uploadQueue                 = upload.familyIndex == queue().familyIndex ? &upload : nullptr;
 
   m_budgetFromOs = m_context.hasExtensionEnabled(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+  m_shaderClock = m_context.hasExtensionEnabled(VK_KHR_SHADER_CLOCK_EXTENSION_NAME) && clock.shaderDeviceClock == VK_TRUE;
+  m_hdrColorSpaces = std::ranges::any_of(info.instanceExtensions, [&](const char* name) { return colorSpaces == name; });
   const VmaAllocatorCreateInfo vmaInfo{
       .flags            = VmaAllocatorCreateFlags(VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT
                                                   | (m_budgetFromOs ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0)),

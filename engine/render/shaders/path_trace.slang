@@ -16,7 +16,12 @@
 // network denoises it by, found where the camera's ray met the scene (the old renderer's). And a third
 // time for the still's denoiser (path_trace_still.slang): the still's sample, with the same guides
 // averaged over its samples as its light is, so their edges are anti-aliased as its are, and the mean
-// of its light's luminance squared, which Keep detail measures a pixel's noise by (still_keep.h).
+// of its light's luminance squared, which Keep detail measures a pixel's noise by (still_keep.h). And a
+// fourth for Display › Time (path_trace_time.slang): the still's sample timed by the GPU's clock.
+//
+// View › Display's modes (PathFrame::display, display_modes.h): Clay puts one material on every surface
+// a ray meets; Wire mixes the edges of the triangle the camera's ray met into the sample; the views that
+// check the scene give the camera's hit a colour (a display value) and trace no further.
 
 #ifndef FV_DLSS_FRAME
 #define FV_DLSS_FRAME 0
@@ -24,13 +29,18 @@
 #ifndef FV_STILL_GUIDES
 #define FV_STILL_GUIDES 0
 #endif
+#ifndef FV_PIXEL_TIME
+#define FV_PIXEL_TIME 0
+#endif
 
 #include "alpha_draw.h"
 #include "aperture.h"
 #include "camera_ray.h"
+#include "display_modes.h"
 #include "cutout_cell.h"
 #include "contribution_roulette.h"
 #include "ground.h"
+#include "hdr_output.h"  // hdrNeutral: a check's background
 #include "shader_io.h"
 #include "shadow_ray.h"
 #include "woven_opacity.h"
@@ -193,7 +203,13 @@ struct Hit
   float  specular2Roughness;  // and its roughness, perceptual
   float3 emission;    // the radiance it gives off toward the ray's origin
   float  emitterPdf;  // the pdf over solid angle a light sample from the ray's origin had of it; 0: none could
+  uint   part;          // the part table's entry it met; kNoPart for the ground
+  float  triangleSize;  // its triangle's: the side of the square of twice its area, scene units (Display › Density)
+  float  wire;          // how much of the pixel its triangle's edges cover (Display › Wire's, else 0)
 };
+
+// Hit::part's for the ground, which is no part
+static const uint kNoPart = 0xFFFFFFFFu;
 
 // The BSDF's material at a hit: nvshaders' metal-roughness, its dielectric weighed and tinted by
 // KHR_materials_specular and reflecting by KHR_materials_ior's index from air (the old renderer's
@@ -469,6 +485,7 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
     if(kept)
     {
       at.y          = frame.ground.x;
+      hit.part      = kNoPart;
       hit.pos       = at;
       hit.N         = float3(0.0, 1.0, 0.0);
       hit.Ng        = hit.N;
@@ -501,6 +518,9 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
   hit.pos                 = p0 * bary.x + p1 * bary.y + p2 * bary.z;
   hit.Ng                  = normalize(cross(p1 - p0, p2 - p0));
   hit.N                   = hit.Ng;
+  hit.part                = partIndex;
+  const float twiceArea   = length(cross(p1 - p0, p2 - p0));
+  hit.triangleSize        = sqrt(twiceArea);
   if(part.normals != nullptr)
   {
     const float3 normal = vertex3(part.normals, triangle.x) * bary.x + vertex3(part.normals, triangle.y) * bary.y
@@ -577,6 +597,13 @@ bool traceNearest(PathFrame frame, RayDesc ray, float coneWidth, float textureCo
   // blurred what a grazing bounce sees up to 1 / kMinFootprintCos times)
   hit.coneWidth         = coneWidth + frame.pixelAngle * tScene;
   const float footprint = hit.coneWidth / max(abs(dot(hit.Ng, ray.Direction)), kMinFootprintCos);
+  // Display › Wire: the triangle's edges where they are within a few of the cone's widths, as the old
+  // renderer drew them (computeMeshWireframe)
+  if(frame.display == kDisplayWire)
+  {
+    const float3 sides = float3(length(p2 - p1), length(p0 - p2), length(p1 - p0));
+    hit.wire           = wireCover(bary, wireDeltas(sides, twiceArea, footprint));
+  }
   float2 uv = float2(0.0);
   float  texelsPerUnit = 0.0;  // texture units a scene unit: 0 without texture coordinates, read at their corner
   if(part.texCoords != nullptr)
@@ -1140,6 +1167,67 @@ Guide guideBehind(PathFrame frame, Hit open, float3 direction, Guide film, inout
 }
 #endif
 
+// --- View › Display's modes (display_modes.h)
+
+// Display › Clay's material in place of the surface's own: a dielectric of glTF's reflection, half
+// rough, its normal maps' relief kept. What it gives off is kept too, so an emitter lights the clay as it
+// lights the picture; only the camera sees it as clay (tracePath), as the old renderer's eClay showed it,
+// whose light samples still found the emitter it had taken the light off
+void clayOver(inout Hit hit)
+{
+  hit.baseColor          = kClayBaseColor;
+  hit.metallic           = 0.0;
+  hit.roughness          = kClayRoughness;
+  hit.specular           = 1.0;
+  hit.specularColor      = float3(1.0);
+  hit.ior                = kGltfIor;
+  hit.specular2          = 0.0;
+  hit.specular2Roughness = kMinSpecular2Roughness;
+}
+
+// Whether the frame's camera's rays give their hit a colour of a view that checks the scene, and trace
+// no further
+bool drawsFlat(PathFrame frame)
+{
+  return frame.display >= kDisplayNormals && frame.display != kDisplayTime;
+}
+
+// What a view that checks the scene shows where the camera's ray meets nothing: the background the picture
+// shows there, developed at the look's exposure through Neutral's curve (its white balance and grade
+// aside), so the view keeps its place in the scene (the old renderer showed the sky's own light, clipped)
+float3 flatBackground(PathFrame frame, float3 direction)
+{
+  return toSrgb(saturate(hdrNeutral(background(frame, direction) * frame.flatExposure, 1.0)));
+}
+
+// The colour of a view that checks the scene where the camera's ray met `hit`, seen along `toEye`: a
+// display value (the old renderer's applyVisualization)
+float3 flatColor(PathFrame frame, Hit hit, float3 toEye)
+{
+  const bool ground = hit.part == kNoPart;
+  GpuPart    part   = {};
+  if(!ground)
+    part = frame.parts[hit.part];
+  switch(frame.display)
+  {
+    case kDisplayNormals:
+      return toSrgb(hit.N * 0.5 + 0.5);  // as the old renderer's, encoded once more
+    case kDisplayMaterial:
+      return ground ? kNothingColor : idColor(part.material);
+    case kDisplayObject:
+      return ground ? kNothingColor : idColor(objectId(part.prop, part.node));
+    case kDisplayDensity:
+      return ground ? kNothingColor : viridis(triangleSizeRamp(hit.triangleSize));
+    default:
+      return facingColor(dot(hit.N, toEye), dot(hit.Ng, toEye));
+  }
+}
+
+#if FV_PIXEL_TIME
+// Display › Time's slot of the pixel being traced: what its camera ray met first (pixelTimeSlot)
+static uint g_timeSlot = kPixelTimeSky;
+#endif
+
 // One sample of the light reaching the eye through the pixel at `pixel`, jittered by `seed` (in a DLSS
 // frame, by the frame's jitter); `rest` is the light the pixel holds, which the shadow rays' roulette
 // goes by (0: none). `guide` says what the camera's ray met.
@@ -1178,6 +1266,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
   bool   indirect      = false;  // whether that surface's light is indirect, by the path before it
   bool   guided        = false;  // whether the guides are final: the first surface's that isn't an open film
   uint   crossings     = 0;      // films crossed (kMaxFilmCrossings)
+  float  wire          = 0.0;    // Display › Wire: how much of the pixel the camera's triangle's edges cover
 #if FV_DLSS_FRAME
   float2 maxRoughness = float2(0.0);  // the roughest base lobe scattered at so far, its GGX alpha
 #endif
@@ -1195,6 +1284,8 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
       {
         if(!guided)
           guide = skyGuide(ray.Direction);
+        if(drawsFlat(frame))
+          return flatBackground(frame, ray.Direction);
         return background(frame, ray.Direction);  // the camera's backplate, through any film crossed
       }
       // what the BSDF's sample saw, weighed against the light samples that could have found it
@@ -1210,15 +1301,28 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
       break;
     }
 
-    PbrMaterial       mat   = materialOf(hit);
-    const float3      toEye = -ray.Direction;
-    const bool        last  = depth + 1 == frame.maxBounces;
-    indirect                = pathRoughness > kDirectPathRoughness;
+    const float3 toEye = -ray.Direction;
+    if(depth == 0)
+    {
+      if(drawsFlat(frame))
+        return flatColor(frame, hit, toEye);
+      wire = hit.wire;
+#if FV_PIXEL_TIME
+      g_timeSlot = pixelTimeSlot(true, hit.part == kNoPart, hit.part == kNoPart ? 0u : frame.parts[hit.part].prop, frame.pixelTimeSlots);
+#endif
+    }
+    if(frame.display == kDisplayClay)
+      clayOver(hit);
+    PbrMaterial mat  = materialOf(hit);
+    const bool  last = depth + 1 == frame.maxBounces;
+    indirect         = pathRoughness > kDirectPathRoughness;
     if(!guided)
     {
-      // an open film's only until the surface behind it is found
-      guide  = guideOf(hit, mat, toEye);
-      guided = hit.cover >= kGuideBehindBelow;
+      // an open film's only until the surface behind it is found; Wire's lines in its albedo, so a
+      // denoiser keeps them as it keeps a texture's
+      guide               = guideOf(hit, mat, toEye);
+      guide.diffuseAlbedo = lerp(guide.diffuseAlbedo, kWireColor, wire);
+      guided              = hit.cover >= kGuideBehindBelow;
     }
 #if FV_DLSS_FRAME
     // A film kept whatever its opacity (traceNearest): the path goes on through its open share,
@@ -1252,8 +1356,9 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
 #endif
 
     // what the surface gives off toward the ray's origin: whole seen from the camera or past a
-    // mirror's bounce, else weighed against the light sample that could have found it
-    if(maxChannel(hit.emission) > 0.0)
+    // mirror's bounce, else weighed against the light sample that could have found it; Clay's camera
+    // sees an emitter as clay, its light on the rest
+    if(maxChannel(hit.emission) > 0.0 && !(depth == 0 && frame.display == kDisplayClay))
     {
       const float weight = depth == 0 || lastPdf == DIRAC || hit.emitterPdf <= 0.0 ? 1.0 : powerHeuristic(lastPdf, hit.emitterPdf);
       addLight(frame, sample, throughput * hit.emission * weight, indirect);
@@ -1326,7 +1431,8 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     ray.Direction = bsdf.k2;
     depth++;
   }
-  return sample;
+  // Display › Wire's lines over the light, in its units: the develop pass's exposure gives back their colour
+  return wire > 0.0 ? lerp(sample, kWireColor * frame.wireScale, wire) : sample;
 }
 
 // A guide's value with what isn't a number written as 0 (the old renderer's finiteGuide): a normal
@@ -1424,6 +1530,43 @@ void addStillGuides(PathFrame frame, uint2 pixel, uint n, Guide guide, float3 sa
 }
 #endif
 
+#if FV_PIXEL_TIME
+// The GPU's clock at the device's scope (VK_KHR_shader_clock's shaderDeviceClock): nanoseconds on NVIDIA's
+uint64_t pixelTimeClock()
+{
+  const uint2 c = getRealtimeClock();
+  return (uint64_t(c.y) << 32) | uint64_t(c.x);
+}
+
+// Adds the pixels' time and samples to the sums of what each met (display_modes.h's slots), one set of
+// atomics for each slot the warp's pixels hold, a 64-bit sum by the carry of its low half (the old
+// renderer's addPixelTime)
+void addPixelTime(uint* sums, uint slot, uint units)
+{
+  [loop]
+  for(;;)
+  {
+    if(WaveReadLaneFirst(slot) == slot)
+    {
+      const uint warpUnits   = WaveActiveSum(units);
+      const uint warpSamples = WaveActiveCountBits(true);
+      if(WaveIsFirstLane())
+      {
+        uint before = 0u;
+        InterlockedAdd(sums[slot * kPixelTimeWords], warpUnits, before);
+        if(before + warpUnits < before)
+          InterlockedAdd(sums[slot * kPixelTimeWords + 1u], 1u);
+        InterlockedAdd(sums[slot * kPixelTimeWords + 2u], warpSamples);
+      }
+      break;
+    }
+  }
+}
+
+// Before the frame's first reading, a sample is taken against a tenth of a millisecond of NVIDIA's clock
+static const float kPixelTimeFirstScale = 1e-5;
+#endif
+
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void main(uint3 id: SV_DispatchThreadID)
@@ -1449,12 +1592,32 @@ void main(uint3 id: SV_DispatchThreadID)
   // there are a few samples in it (the earlier samples', which this one has no part in: unbiased)
   const uint   n    = g_push.sample;
   const float3 mean = n == 0 ? float3(0.0) : g_light[id.xy].rgb;
-  const float  rest = n >= kShadowRouletteFrom && frame.shadowShare > 0.0 ? luminance(mean) : 0.0;
+#if FV_PIXEL_TIME
+  // Display › Time: the light holds colours, so no shadow ray is rouletted by it; the pixel's thread timed
+  // from here to its sample
+  const float    rest    = 0.0;
+  const uint64_t started = pixelTimeClock();
+#else
+  const float rest = n >= kShadowRouletteFrom && frame.shadowShare > 0.0 ? luminance(mean) : 0.0;
+#endif
 
   uint         seed   = xxhash32(uint3(id.xy, n));
   Guide        guide  = {};
   const float3 sample = keptSample(tracePath(frame, id.xy, rest, seed, guide));
-  g_light[id.xy]      = float4((mean * float(n) + sample) / float(n + 1), 1.0);
+#if FV_PIXEL_TIME
+  // the mean of its samples' times in the light's alpha, the colour of that mean against the frame's
+  // average in its colour (a display value), and the sample's time added to the sums of what it met
+  const uint64_t ticks = pixelTimeClock() - started;
+  // read, so the path it times isn't left out as unused
+  const float taken    = luminance(sample) >= 0.0 ? float(ticks) : 0.0;
+  const float meanTime = n == 0 ? taken : (g_light[id.xy].a * float(n) + taken) / float(n + 1);
+  const float    scale    = frame.pixelTimeScale > 0.0 ? frame.pixelTimeScale : kPixelTimeFirstScale;
+  g_light[id.xy]          = float4(pixelTimeColor(meanTime * scale), meanTime);
+  if(frame.pixelTimes != nullptr)
+    addPixelTime(frame.pixelTimes, g_timeSlot, uint(min(ticks >> kPixelTimeUnitShift, uint64_t(kPixelTimeMostUnits))));
+#else
+  g_light[id.xy] = float4((mean * float(n) + sample) / float(n + 1), 1.0);
+#endif
 #if FV_STILL_GUIDES
   addStillGuides(frame, id.xy, g_push.guideSample, guide, sample);
 #endif

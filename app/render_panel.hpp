@@ -57,6 +57,14 @@ private:
                  std::function<bool()>          enabled = {});
   void addKeepDetail(QFormLayout* form, const char* key, const QString& tip, std::function<bool()> enabled);
   void addFrameLimit(QFormLayout* form, const char* key, const QString& tip);
+  /// A box of nits for `field`, saved as `key`, 0 shown as `count`'s minText
+  void addNits(QFormLayout*   form,
+               const char*    key,
+               const QString& label,
+               const QString& tip,
+               const Count&   count,
+               uint32_t render::RenderSettings::* field,
+               std::function<bool()>              enabled);
 
   render::RenderSettings                             m_settings;
   std::function<void(const render::RenderSettings&)> m_onChange;

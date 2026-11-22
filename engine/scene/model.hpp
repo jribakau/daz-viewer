@@ -117,6 +117,10 @@ struct FlattenOptions {
   /// Its materials as the document has them (doc::PropMaterials: edited, or made again with other
   /// presets), in place of its own, with the images they read; none: its own
   const MaterialSet* materials = nullptr;
+  /// Its skinned vertex sets posed in the model's own space and placed by `toWorld` as its other parts
+  /// are, so a move of it moves none of its vertices (a settling strand set stays posed in the world,
+  /// where it settles); otherwise posed into the world, placed where they are
+  bool skinInPlace = false;
 };
 
 /// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it

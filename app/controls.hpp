@@ -31,6 +31,10 @@ struct Count {
   int     step    = 1;
   QString unit    = {};
   QString minText = {};
+  /// The least value above `min` when those between aren't values (HDR's paper white: Windows' at 0, else
+  /// 80 nits or more): the arrows step from `min` straight to it and back, and one typed between isn't
+  /// taken; `min` or less: every value is
+  int least = 0;
 };
 
 /// The rows of a sidebar panel's form that edit the parts of one value: each control shows its part
