@@ -17,6 +17,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QTimer>
+#include <QToolButton>
 
 #include <algorithm>
 #include <array>
@@ -25,7 +26,10 @@
 namespace fv::app {
 
 namespace {
-constexpr int      kTrackSteps = 1000;    // a slider's positions, end to end
+constexpr int kTrackSteps = 1000;  // a slider's positions, end to end
+// what a slider's row marks an edit with after its label, and what its button that takes it off says
+constexpr char     kEditedMark[] = " •";
+constexpr char     kUnsetText[]  = "↺";
 constexpr QSize    kSwatchSize{28, 14};   // px, a colour button's swatch
 constexpr char     kHexFormat[] = "#%1";  // a colour's name on its button
 constexpr int      kHexDigits   = 6;
@@ -152,7 +156,8 @@ void Controls::slider(QFormLayout*                form,
                       const Range&                range,
                       std::function<double()>     get,
                       std::function<void(double)> set,
-                      std::function<bool()>       enabled) {
+                      std::function<bool()>       enabled,
+                      Unset                       unset) {
   auto* track = new QSlider(Qt::Horizontal);
   track->setRange(0, kTrackSteps);
   auto* number = new QDoubleSpinBox;
@@ -164,10 +169,20 @@ void Controls::slider(QFormLayout*                form,
   box->setContentsMargins(0, 0, 0, 0);
   box->addWidget(track, 1);
   box->addWidget(numberBox(number, range.unit));
+  QToolButton* off = nullptr;
+  if(unset.edited && unset.unset) {
+    off = new QToolButton;
+    off->setText(QString::fromUtf8(kUnsetText));
+    off->setAutoRaise(true);
+    off->setToolTip(QObject::tr("%1 as it came: the edit taken off").arg(label));
+    QObject::connect(off, &QToolButton::clicked, off, [act = unset.unset] { act(); });
+    box->addWidget(off);
+  }
   addRow(form, label, tip, row);
+  auto* title = qobject_cast<QLabel*>(form->labelForField(row));
   QObject::connect(track, &QSlider::valueChanged, track, [range, set](int place) { set(valueAt(range, place)); });
   QObject::connect(number, &QDoubleSpinBox::valueChanged, number, [set](double value) { set(value); });
-  m_refresh.push_back([track, number, range, get, enabled] {
+  m_refresh.push_back([track, number, range, get, enabled, off, title, label, edited = unset.edited] {
     const QSignalBlocker quietTrack(track), quietNumber(number);
     const double         value = get();
     track->setValue(trackOf(range, value));
@@ -175,6 +190,13 @@ void Controls::slider(QFormLayout*                form,
     const bool on = !enabled || enabled();
     track->setEnabled(on);
     number->setEnabled(on);
+    if(off) {
+      const bool changed = edited();
+      off->setVisible(changed);
+      off->setEnabled(on);
+      if(title)
+        title->setText(changed ? label + QString::fromUtf8(kEditedMark) : label);
+    }
   });
 }
 

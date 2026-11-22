@@ -84,8 +84,8 @@ struct AssetRequest {
   std::vector<std::pair<std::string, float>> morphs;
   /// The presets chosen for it (a scene file's), over those (applyChoices)
   scene::MaterialChoices choices;
-  /// A scene file's material edits, by its materials' keys (scene::materialKeys): the maps they swap are
-  /// lowered with them (the rest are the document's to lay over)
+  /// A scene file's material edits, by its materials' keys (scene::materialKeys): the maps they swap and
+  /// a tint are lowered with them (the rest are the document's to lay over)
   std::vector<std::pair<std::string, scene::MaterialEdits>> edits;
 };
 

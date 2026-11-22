@@ -25,11 +25,11 @@ struct ShapePreset {
   /// A dial of another node's (a worn item's: a hair's style, "name://<node>#<modifier>:?value"), by the
   /// node's name or label and the dial's modifier id
   struct NodeDial {
-    std::string node;
-    std::string modifier;
-    float       value = 0.0f;
+    std::string node;          ///< the node's name or label ("Lena Hair"), as the url names it
+    std::string modifier;      ///< the dial's modifier id ("Style")
+    float       value = 0.0f;  ///< what it sets the dial to
   };
-  std::vector<NodeDial> nodeDials;
+  std::vector<NodeDial> nodeDials;  ///< those it sets, in order
 };
 
 /// Reads the shape or pose preset at library path `file`

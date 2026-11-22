@@ -170,6 +170,7 @@ MaterialPanel::MaterialPanel(session::Session& session, OpenLibrary openLibrary,
     const int material = m_surfaces->itemData(row).toInt();
     m_material         = material == kNoSurface ? std::nullopt : std::optional(uint32_t(material));
     m_group            = false;
+    m_given.clear();
     refresh();
   });
   m_hint = new QLabel;
@@ -240,6 +241,10 @@ MaterialPanel::Shown MaterialPanel::shown() const {
 }
 
 std::vector<uint32_t> MaterialPanel::groupOf(const doc::Prop& prop, uint32_t material) const {
+  // the group the Wardrobe tab handed over with the surface (a worn item's), until another is picked
+  if(std::ranges::contains(m_given, material)
+     && std::ranges::all_of(m_given, [&](uint32_t m) { return prop.model && m < prop.model->materials.size(); }))
+    return m_given;
   const scene::Model&                        model = *prop.model;
   const std::span<const scene::SurfaceFacts> facts = doc::surfacesOf(prop);
   std::vector<uint32_t>                      out;
@@ -273,6 +278,7 @@ void MaterialPanel::refresh() {
     m_prop = selected;
     m_material.reset();
     m_group = false;
+    m_given.clear();
     m_asking.reset();
     m_message->clear();
   }
@@ -282,6 +288,7 @@ void MaterialPanel::refresh() {
     if(const auto part = m_session.selectedPart(); part && prop && prop->model && *part < prop->model->parts.size()) {
       m_material = prop->model->parts[*part].material;
       m_group    = false;
+      m_given.clear();
     }
   }
   if(m_material && (!prop || !prop->model || *m_material >= prop->model->materials.size()))
@@ -432,7 +439,9 @@ void MaterialPanel::refreshValues() {
     const QString     kind  = first.material && first.kind() != scene::SurfaceKind::Other ?
                                   text(kindLabel(first.kind())).toLower() + ' ' :
                                   QString();
-    m_all->setText(tr("All %1 %2surfaces").arg(group.size()).arg(kind));
+    m_all->setText(!m_givenName.empty() && std::ranges::contains(m_given, *m_material) ?
+                       tr("All %1 surfaces of %2").arg(group.size()).arg(text(m_givenName)) :
+                       tr("All %1 %2surfaces").arg(group.size()).arg(kind));
     QStringList names;
     for(const uint32_t m : group)
       names << text(prop->model->materials[m].name);
@@ -1059,10 +1068,13 @@ void MaterialPanel::swapMap(std::string_view key) {
   });
 }
 
-void MaterialPanel::pick(uint32_t material) {
+void MaterialPanel::pick(uint32_t material, std::vector<uint32_t> group, std::string groupName) {
   refresh();  // the prop selected, before its surface
-  m_material = material;
-  m_group    = false;
+  m_material  = material;
+  m_group     = group.size() > 1;
+  m_given     = std::move(group);
+  m_givenName = std::move(groupName);
+  m_layout.clear();
   refresh();
 }
 

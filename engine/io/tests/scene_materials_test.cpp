@@ -161,3 +161,26 @@ TEST(SceneMaterials, ANewPropsRecordHoldsItsEditsAndChoices) {
   EXPECT_EQ(again.props[0].choices, figure.choices);
   EXPECT_EQ(again.props[1].materials, model.materials);
 }
+
+TEST(SceneMaterials, AWornItemsColourRewritesNoneOfTheChoicesAndAChangedOneKeepsWhatItDoesntRead) {
+  // a tattoo and a shader with fields of a newer app's
+  Json scene                                            = Json::parse(kOldScene);
+  scene["props"][0]["figure"]["tattoos"][0]["blend"]    = "multiply";
+  scene["props"][0]["figure"]["shaders"]["Shirt"]["by"] = "newer app";
+  const std::filesystem::path original                  = writeFile("coloured.fvscene", scene.dump());
+  const auto                  file                      = readSceneFile(original);
+  ASSERT_TRUE(file.ok()) << file.error;
+  // a worn item's colour is its worn entry's: the choices as they were read are written as they were
+  fv::io::SceneSave save = saveOf(file);
+  save.props[0].choices.colors.emplace_back("w1", "People/Clothing/Shirt Blue.duf");
+  ASSERT_TRUE(fv::io::writeSceneFile(original, save));
+  EXPECT_EQ(jsonOf(original)["props"], scene["props"]);
+  // the tattoo shown now: its entry over the one it had, its blend kept; the shader's kept too
+  save.props[0].choices.tattoos[0].on = true;
+  ASSERT_TRUE(fv::io::writeSceneFile(original, save));
+  const Json figure = jsonOf(original)["props"][0]["figure"];
+  EXPECT_EQ(figure["tattoos"][0]["on"], true);
+  EXPECT_EQ(figure["tattoos"][0]["blend"], "multiply");
+  EXPECT_EQ(figure["shaders"]["Shirt"]["by"], "newer app");
+  EXPECT_FALSE(figure.contains("colors"));
+}

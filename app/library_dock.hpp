@@ -34,8 +34,9 @@ class Thumbnails;
 /// the cards' pictures are decoded off the UI thread as they scroll into view (Thumbnails).
 class LibraryDock final : public QDockWidget {
 public:
-  /// What adds a library file to the scene: its library path, UTF-8, and what kind of file it is
-  using AddToScene = std::function<void(const std::string& file, library::Kind kind)>;
+  /// What adds a library file to the scene: its library path, UTF-8, and what kind of file it is; `alone`:
+  /// a wearable added as a prop of its own, not put on a figure (Shift held, the old Library's asProp)
+  using AddToScene = std::function<void(const std::string& file, library::Kind kind, bool alone)>;
 
   LibraryDock(QMainWindow* window, AddToScene addToScene);
   ~LibraryDock() override;

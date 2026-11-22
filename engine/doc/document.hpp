@@ -28,6 +28,15 @@ using DialValues = std::map<std::string, float, std::less<>>;
 /// A prop's parent when it stands in the world (ids start at 1)
 inline constexpr uint32_t kNoParent = 0;
 
+/// A scene file's worn item a DAZ figure couldn't put on (a product not installed here): kept for a save
+/// to write back as it was, its key and number not given to what is put on since
+struct Unworn {
+  std::string identity;                             ///< what tells its entry from the file's others (io::wornIdentity)
+  std::string key;                                  ///< its key ("w2"); empty in a file from before keys
+  int64_t     id                              = 0;  ///< its number; 0 in a file from before numbers
+  bool        operator==(const Unworn&) const = default;
+};
+
 /// A thing in the scene, as a scene file lists it: a model read from a file or a DAZ asset, a light,
 /// a camera, or a group that others stand in. It stands where its placement puts it in its parent,
 /// its nodes as its pose has them.
@@ -63,9 +72,9 @@ struct Prop {
   std::shared_ptr<const PropMaterials> materials;
   /// The keys of what a DAZ figure wears that it keeps on but doesn't draw (daz::EditableFigure::Item::key)
   std::vector<std::string> hiddenItems;
-  /// A scene file's worn items a DAZ figure couldn't put on (a product not installed here), each by
-  /// io::wornIdentity: kept for a save to write back as they were
-  std::vector<std::string> unworn;
+  /// A scene file's worn items a DAZ figure couldn't put on (a product not installed here): kept for a
+  /// save to write back as they were, in their place among the others
+  std::vector<Unworn> unworn;
 };
 
 /// What is in the scene: its props, a parent before or after its children. Never changed once made: an

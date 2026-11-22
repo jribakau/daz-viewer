@@ -7,6 +7,7 @@
 #include <nvutils/logger.hpp>
 
 #include <QButtonGroup>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -438,6 +439,11 @@ void LibraryDock::cardMenu(QListView* view, const QPoint& at) {
                                                                     tr("Add to scene"),
                                                 this, [this] { addSelected(); });
     adder->setEnabled(library::addsToScene(file.kind) || shape || putsOn(file.kind));
+    if(isWorn(file.kind))  // a prop of its own, as Shift adds it
+      menu.addAction(tr("Add to scene as a prop"), this, [this, path = file.path, kind = file.kind, name = file.name] {
+        m_addToScene(path, kind, true);
+        m_status->setText(tr("Adding %1 to the scene...").arg(textOf(name)));
+      });
     if(m_product == library::kNoProduct && file.product != library::kNoProduct)
       menu.addAction(tr("Open its product"), this, [this, product = file.product] { openProduct(product); });
   }
@@ -457,14 +463,16 @@ void LibraryDock::addSelected() {
     m_status->setText(m_putOn(file));
     return;
   }
-  const bool shape = goesOnFigure(file.kind);
-  if(!library::addsToScene(file.kind) && !shape) {
+  // Shift: what a figure wears goes into the scene as a prop of its own (a hat on a table)
+  const bool alone = isWorn(file.kind) && (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier);
+  const bool shape = goesOnFigure(file.kind) && !alone;
+  if(!library::addsToScene(file.kind) && !shape && !alone) {
     m_status->setText(
         tr("%1 is %2: it goes on a figure, which the Library can't do yet").arg(textOf(file.name), kindText(file.kind).toLower()));
     return;
   }
-  const bool off = isWorn(file.kind) && m_worn && m_worn(file.path);
-  m_addToScene(file.path, file.kind);
+  const bool off = !alone && isWorn(file.kind) && m_worn && m_worn(file.path);
+  m_addToScene(file.path, file.kind, alone);
   m_status->setText(off   ? tr("Taking %1 off the figure...").arg(textOf(file.name)) :
                     shape ? tr("Putting %1 on the figure...").arg(textOf(file.name)) :
                             tr("Adding %1 to the scene...").arg(textOf(file.name)));

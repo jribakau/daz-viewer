@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <format>
 #include <fstream>
 
 using fv::daz::AssetRequest;
@@ -374,4 +375,230 @@ TEST(DazWardrobe, RealLibraryPutsOnAndTakesOff) {
               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
   EXPECT_EQ(taken->model.vertices.size(), loaded->model.vertices.size());
   EXPECT_EQ(taken->model.materials.size(), loaded->model.materials.size());
+}
+
+TEST(DazWardrobe, WhatIsPutOnTakesNoKeyOrNumberItsSceneFileStillHolds) {
+  writeCharacter();
+  AssetStore store(Library({library()}));
+  const auto loaded =
+      loadAsset(store, {.asset = "data/character.duf", .worn = {{.asset = "data/eyes.duf", .key = "w1", .id = 3}}});
+  ASSERT_TRUE(loaded) << loaded.error();
+  // the file's w2 (number 9) couldn't be put on here: the shirt is w3, numbered past it
+  Wearer wearer    = wearerOf(*loaded);
+  wearer.takenKeys = {"w2"};
+  wearer.lastId    = 9;
+  const auto put   = fv::daz::wearItems(store, wearer, std::vector<std::string>{"data/shirt.duf"});
+  ASSERT_TRUE(put) << put.error();
+  EXPECT_EQ(put->put, std::vector<std::string>{"w3"});
+  EXPECT_EQ(put->figure->items().back().id, 10);
+}
+
+TEST(DazWardrobe, AnItemTakenOffTakesTheImagesOnlyItReadWithIt) {
+  writeCharacter();
+  AssetStore store(Library({library()}));
+  const auto loaded =
+      loadAsset(store, {.asset = "data/character.duf", .worn = {{.asset = "data/shirt.duf"}, {.asset = "data/eyes.duf"}}});
+  ASSERT_TRUE(loaded) << loaded.error();
+  // the shirt reads an image of its own and one the eyes read too; a third no material reads
+  fv::scene::Model model = loaded->model;
+  const auto       image = [](uint32_t side) {
+    return std::make_shared<const fv::scene::Image>(fv::scene::Image{.width = side, .height = side});
+  };
+  model.images     = {image(1), image(2), image(3)};
+  const auto named = [&](std::string_view name) {
+    return size_t(std::ranges::find(model.materials, name, &fv::scene::Material::name) - model.materials.begin());
+  };
+  const size_t cloth = named("Cloth"), eye = named("Eye Left");
+  ASSERT_LT(cloth, model.materials.size());
+  ASSERT_LT(eye, model.materials.size());
+  model.materials[cloth].baseColorTexture.image = 0;
+  model.materials[cloth].normalTexture.image    = 1;
+  model.materials[eye].baseColorTexture.image   = 1;
+  Wearer wearer                                 = wearerOf(*loaded);
+  wearer.model                                  = std::make_shared<const fv::scene::Model>(model);
+  const auto off                                = fv::daz::takeOffItems(wearer, std::vector<std::string>{"w1"}, store);
+  ASSERT_TRUE(off) << off.error();
+  // the eyes' image alone, theirs now the first
+  ASSERT_EQ(off->model.images.size(), 1u);
+  EXPECT_EQ(off->model.images[0], model.images[1]);
+  const auto left = std::ranges::find(off->model.materials, "Eye Left", &fv::scene::Material::name);
+  ASSERT_NE(left, off->model.materials.end());
+  EXPECT_EQ(left->baseColorTexture.image, std::optional<uint32_t>(0));
+  EXPECT_TRUE(off->model.firstProblem().empty());
+}
+
+TEST(DazWardrobe, AnItemsOwnBonesPoseGoesWithIt) {
+  writeCharacter();
+  // a skirt with a bone of its own, which a scene's pose turns
+  write("data/skirt/skirt.dsf", R"({"geometry_library": [{"id": "skirt", "type": "polygon_mesh",
+      "vertices": {"count": 3, "values": [[0, 1, 0], [50, 1, 0], [0, 1, 50]]},
+      "polygon_material_groups": {"count": 1, "values": ["Skirt"]}, "polylist": {"count": 1, "values": [[0, 0, 0, 1, 2]]}}],
+    "node_library": [{"id": "Skirt", "type": "figure"},
+      {"id": "skirt_front", "type": "bone", "parent": "#Skirt", "center_point": [{"id": "y", "value": 1}]}],
+    "modifier_library": [{"id": "SkinBinding", "skin": {"geometry": "#skirt", "joints": [
+      {"id": "skirt_front", "node": "#skirt_front", "node_weights": {"values": [[0, 1], [1, 1], [2, 1]]}}]}}]})");
+  write("data/skirt.duf", R"({"scene": {"nodes": [
+    {"id": "Skirt", "label": "Test Skirt", "url": "/data/skirt/skirt.dsf#Skirt", "geometries": [{"id": "Skirt-1", "url": "/data/skirt/skirt.dsf#skirt"}]}],
+    "modifiers": [{"id": "SkinBinding", "url": "/data/skirt/skirt.dsf#SkinBinding"}]}})");
+  AssetStore store(Library({library()}));
+  const auto loaded =
+      loadAsset(store, {.asset = "data/character.duf",
+                        .worn  = {{.asset = "data/skirt.duf"}, {.asset = "data/shirt.duf"}},
+                        .pose = {{.bone = "skirt_front", .axis = 0, .value = 30.0f}, {.bone = "arm", .axis = 0, .value = 10.0f}}});
+  ASSERT_TRUE(loaded) << loaded.error();
+  ASSERT_TRUE(loaded->figure->rig().find("skirt_front"));
+  // taken off, its bone's turn goes with it; the figure's own stays
+  const Wearer wearer = wearerOf(*loaded);
+  const auto   off    = fv::daz::takeOffItems(wearer, std::vector<std::string>{"w1"}, store);
+  ASSERT_TRUE(off) << off.error();
+  EXPECT_TRUE(std::ranges::contains(off->bonesGone, "skirt_front"));
+  ASSERT_EQ(off->shape->values.pose.size(), 1u);
+  EXPECT_EQ(off->shape->values.pose[0].bone, "arm");
+  // the shirt taken off instead: the skirt's bone isn't the shirt's
+  const auto shirt = fv::daz::takeOffItems(wearer, std::vector<std::string>{"w2"}, store);
+  ASSERT_TRUE(shirt) << shirt.error();
+  EXPECT_TRUE(shirt->bonesGone.empty());
+}
+
+TEST(DazWardrobe, AnItemsOwnJointCorrectiveFollowsTheBonesThatDriveIt) {
+  writeCharacter();
+  // the shirt's own corrective of the arm's bend: a hidden morph the figure has no dial for, its file's
+  // formula reading the arm's turn (a quarter turn is all of it)
+  write("data/shirt/Morphs/Test/pJCMShirtArmBend.dsf", R"({"modifier_library": [
+    {"id": "pJCMShirtArmBend", "name": "pJCMShirtArmBend", "parent": "#Shirt", "channel": {"id": "value", "value": 0, "min": 0, "max": 1},
+     "formulas": [{"output": "Shirt:#pJCMShirtArmBend?value", "operations": [
+       {"op": "push", "url": "arm:#arm?rotation/x"}, {"op": "push", "val": 0.0111111}, {"op": "mult"}]}],
+     "morph": {"vertex_count": 3, "deltas": {"values": [[1, 0, 10, 0]]}}}]})");
+  AssetStore store(Library({library()}));
+  const auto loaded = loadAsset(store, {.asset = "data/character.duf", .worn = {{.asset = "data/shirt.duf"}}});
+  ASSERT_TRUE(loaded) << loaded.error();
+  const EditableFigure& figure = *loaded->figure;
+  const size_t          shirt  = setOf(figure, "w1");
+  // not a dial of its own to list
+  EXPECT_TRUE(std::ranges::none_of(figure.itemDials(), [](const auto& dial) { return dial.name.starts_with("pJCM"); }));
+  // the arm bent a quarter: the sleeve's middle 10 cm up; straight again, back
+  fv::daz::ShapeValues bent = loaded->shape->values;
+  bent.pose.push_back({.bone = "arm", .axis = 0, .value = 90.0f});
+  const auto shaped = figure.reshape(store, bent, loaded->model, loaded->shape.get());
+  EXPECT_NEAR(positionsOf(shaped.model, shirt)[1].y - positionsOf(loaded->model, shirt)[1].y, 0.1f, 1e-4f);
+  EXPECT_EQ(positionsOf(shaped.model, shirt)[0], positionsOf(loaded->model, shirt)[0]);
+  const auto straight = figure.reshape(store, loaded->shape->values, shaped.model, shaped.shape.get());
+  EXPECT_NEAR(positionsOf(straight.model, shirt)[1].y, positionsOf(loaded->model, shirt)[1].y, 1e-6f);
+}
+
+TEST(DazWardrobe, AHeelPosesTheFeetAndPutsThemBackAsItComesOff) {
+  writeCharacter();
+  // the figure's foot dial, and a heel whose file sets it (as a Genesis 9 heel sets its own)
+  write("data/rig/Morphs/Test/Feet/body_ctrl_lFootHeeledShoe.dsf", R"({"modifier_library": [
+    {"id": "body_ctrl_lFootHeeledShoe", "name": "body_ctrl_lFootHeeledShoe", "parent": "#Figure",
+     "channel": {"id": "value", "value": 0, "min": 0, "max": 1}}]})");
+  write("data/heel.duf", R"({"scene": {"nodes": [
+    {"id": "Shirt", "label": "Test Heel", "url": "/data/shirt/shirt.dsf#Shirt", "geometries": [{"id": "Shirt-1", "url": "/data/shirt/shirt.dsf#shirt"}]}],
+    "animations": [{"url": "name://@selection#body_ctrl_lFootHeeledShoe:?value", "keys": [[0, 0.8]]}]}})");
+  AssetStore store(Library({library()}));
+  const auto loaded = loadAsset(store, {.asset = "data/character.duf"});
+  ASSERT_TRUE(loaded) << loaded.error();
+  const auto put = fv::daz::wearItems(store, wearerOf(*loaded), std::vector<std::string>{"data/heel.duf"});
+  ASSERT_TRUE(put) << put.error();
+  // the feet set, fitted with them set, and kept by the heel to put back
+  ASSERT_EQ(put->feet.size(), 1u);
+  const std::string dial = put->feet[0].dial;
+  EXPECT_EQ(dial, "body_ctrl_lFootHeeledShoe");
+  EXPECT_EQ(put->feet[0].value, 0.8f);
+  EXPECT_EQ(put->shape->values.dials.at(dial), 0.8f);
+  ASSERT_EQ(put->figure->items().size(), 1u);
+  ASSERT_EQ(put->figure->items()[0].feet.size(), 1u);
+  EXPECT_FALSE(put->figure->items()[0].feet[0].before);
+  fv::daz::ShapeValues values = loaded->shape->values;
+  fv::daz::putFeet(values, put->feet);
+  EXPECT_EQ(values.dials.at(dial), 0.8f);
+
+  // taken off, the feet go back as they were
+  const Wearer dressed{.figure    = put->figure,
+                       .model     = std::make_shared<const fv::scene::Model>(put->model),
+                       .shape     = put->shape,
+                       .materials = put->materials,
+                       .values    = values,
+                       .asset     = "data/character.duf"};
+  const auto   off = fv::daz::takeOffItems(dressed, put->put, store);
+  ASSERT_TRUE(off) << off.error();
+  fv::daz::ShapeValues back = values;
+  fv::daz::putFeet(back, off->feet);
+  EXPECT_FALSE(back.dials.contains(dial));
+  // unless they were moved since: then they are the user's
+  fv::daz::ShapeValues moved = values;
+  moved.dials[dial]          = 0.3f;
+  fv::daz::putFeet(moved, off->feet);
+  EXPECT_EQ(moved.dials.at(dial), 0.3f);
+  // a garment that sets nothing of the feet leaves them
+  const auto shirt = fv::daz::wearItems(store, wearerOf(*loaded), std::vector<std::string>{"data/shirt.duf"});
+  ASSERT_TRUE(shirt) << shirt.error();
+  EXPECT_TRUE(shirt->feet.empty());
+}
+
+TEST(DazWardrobe, AColourIsTheItemsOverThePresetsAndOnlyAPresetThatLandsOnItIsOne) {
+  writeCharacter();
+  write("data/Cloth Green.duf",
+        R"({"scene": {"animations": [{"url": "name://@selection#materials/Cloth:?diffuse/value", "keys": [[0, [0, 1, 0]]]}]}})");
+  AssetStore store(Library({library()}));
+  const auto loaded =
+      loadAsset(store, {.asset = "data/character.duf", .worn = {{.asset = "data/shirt.duf"}, {.asset = "data/eyes.duf"}}});
+  ASSERT_TRUE(loaded) << loaded.error();
+  const auto cloth =
+      size_t(std::ranges::find(loaded->model.materials, "Cloth", &fv::scene::Material::name) - loaded->model.materials.begin());
+  ASSERT_LT(cloth, loaded->model.materials.size());
+  // a figure preset reaching the shirt, and the shirt's colour: the colour, laid after it (the old app's order)
+  const auto both = fv::daz::restyle(store, *loaded->materials,
+                                     {.presets = {"data/Cloth Green.duf"}, .colors = {{"w1", "data/Shirt Blue.duf"}}}, {});
+  EXPECT_EQ(glm::vec3(both.materials.materials[cloth].baseColor), glm::vec3(0.0f, 0.0f, 1.0f));
+  // its own colour chosen: as it came, the preset off it
+  const auto own =
+      fv::daz::restyle(store, *loaded->materials, {.presets = {"data/Cloth Green.duf"}, .colors = {{"w1", ""}}}, {});
+  EXPECT_EQ(glm::vec3(own.materials.materials[cloth].baseColor), glm::vec3(1.0f));
+  // which presets are a colour of the shirt, and of the eyes
+  const std::vector<std::string> files = {"data/Shirt Blue.duf", "data/Cloth Green.duf", "data/nothing.duf"};
+  EXPECT_EQ(fv::daz::presetsOnItems(store, *loaded->materials, std::vector<std::string>{"w1"}, files),
+            (std::vector<uint8_t>{1, 1, 0}));
+  EXPECT_EQ(fv::daz::presetsOnItems(store, *loaded->materials, std::vector<std::string>{"w2"}, files),
+            (std::vector<uint8_t>{0, 0, 0}));
+}
+
+TEST(DazWardrobe, A3DelightItemTakesTheIrayMaterialThatKeepsItsLook) {
+  writeCharacter();
+  // an Iray Uber definition, and presets of it for the shirt's Cloth: whole (kWholeMaterial values), one
+  // of them with another print; and a few values alone (a colour)
+  write("data/iray.dsf", R"({"material_library": [{"id": "Uber_Iray",
+      "extra": [{"type": "studio/material/uber_iray"}, {"type": "studio_material_channels", "channels": [
+        {"channel": {"id": "Glossy Layered Weight", "value": 1}}]}]}]})");
+  const auto whole = [](const std::string& extra) {
+    std::string animations;
+    for(size_t i = 0; i < fv::daz::kWholeMaterial; ++i)
+      animations += std::format(R"({{"url": "name://@selection#materials/Cloth:?extra/studio_material_channels/channels/Value%20{}/value", "keys": [[0, 1]]}},)",
+                                i);
+    animations += extra;
+    return std::format(R"({{"scene": {{"materials": [{{"url": "/data/iray.dsf#Uber_Iray", "groups": ["Cloth"],
+      "extra": [{{"type": "studio/material/uber_iray"}}]}}], "animations": [{}]}}}})",
+                       animations);
+  };
+  write("data/Shirt Iray.duf", whole(R"({"url": "name://@selection#materials/Cloth:?diffuse/value", "keys": [[0, [1, 1, 1]]]})"));
+  // the shirt as a 3Delight-era product has it
+  write("data/old shirt.duf", R"({"scene": {"nodes": [
+    {"id": "Shirt", "label": "Old Shirt", "url": "/data/shirt/shirt.dsf#Shirt", "geometries": [{"id": "Shirt-1", "url": "/data/shirt/shirt.dsf#shirt"}]}],
+    "materials": [{"id": "Cloth", "geometry": "#Shirt-1", "groups": ["Cloth"], "extra": [{"type": "studio/material/daz_shader"}],
+      "diffuse": {"channel": {"id": "diffuse", "name": "Diffuse Color", "value": [1, 1, 1]}}}]}})");
+  write("data/Shirt Iray Print.duf",
+        whole(R"({"url": "name://@selection#materials/Cloth:?diffuse/image_file", "keys": [[0, "/Runtime/Textures/print.png"]]})"));
+  AssetStore store(Library({library()}));
+  const auto loaded = loadAsset(store, {.asset = "data/character.duf", .worn = {{.asset = "data/old shirt.duf"}}});
+  ASSERT_TRUE(loaded) << loaded.error();
+  const std::vector<std::string> shirt = {"w1"};
+  // the whole Iray one of its own look; not a colour alone, nor another print
+  EXPECT_EQ(fv::daz::chooseIrayPreset(store, *loaded->materials, shirt,
+                                      std::vector<std::string>{"data/Shirt Blue.duf", "data/Shirt Iray Print.duf", "data/Shirt Iray.duf"}),
+            "data/Shirt Iray.duf");
+  EXPECT_FALSE(fv::daz::chooseIrayPreset(store, *loaded->materials, shirt,
+                                         std::vector<std::string>{"data/Shirt Blue.duf", "data/Shirt Iray Print.duf"}));
+  // what it doesn't wear takes none
+  EXPECT_FALSE(fv::daz::chooseIrayPreset(store, *loaded->materials, std::vector<std::string>{"w9"},
+                                         std::vector<std::string>{"data/Shirt Iray.duf"}));
 }

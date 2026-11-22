@@ -113,10 +113,10 @@ MainWindow::MainWindow(render::Device& device)
   // what a figure wears: put on from the Library; a surface's values in the Material tab
   m_wardrobePanel = new WardrobePanel(
       *m_session, contentLibrary(), [this] { showLibrary(); },
-      [this](uint32_t prop, uint32_t material) {
+      [this](uint32_t prop, uint32_t material, std::vector<uint32_t> group, std::string groupName) {
         m_session->setSelected(prop);
         m_sidebar->showTab("material");
-        m_materialPanel->pick(material);
+        m_materialPanel->pick(material, std::move(group), std::move(groupName));
       });
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("morphs", tr("Morphs"),
@@ -156,7 +156,7 @@ MainWindow::MainWindow(render::Device& device)
     QMetaObject::invokeMethod(this, &MainWindow::updateStatus, Qt::QueuedConnection);
   });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
-  m_library = new LibraryDock(this, [this](const std::string& file, library::Kind kind) {
+  m_library = new LibraryDock(this, [this](const std::string& file, library::Kind kind, bool alone) {
     // a shape preset goes on the figure the Morphs tab edits: the one selected, else the last, else
     // the only one
     if(kind == library::Kind::Shape) {
@@ -170,9 +170,11 @@ MainWindow::MainWindow(render::Device& device)
       updateStatus();
       return;
     }
-    // clothing, shoes and hair on it too: on, or off when it wears it already
-    if(kind == library::Kind::Wardrobe || kind == library::Kind::Hair) {
-      m_session->putOn(m_morphsPanel->figure() != 0 ? m_morphsPanel->figure() : m_wardrobePanel->figure(), file);
+    // clothing, shoes and hair on it too: on, or off when it wears it already; with Shift, a prop of its own
+    if((kind == library::Kind::Wardrobe || kind == library::Kind::Hair) && !alone) {
+      // a 3Delight-era item takes its product's installed Iray material that keeps its look
+      m_session->putOn(m_morphsPanel->figure() != 0 ? m_morphsPanel->figure() : m_wardrobePanel->figure(), file, {},
+                       m_wardrobePanel->irayCandidates(file));
       updateStatus();
       return;
     }
@@ -182,7 +184,19 @@ MainWindow::MainWindow(render::Device& device)
                                                                               "prop");
   });
   m_library->setLibrary(contentLibrary(), contentCache());
-  m_library->setPutOn([this](const library::File& file) { return m_materialPanel->putOn(file.path, file.type); });
+  // a material preset of a piece's product is that piece's colour (the old Library's swatches), on the
+  // figure selected, else the one the Wardrobe shows; else it goes on as the Material tab puts one on
+  m_library->setPutOn([this](const library::File& file) {
+    const doc::Prop* selected = m_session->document().scene->find(m_session->selected());
+    const uint32_t   figure   = selected && selected->figure ? selected->id : m_wardrobePanel->figure();
+    if(const QString said = m_wardrobePanel->putOnAsColour(file, figure,
+                                                           [this, path = file.path, type = file.type] {
+                                                             m_library->showNote(m_materialPanel->putOn(path, type));
+                                                           });
+       !said.isEmpty())
+      return said;
+    return m_materialPanel->putOn(file.path, file.type);
+  });
   m_library->setWornCheck([this](const std::string& file) {
     const uint32_t figure = m_morphsPanel->figure() != 0 ? m_morphsPanel->figure() : m_wardrobePanel->figure();
     return !m_session->itemsFrom(figure, file).empty();

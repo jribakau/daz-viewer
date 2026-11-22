@@ -58,13 +58,15 @@ std::optional<SceneProp::Worn> wornOf(const Json& entry) {
   return worn;
 }
 
-// Whether the record's entry `had` is the item `worn`: of its key where both have one, else of its file
-// and label
+// Whether the record's entry `had` is the item `worn`: of its key and file where both have a key (a key
+// taken off is given again to what goes on next, which mustn't take the entry's fields it doesn't read:
+// its cloth, how tight, its fit), else of its file and label
 bool same(const Json& had, const SceneProp::Worn& worn) {
-  const std::string key = stringOf(member(had, kKey));
+  const std::string key  = stringOf(member(had, kKey));
+  const bool        file = relKey(stringOf(member(had, kRel))) == relKey(worn.asset);
   if(!key.empty() && !worn.key.empty())
-    return key == worn.key;
-  return relKey(stringOf(member(had, kRel))) == relKey(worn.asset) && stringOf(member(had, kLabel)) == worn.label;
+    return key == worn.key && file;
+  return file && stringOf(member(had, kLabel)) == worn.label;
 }
 }  // namespace
 }  // namespace fv::io::worn
@@ -95,16 +97,20 @@ void write(const SceneProp& prop, Json& record) {
   Json& figure = record[kFigure];
   if(!figure.is_object())
     figure = Json::object();
-  const Json*       before = member(figure, kWorn);
-  std::vector<bool> taken(before && before->is_array() ? before->size() : 0, false);
-  Json              out = Json::array();
-  for(const SceneProp::Worn& worn : prop.worn) {
+  const Json*         before = member(figure, kWorn);
+  const size_t        had    = before && before->is_array() ? before->size() : 0;
+  std::vector<bool>   taken(had, false);
+  std::vector<size_t> from(prop.worn.size(), had);  // each item's entry; `had` for one put on since
+  std::vector<Json>   entries;
+  for(size_t w = 0; w < prop.worn.size(); ++w) {
+    const SceneProp::Worn& worn = prop.worn[w];
     // over its entry, what this app doesn't read of it kept, its fields in their order
     Json entry = Json::object();
-    for(size_t e = 0; e < taken.size(); ++e)
+    for(size_t e = 0; e < had; ++e)
       if(!taken[e] && (*before)[e].is_object() && same((*before)[e], worn)) {
         entry    = (*before)[e];
         taken[e] = true;
+        from[w]  = e;
         break;
       }
     entry[kRel]     = worn.asset;
@@ -118,13 +124,26 @@ void write(const SceneProp& prop, Json& record) {
       entry.erase(kColor);
     else
       entry[kColor] = worn.color->empty() ? Json(nullptr) : Json(*worn.color);
-    out.push_back(std::move(entry));
+    entries.push_back(std::move(entry));
   }
-  // those it couldn't put on, as they were
-  for(size_t e = 0; e < taken.size(); ++e)
-    if(!taken[e] && (*before)[e].is_object())
+  // those it couldn't put on, as they were and where they were: the old app wears the list in its order,
+  // and its "#n" material keys count same-named materials in that order. What is worn keeps its order,
+  // each item at the latest after the entry it came from; what was put on since goes last.
+  Json   out  = Json::array();
+  size_t next = 0;  // the next item to write
+  for(size_t e = 0; e < had; ++e) {
+    if(taken[e]) {
+      const size_t through = size_t(std::ranges::find(from, e) - from.begin());
+      for(; next <= through && next < entries.size(); ++next)
+        out.push_back(std::move(entries[next]));
+      continue;
+    }
+    if((*before)[e].is_object())
       if(const auto worn = wornOf((*before)[e]); worn && std::ranges::contains(prop.keptWorn, wornIdentity(*worn)))
         out.push_back((*before)[e]);
+  }
+  for(; next < entries.size(); ++next)
+    out.push_back(std::move(entries[next]));
   figure[kWorn] = std::move(out);
 }
 

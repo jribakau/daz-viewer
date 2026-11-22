@@ -11,8 +11,10 @@
 #include "engine/daz/material.hpp"
 #include "engine/daz/mesh.hpp"
 #include "engine/daz/morph.hpp"
+#include "engine/daz/pose.hpp"
 #include "engine/daz/preset.hpp"
 #include "engine/daz/restyle.hpp"
+#include "engine/daz/shape_preset.hpp"
 #include "engine/daz/subdivide.hpp"
 #include "engine/daz/surfaces.hpp"
 #include "engine/daz/wardrobe.hpp"
@@ -36,6 +38,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <regex>
 #include <unordered_map>
 #include <set>
 #include <span>
@@ -519,16 +522,7 @@ public:
   std::vector<EditableFigure::WornMesh> takeFollowers() {
     std::vector<EditableFigure::WornMesh> worn;
     for(Follower& follower : m_followers)
-      worn.push_back({.set         = follower.set,
-                      .mesh        = std::move(follower.mesh),
-                      .uvs         = std::move(follower.uvs),
-                      .groups      = follower.groups,
-                      .strongest   = std::move(follower.strongest),
-                      .rigidity    = std::move(follower.rigidity),
-                      .morphFolder = std::move(follower.morphFolder),
-                      .geometry    = std::move(follower.geometry),
-                      .item        = std::move(follower.item),
-                      .owner       = follower.owner});
+      worn.push_back(wornOf(std::move(follower)));
     m_followers.clear();
     return worn;
   }
@@ -605,24 +599,15 @@ public:
                                 .own         = m_dials,
                                 .bodySkin    = std::move(m_bodySkin)};
     for(Shaped& shaped : m_shaped)
-      parts.meshes.push_back({.set         = shaped.set,
-                              .mesh        = std::move(shaped.mesh),
-                              .uvs         = std::move(shaped.uvs),
-                              .groups      = shaped.groups,
-                              .strongest   = std::move(shaped.strongest),
-                              .geometry    = std::move(shaped.geometry),
+      parts.meshes.push_back({.set       = shaped.set,
+                              .mesh      = std::make_shared<const PolygonMesh>(std::move(shaped.mesh)),
+                              .uvs       = shaped.uvs ? std::make_shared<const UvSet>(std::move(*shaped.uvs)) : nullptr,
+                              .groups    = shaped.groups,
+                              .strongest = std::move(shaped.strongest),
+                              .geometry  = std::move(shaped.geometry),
                               .subdivision = std::move(shaped.subdivision)});
     for(Follower& follower : m_followers)
-      parts.worn.push_back({.set         = follower.set,
-                            .mesh        = std::move(follower.mesh),
-                            .uvs         = std::move(follower.uvs),
-                            .groups      = follower.groups,
-                            .strongest   = std::move(follower.strongest),
-                            .rigidity    = std::move(follower.rigidity),
-                            .morphFolder = std::move(follower.morphFolder),
-                            .geometry    = std::move(follower.geometry),
-                            .item        = std::move(follower.item),
-                            .owner       = follower.owner});
+      parts.worn.push_back(wornOf(std::move(follower)));
     parts.items = m_worn;
     m_shaped.clear();
     m_followers.clear();
@@ -899,19 +884,21 @@ public:
   /// an emitter whose light is a flux has it spread over its parts' area once they are shaped
   /// (spreadFluxes). Before them, the surfaces as the asset came with its own presets, which its
   /// materials are made again from (MaterialSource, restyle), and what each is a surface of.
-  void lowerSurfaces(std::vector<Surface> base) {
+  void lowerSurfaces(std::vector<Surface> base, std::span<const scene::MaterialEdits> edits = {}) {
     m_base             = std::move(base);
     out.model.surfaces = factsOf(m_surfaces);
     for(size_t s = 0; s < m_surfaces.size(); ++s) {
       LoweredSurface lowered = lowerSurface(m_surfaces[s]);
-      const auto     index   = uint32_t(out.model.materials.size());
+      if(s < edits.size())
+        tintSurface(lowered, edits[s]);  // a scene file's tint, baked as it is decoded
+      const auto index = uint32_t(out.model.materials.size());
       out.model.materials.push_back(lowered.material);
       describeMaps(out.model.surfaces[s], lowered);
       if(lowered.hairGradient) {
         scene::Material& material = out.model.materials.back();
         material.baseColor        = glm::vec4(1.0f, 1.0f, 1.0f, material.baseColor.w);
         material.baseColorTexture = hairTexture(uint32_t(out.model.images.size()));
-        out.model.images.push_back(std::make_shared<const scene::Image>(hairImage(*lowered.hairGradient)));
+        out.model.images.push_back(std::make_shared<const scene::Image>(hairImage(*lowered.hairGradient, lowered.tint)));
       }
       for(auto& [slot, key] : lowered.textures)
         m_textures.push_back({.material = index, .slot = slot, .key = std::move(key)});
@@ -1533,6 +1520,19 @@ private:
     std::string             item;             // its node's label ("Genesis 9 Eyes"), else its name
     uint32_t                owner = kNoItem;  // its worn item (m_worn)
   };
+  // A follower as a figure keeps it: what is never changed once read shared by every figure that wears it
+  static EditableFigure::WornMesh wornOf(Follower&& follower) {
+    return {.set       = follower.set,
+            .mesh      = std::make_shared<const PolygonMesh>(std::move(follower.mesh)),
+            .uvs       = follower.uvs ? std::make_shared<const UvSet>(std::move(*follower.uvs)) : nullptr,
+            .groups    = follower.groups,
+            .strongest = std::move(follower.strongest),
+            .rigidity  = follower.rigidity ? std::make_shared<const Rigidity>(std::move(*follower.rigidity)) : nullptr,
+            .morphFolder = std::move(follower.morphFolder),
+            .geometry    = std::move(follower.geometry),
+            .item        = std::move(follower.item),
+            .owner       = follower.owner};
+  }
   // what it wears, each node of a file put on it that hangs from none of that file's, and what of the
   // model is its; and the item each placed node is of, by its key
   std::vector<EditableFigure::Item>         m_worn;
@@ -1698,7 +1698,7 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
   core::throwIfStopped(options.stop);
 
   // its materials, and the images they read decoded beside the rest, which reads none of them
-  builder.lowerSurfaces(std::move(base));
+  builder.lowerSurfaces(std::move(base), edits);
   for(size_t s = 0; s < setBy.size() && s < builder.out.model.surfaces.size(); ++s)
     builder.out.model.surfaces[s].preset = std::move(setBy[s]);
   // the thread its decoding starts from works at the import's priority, so its images always move on;
@@ -1741,12 +1741,93 @@ std::expected<LoadedAsset, std::string> loadAsset(AssetStore& store, const Asset
 namespace fv::daz {
 
 namespace {
-// Each texture of `material` reading an image of its model's past `base` (one put on, whose images are
-// put after the figure's)
-void imagesAfter(scene::Material& material, uint32_t base) {
+// A heel's file poses the feet: its foot and toe bones' channels, or the figure's foot dials
+// (body_ctrl_lFootHeeledShoe), as the old app's footChannels told them apart; a degree's half and a
+// dial's hundredth are what a file writes at rest, not a pose
+constexpr float kRestTurn = 0.5f;
+constexpr float kRestDial = 0.01f;
+bool            footish(std::string_view name) {
+  static const std::regex foot("foot|toe|heel|metatarsal", std::regex::ECMAScript | std::regex::icase | std::regex::optimize);
+  return std::regex_search(name.begin(), name.end(), foot);
+}
+
+// Where `values` turn bone `id` (or of name `name`) about `axis`; none: as its files stand it
+std::optional<float> turnOf(const ShapeValues& values, const std::string& id, const std::string& name, int axis) {
+  for(const PoseValue& value : values.pose)
+    if((value.bone == id || value.bone == name) && value.motion == Motion::Rotation && value.axis == axis)
+      return value.value;
+  return std::nullopt;
+}
+
+// The feet `file` (a heel's) poses on `figure`, put into `values` (DAZ Studio applies a wearable's scene
+// animations to the figure it goes on), each with what it was: its foot dials the figure has, its foot
+// bones' turns held to their limits (the old app's commitWear, for a heel made for this figure: its
+// channels axis by axis). None when it poses nothing (every value at rest).
+std::vector<EditableFigure::FootSet> footPoseOf(AssetStore& store, const std::string& file, const EditableFigure& figure, ShapeValues& values) {
+  std::vector<EditableFigure::FootSet> out;
+  const auto                           preset = readShapePreset(store, file);
+  if(!preset)
+    return out;
+  std::vector<std::pair<std::string, float>> dials;
+  std::vector<PoseValue>                     turns;
+  bool                                       poses = false;
+  for(const auto& [modifier, value] : preset->dials)
+    if(footish(modifier)) {
+      dials.emplace_back(modifier, value);
+      poses = poses || std::abs(value) > kRestDial;
+    }
+  for(const PoseValue& value : preset->pose)
+    if(value.motion == Motion::Rotation && value.axis >= 0 && value.axis < kGeneralAxis && footish(value.bone)) {
+      turns.push_back(value);
+      poses = poses || std::abs(value.value) > kRestTurn;
+    }
+  if(!poses)
+    return out;
+  for(const auto& [modifier, value] : dials) {
+    const std::string name = figure.nameOf(modifier);
+    if(name.empty())
+      continue;  // a dial the figure hasn't (a G9 heel's on G8)
+    EditableFigure::FootSet set{.dial = name, .value = value};
+    if(const auto was = values.dials.find(name); was != values.dials.end())
+      set.before = was->second;
+    values.dials[name] = value;
+    out.push_back(std::move(set));
+  }
+  // the bones', within their limits, each kept as it came out
+  std::vector<EditableFigure::FootSet> bones;
+  for(const PoseValue& turn : turns) {
+    const auto bone = figure.rig().find(turn.bone);
+    if(!bone)
+      continue;
+    const Bone& of = figure.rig().bones[*bone];
+    bones.push_back({.bone = of.id, .axis = turn.axis, .before = turnOf(values, of.id, of.name, turn.axis)});
+  }
+  applyPose(values, figure.poseRig(), turns);
+  for(EditableFigure::FootSet& set : bones) {
+    const std::optional<float> now = turnOf(values, set.bone, set.bone, set.axis);
+    if(now == set.before)
+      continue;  // it poses nothing there
+    set.value = now.value_or(0.0f);
+    out.push_back(std::move(set));
+  }
+  return out;
+}
+
+// How many of the vertices of item `item` of `parts` its feet hold: which of an outfit's items is its shoe
+size_t footVertices(const EditableFigure::Parts& parts, uint32_t item) {
+  size_t count = 0;
+  for(const EditableFigure::WornMesh& worn : parts.worn)
+    if(worn.owner == item)
+      for(const uint32_t bone : worn.strongest)
+        count += bone < parts.rig.bones.size() && footish(parts.rig.bones[bone].name) ? 1 : 0;
+  return count;
+}
+
+// Each texture of `material` (one put on) reading its image where `at` puts it among the figure's
+void imagesAt(scene::Material& material, std::span<const uint32_t> at) {
   for(scene::TextureRef* texture : material.textures())
     if(texture->image)
-      *texture->image += base;
+      texture->image = *texture->image < at.size() ? std::optional(at[*texture->image]) : std::nullopt;
 }
 }  // namespace
 
@@ -1782,8 +1863,9 @@ std::expected<Redressed, std::string> wearItems(AssetStore&                  sto
   for(const std::string& file : files)
     if(std::string error = builder.addDuf(file); !error.empty())
       failed.push_back(std::move(error));
-  std::vector<std::string> taken;
-  int64_t                  lastId = 0;
+  // the keys and numbers of what it wears, and of what its scene file has it wear that it couldn't put on
+  std::vector<std::string> taken  = wearer.takenKeys;
+  int64_t                  lastId = wearer.lastId;
   for(const EditableFigure::Item& item : figure.items()) {
     taken.push_back(item.key);
     lastId = std::max(lastId, item.id);
@@ -1851,7 +1933,15 @@ std::expected<Redressed, std::string> wearItems(AssetStore&                  sto
   const scene::Model& added = builder.out.model;
   const auto          sets = uint32_t(model.vertices.size()), skins = uint32_t(model.skins.size()),
                       parts = uint32_t(model.parts.size()), materials = uint32_t(model.materials.size()),
-                      imageBase = uint32_t(model.images.size()), lights = uint32_t(model.lights.size());
+                      lights = uint32_t(model.lights.size());
+  // its images after the figure's, each once: one the figure holds already (holdImages) is its
+  std::vector<uint32_t> imageAt;
+  for(const std::shared_ptr<const scene::Image>& image : added.images) {
+    const auto found = std::ranges::find(model.images, image);
+    imageAt.push_back(uint32_t(found - model.images.begin()));
+    if(found == model.images.end())
+      model.images.push_back(image);
+  }
   model.nodes = added.nodes;
   for(const scene::Skin& skin : added.skins)
     model.skins.push_back(skin);
@@ -1870,10 +1960,9 @@ std::expected<Redressed, std::string> wearItems(AssetStore&                  sto
   for(const scene::NodePlacement& placement : added.placements)
     model.placements.push_back({.part = placement.part + parts, .node = placement.node});
   for(scene::Material material : added.materials) {
-    imagesAfter(material, imageBase);
+    imagesAt(material, imageAt);
     model.materials.push_back(std::move(material));
   }
-  model.images.insert(model.images.end(), added.images.begin(), added.images.end());
   model.surfaces.insert(model.surfaces.end(), added.surfaces.begin(), added.surfaces.end());
   model.lights.insert(model.lights.end(), added.lights.begin(), added.lights.end());
   out.materialWas = std::move(left.materialWas);
@@ -1903,6 +1992,32 @@ std::expected<Redressed, std::string> wearItems(AssetStore&                  sto
   }
   dressed.rig = builder.rig();
   dressed.itemBones.insert(dressed.itemBones.end(), builder.itemBones().begin(), builder.itemBones().end());
+  // a heel's file poses the figure's feet, which it rests shaped for (every heel in the library, G8 and
+  // G9, sits around a flat foot with its heel below the floor): set once for the file, kept by the item
+  // of it with the most of its vertices on the feet (an outfit's shoes, not its dress), so the feet go
+  // back when that one comes off
+  ShapeValues values = wearer.values;
+  for(const std::string& file : files) {
+    std::vector<uint32_t> ofFile;
+    for(auto i = itemBase; i < dressed.items.size(); ++i)
+      if(pathKey(dressed.items[i].asset) == pathKey(file))
+        ofFile.push_back(i);
+    if(ofFile.empty())
+      continue;
+    std::vector<EditableFigure::FootSet> feet = footPoseOf(store, file, figure, values);
+    if(feet.empty())
+      continue;
+    uint32_t owner = ofFile.front();
+    size_t   most  = 0;
+    for(const uint32_t i : ofFile)
+      if(const size_t on = ofFile.size() > 1 ? footVertices(dressed, i) : 0; on > most) {
+        owner = i;
+        most  = on;
+      }
+    for(const EditableFigure::FootSet& set : feet)
+      out.feet.push_back({.dial = set.dial, .bone = set.bone, .axis = set.axis, .value = set.value});
+    dressed.items[owner].feet = std::move(feet);
+  }
   std::vector<double> areas = std::move(left.areas);
   for(size_t m = 0; m < added.materials.size(); ++m)
     areas.push_back(builder.out.materials->area(m));
@@ -1921,7 +2036,7 @@ std::expected<Redressed, std::string> wearItems(AssetStore&                  sto
   wornWas.resize(out.figure->parts().worn.size());
   const std::shared_ptr<Shape> made = wearer.shape ? reshelved(*wearer.shape, wornWas) : nullptr;
   step(&Redressed::Steps::merged);
-  Reshaped shaped = out.figure->reshape(store, wearer.values, model, made.get(), wearing.stop);
+  Reshaped shaped = out.figure->reshape(store, values, model, made.get(), wearing.stop);
   step(&Redressed::Steps::fitted);
   out.model = std::move(shaped.model);
   out.pose  = std::move(shaped.pose);

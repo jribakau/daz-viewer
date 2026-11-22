@@ -15,12 +15,19 @@ namespace fv::daz {
 struct LoadedAsset;
 }  // namespace fv::daz
 
-/// What the session makes of what a DAZ figure wears for the rest of it (session_wardrobe.cpp)
-namespace fv::session::detail {
+namespace fv::session {
 
 /// The vertex sets of `prop`'s worn items it doesn't draw (Prop::hiddenItems), in order: what flatten
-/// leaves unplaced (scene::FlattenOptions::hidden)
+/// leaves out (scene::FlattenOptions::hidden), and an export writes hidden
 std::vector<uint32_t> hiddenSets(const doc::Prop& prop);
+/// The lights of `prop`'s worn items it doesn't draw, in order: what flatten leaves dark
+/// (scene::FlattenOptions::hiddenLights)
+std::vector<uint32_t> hiddenLights(const doc::Prop& prop);
+
+}  // namespace fv::session
+
+/// What the session makes of what a DAZ figure wears for the rest of it (session_wardrobe.cpp)
+namespace fv::session::detail {
 
 /// What a scene file's figure `read` wears, as `loaded` put it on, into `prop`: the items the file has
 /// hidden, hidden; those it couldn't put on (a product not installed here) kept to be saved back

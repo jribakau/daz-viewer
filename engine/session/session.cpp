@@ -120,7 +120,7 @@ struct Read {
   std::shared_ptr<const daz::EditableFigure> figure;
   std::shared_ptr<const daz::Shape>          shape;
   std::vector<std::string>                   hiddenItems;  // what a figure wears that its file hides
-  std::vector<std::string>                   unworn;       // and what it couldn't put on
+  std::vector<doc::Unworn>                   unworn;       // and what it couldn't put on
   std::string                                problem;
   std::string                                notice;
 };
@@ -364,15 +364,16 @@ void Session::editLanded(std::shared_ptr<const doc::Scene> scene, std::string la
 
 void Session::thinHistory() {
   // each figure's stand-in: the farthest version's model of it (its oldest undo, else its farthest
-  // redo), which the others far back share; patchBeyond goes from there inwards
+  // redo), which the others far back share; patchBeyond goes from there inwards. A prop that put
+  // something on or took it off is another figure since: each of its figures has a stand-in of its own.
   struct StandIn {
     std::shared_ptr<const daz::EditableFigure> figure;
     std::shared_ptr<const scene::Model>        model;
     scene::NodePose                            pose;
     std::shared_ptr<const daz::Shape>          shape;
   };
-  std::map<uint32_t, StandIn>                                    standIns;  // by prop id
-  std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>> thinned;   // each version once
+  std::map<std::pair<uint32_t, const daz::EditableFigure*>, StandIn> standIns;  // by prop id and figure
+  std::map<const doc::Scene*, std::shared_ptr<const doc::Scene>>     thinned;   // each version once
   m_history.patchBeyond(kShapedSteps, [&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
     if(!version || version == m_doc.scene)
       return version;
@@ -384,8 +385,9 @@ void Session::thinHistory() {
       const doc::Prop& prop = version->props[i];
       if(!prop.figure || !prop.model)
         continue;
-      const auto [standIn, first] = standIns.try_emplace(prop.id, StandIn{prop.figure, prop.model, prop.pose, prop.shape});
-      if(first || standIn->second.figure != prop.figure || standIn->second.model == prop.model)
+      const auto [standIn, first] =
+          standIns.try_emplace({prop.id, prop.figure.get()}, StandIn{prop.figure, prop.model, prop.pose, prop.shape});
+      if(first || standIn->second.model == prop.model)
         continue;
       if(!lighter)
         lighter = std::make_shared<doc::Scene>(*version);
@@ -476,9 +478,10 @@ void Session::startDraw() {
     auto       flattened = std::make_shared<scene::RenderScene>();
     for(const doc::Prop& prop : version->props)
       if(prop.model && doc::drawn(*version, prop)) {
-        const std::vector<uint32_t> hidden = detail::hiddenSets(prop);  // what it wears that it hides
-        scene::flatten(*prop.model, prop.pose, doc::toWorld(*version, prop), *flattened,
-                       {.settleStrands = prop.settleHair, .prop = prop.id, .materials = doc::drawnMaterials(prop), .hidden = hidden});
+        const std::vector<uint32_t> hidden = hiddenSets(prop), dark = hiddenLights(prop);  // what it wears that it hides
+        scene::flatten(
+            *prop.model, prop.pose, doc::toWorld(*version, prop), *flattened,
+            {.settleStrands = prop.settleHair, .prop = prop.id, .materials = doc::drawnMaterials(prop), .hidden = hidden, .hiddenLights = dark});
       }
     const scene::Bounds bounds    = flattened->bounds();  // a pass over every vertex placed: here, too
     const double        flattenMs = msSince(started);
@@ -619,7 +622,7 @@ void Session::takeModel(uint32_t                                   id,
                         std::shared_ptr<const daz::EditableFigure> figure,
                         std::shared_ptr<const daz::Shape>          shape,
                         std::vector<std::string>                   hiddenItems,
-                        std::vector<std::string>                   unworn) {
+                        std::vector<doc::Unworn>                   unworn) {
   doc::Prop figured;  // its figure's, the same in every version
   takeFigure(figured, std::move(figure), std::move(shape));
   // each version once, so the versions that were one (the saved one and a step back) stay one

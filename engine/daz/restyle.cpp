@@ -9,6 +9,7 @@
 #include "engine/scene/color.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <format>
 #include <numeric>
@@ -29,6 +30,9 @@ constexpr std::string_view kBump           = "Bump Strength";
 constexpr std::string_view kGlossyRough    = "Glossy Roughness";
 constexpr std::string_view kLobeRough      = "Specular Lobe 1 Roughness";
 constexpr std::string_view kDualLobeWeight = "Dual Lobe Specular Weight";
+// a tint's strength where none is set: all of it; and where ImageKey::tint keeps it
+constexpr float  kFullTint     = 1.0f;
+constexpr size_t kTintStrength = 3;
 
 // A path a scene file names, as a library path: forward slashes, no leading one
 std::string libraryPathOf(std::string_view path) {
@@ -144,6 +148,8 @@ std::expected<scene::Image, std::string> ImageReader::decode(const ImageKey& key
   auto image = read(key.path, key.srgb);
   if(image && opacity)
     takeAlpha(*image, *opacity);
+  if(image && key.tint[kTintStrength] > 0.0f)
+    recolourImage(*image, {.color = glm::vec3(key.tint[0], key.tint[1], key.tint[2]), .strength = key.tint[kTintStrength]}, key.srgb);
   return image;
 }
 
@@ -180,7 +186,28 @@ void describeMaps(scene::SurfaceFacts& facts, const LoweredSurface& lowered) {
   facts.textures = lowered.listed;
 }
 
-scene::Image hairImage(const HairBlend& hair) {
+void tintSurface(LoweredSurface& lowered, const scene::MaterialEdits& edits) {
+  const std::optional<glm::vec3> color = edits.color(scene::edit::kRecolor);
+  if(!color)
+    return;
+  const Recolour tint{.color = *color, .strength = edits.number(scene::edit::kRecolorStrength).value_or(kFullTint)};
+  if(!(tint.strength > 0.0f))
+    return;
+  if(lowered.hairGradient) {
+    lowered.tint = tint;
+    return;
+  }
+  const auto base =
+      std::ranges::find(lowered.textures, LoweredSurface::Slot::BaseColor, &std::pair<LoweredSurface::Slot, ImageKey>::first);
+  if(base != lowered.textures.end() && !base->second.path.empty())
+    base->second.tint = {tint.color.x, tint.color.y, tint.color.z, tint.strength};
+  else {  // no map to bake it into: its colour moves
+    const glm::vec3 color3     = recolourFlat(glm::vec3(lowered.material.baseColor), tint);
+    lowered.material.baseColor = glm::vec4(color3, lowered.material.baseColor.w);
+  }
+}
+
+scene::Image hairImage(const HairBlend& hair, const Recolour& tint) {
   scene::Image            image{.format = io::rgba8Format(true), .width = 1, .height = kHairGradientTexels};
   std::vector<std::byte>& texels = image.levels.emplace_back(size_t(kHairGradientTexels) * kRgba);
   for(uint32_t i = 0; i < kHairGradientTexels; ++i) {
@@ -191,6 +218,7 @@ scene::Image hairImage(const HairBlend& hair) {
     texels[i * kRgba + 3] = kWhite;
   }
   io::makeLevels(image, true);
+  recolourGradient(image, tint);
   return image;
 }
 
@@ -298,35 +326,6 @@ std::vector<std::string> applyChoices(AssetStore&                           stor
           (*setBy)[i].clear();
       }
     };
-    // each worn item's colour on its surfaces as it came, the item selected, before the rest
-    for(const auto& [key, rel] : choices.colors) {
-      if(rel.empty())
-        continue;  // its own
-      std::vector<size_t> on;
-      for(size_t i = 0; i < own.size(); ++i)
-        if(own[i].worn == key)
-          on.push_back(i);
-      if(on.empty()) {
-        notes.push_back(std::format("its worn item {} isn't there for its colour {}", key, rel));
-        continue;
-      }
-      const auto preset = store.file(libraryPathOf(rel));
-      if(!preset) {
-        notes.push_back(preset.error());
-        continue;
-      }
-      std::vector<Surface> some;
-      for(const size_t i : on)
-        some.push_back(surfaces[i]);
-      const PresetResult result = applyPreset(store, **preset, some, some.front().item);
-      for(size_t k = 0; k < on.size(); ++k)
-        surfaces[on[k]] = std::move(some[k]);
-      if(setBy)
-        for(const size_t k : result.surfaces)
-          (*setBy)[on[k]] = rel;
-      if(result.changed == 0)
-        notes.push_back(std::format("the colour {} is for none of its item's surfaces", rel));
-    }
     for(const std::string& preset : choices.presets)
       put(preset, all, false);
     if(choices.skin) {
@@ -346,6 +345,38 @@ std::vector<std::string> applyChoices(AssetStore&                           stor
     for(const scene::MaterialChoices::Tattoo& tattoo : choices.tattoos)
       if(tattoo.on)
         put(tattoo.rel, skin, false);
+    // each worn item's colour, after the presets (the old app's order): the item back as it came, so the
+    // colour takes the place of a preset that reached it, then the colour on it, the item selected
+    for(const auto& [key, rel] : choices.colors) {
+      std::vector<size_t> on;
+      for(size_t i = 0; i < own.size(); ++i)
+        if(own[i].worn == key)
+          on.push_back(i);
+      if(on.empty()) {
+        if(!rel.empty())
+          notes.push_back(std::format("its worn item {} isn't there for its colour {}", key, rel));
+        continue;
+      }
+      backToOwn(on);
+      if(rel.empty())
+        continue;  // its own
+      const auto preset = store.file(libraryPathOf(rel));
+      if(!preset) {
+        notes.push_back(preset.error());
+        continue;
+      }
+      std::vector<Surface> some;
+      for(const size_t i : on)
+        some.push_back(surfaces[i]);
+      const PresetResult result = applyPreset(store, **preset, some, some.front().item);
+      for(size_t k = 0; k < on.size(); ++k)
+        surfaces[on[k]] = std::move(some[k]);
+      if(setBy)
+        for(const size_t k : result.surfaces)
+          (*setBy)[on[k]] = rel;
+      if(result.changed == 0)
+        notes.push_back(std::format("the colour {} is for none of its item's surfaces", rel));
+    }
     if(!choices.shaders.empty()) {
       const std::vector<std::string> keys = surfaceKeys(own);
       for(const auto& [key, shader] : choices.shaders) {
@@ -365,6 +396,96 @@ std::vector<std::string> applyChoices(AssetStore&                           stor
   for(size_t i = 0; i < surfaces.size() && i < edits.size(); ++i)
     swapMaps(surfaces[i], edits[i]);
   return notes;
+}
+
+std::vector<uint8_t> presetsOnItems(AssetStore&                  store,
+                                    const MaterialSource&        source,
+                                    std::span<const std::string> keys,
+                                    std::span<const std::string> files) {
+  const AssetStore::InUse inUse(store);  // the presets read for it let go once it is told
+  std::vector<uint8_t>    out(files.size(), 0);
+  std::vector<Surface>    on;
+  for(const Surface& surface : source.base())
+    if(std::ranges::contains(keys, surface.worn))
+      on.push_back(surface);
+  if(on.empty())
+    return out;
+  for(size_t f = 0; f < files.size(); ++f) {
+    const auto preset = store.file(libraryPathOf(files[f]));
+    if(!preset)
+      continue;
+    if(const ShaderPreset shader = shaderPresetOf(**preset); shader == ShaderPreset::NoValues || shader == ShaderPreset::OtherShader)
+      continue;
+    std::vector<Surface> some = on;
+    out[f]                    = applyPreset(store, **preset, some, some.front().item).changed > 0 ? 1 : 0;
+  }
+  return out;
+}
+
+namespace {
+// What a surface's shader is, by its label (shaderLabel): 3Delight's (an item from before Iray), Iray's
+bool legacyShader(std::string_view shader) {
+  return shaderLabel(shader).find("3Delight") != std::string::npos;
+}
+bool irayShader(std::string_view shader) {
+  const std::string label = shaderLabel(shader);
+  return label == "Iray Uber" || label == "PBRSkin" || label.find("Iray") != std::string::npos;
+}
+// A map as two presets name the same: forward slashes, no leading one, any case
+std::string mapKey(const std::optional<std::string>& path) {
+  std::string key = libraryPathOf(path.value_or(""));
+  std::ranges::transform(key, key.begin(), [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
+  return key;
+}
+// a map a candidate keeps counts over any number of values it sets (the old app's score)
+constexpr int64_t kKeptMapScore = 1000000;
+}  // namespace
+
+std::optional<std::string> chooseIrayPreset(AssetStore&                  store,
+                                            const MaterialSource&        source,
+                                            std::span<const std::string> keys,
+                                            std::span<const std::string> candidates) {
+  const AssetStore::InUse inUse(store);
+  std::vector<Surface>    on;
+  for(const Surface& surface : source.base())
+    if(std::ranges::contains(keys, surface.worn))
+      on.push_back(surface);
+  const auto legacy = std::ranges::count_if(on, [](const Surface& surface) { return legacyShader(surface.shader); });
+  if(legacy == 0)
+    return std::nullopt;  // Iray's already, or nothing of it is 3Delight's
+  std::optional<std::string> best;
+  int64_t                    bestScore = -1;
+  for(const std::string& candidate : candidates) {
+    const auto preset = store.file(libraryPathOf(candidate));
+    if(!preset)
+      continue;
+    std::vector<Surface> some   = on;
+    const PresetResult   result = applyPreset(store, **preset, some, some.front().item);
+    if(result.surfaces.empty() || result.mostValues < kWholeMaterial)
+      continue;  // an option (a gloss, a wet look), not a whole material
+    bool    keeps = true, iray = true;
+    int64_t covered = 0, maps = 0;
+    for(const size_t s : result.surfaces) {
+      iray = iray && irayShader(some[s].shader);
+      covered += legacyShader(on[s].shader) ? 1 : 0;
+      for(const std::string_view channel : {kDiffuse, kNormal}) {
+        const std::optional<std::string> now = some[s].channels.image(channel);
+        if(!now)
+          continue;
+        if(mapKey(now) == mapKey(on[s].channels.image(channel)))
+          ++maps;
+        else
+          keeps = false;  // another colour of it, not its own in Iray
+      }
+    }
+    if(!iray || !keeps || covered * 2 < legacy)
+      continue;
+    if(const int64_t score = maps * kKeptMapScore + int64_t(result.mostValues); score > bestScore) {
+      best      = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 std::expected<PresetReach, std::string> presetReach(AssetStore& store, const MaterialSource& source, const std::string& file) {
@@ -408,6 +529,8 @@ Restyled restyle(AssetStore&                           store,
   lowered.reserve(surfaces.size());
   for(size_t i = 0; i < surfaces.size(); ++i) {
     lowered.push_back(lowerSurface(surfaces[i]));
+    if(i < edits.size())
+      tintSurface(lowered.back(), edits[i]);
     describeMaps(out.materials.surfaces[i], lowered.back());
     out.materials.surfaces[i].preset = std::move(setBy[i]);
   }
@@ -453,7 +576,7 @@ Restyled restyle(AssetStore&                           store,
     if(surface.hairGradient) {
       material.baseColor        = glm::vec4(1.0f, 1.0f, 1.0f, material.baseColor.w);
       material.baseColorTexture = hairTexture(uint32_t(out.materials.images.size()));
-      out.materials.images.push_back(std::make_shared<const scene::Image>(hairImage(*surface.hairGradient)));
+      out.materials.images.push_back(std::make_shared<const scene::Image>(hairImage(*surface.hairGradient, surface.tint)));
     }
     for(const auto& [which, key] : surface.textures) {
       const auto image = held.find(key);

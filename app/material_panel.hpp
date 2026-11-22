@@ -48,8 +48,10 @@ public:
   /// (a layered image a tattoo where it reaches the skin)
   /// @return what happened, for the Library's status
   QString putOn(const std::string& file, const std::string& type);
-  /// Picks the selected prop's material `material` to show, as a click on it would (the Wardrobe tab's)
-  void pick(uint32_t material);
+  /// Picks the selected prop's material `material` to show, as a click on it would (the Wardrobe tab's);
+  /// with a `group` of it (a worn item's surfaces, `groupName`'s), an edit goes to all of them, as the
+  /// Wardrobe's row-wide edits do, until another surface is picked
+  void pick(uint32_t material, std::vector<uint32_t> group = {}, std::string groupName = {});
 
 private:
   /// What a value row's control reads and sets
@@ -104,8 +106,10 @@ private:
   std::optional<uint32_t>            m_material;           // its surface picked
   uint32_t                           m_picksSeen = 0;      // the session's picks taken in (a click picks a surface)
   bool                               m_group     = false;  // edits go to the picked surface's group
-  std::optional<session::Session::PresetSlot> m_asking;    // what the Library's next preset is for
-  std::string                                 m_layout;    // what the rows were built for
+  std::vector<uint32_t>              m_given;      // a group the Wardrobe tab handed over (a worn item's surfaces)
+  std::string                        m_givenName;  // what it is of (the item's name)
+  std::optional<session::Session::PresetSlot> m_asking;         // what the Library's next preset is for
+  std::string                                 m_layout;         // what the rows were built for
   bool                               m_rebuildPending = false;  // built again once the event that changed it is done
   std::array<int, 5>                 m_fixedRows{};             // each section's rows that always show (looks, maps)
   std::string                        m_listed;                  // what the surface list was filled with

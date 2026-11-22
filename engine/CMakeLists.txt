@@ -145,6 +145,7 @@ fv_module(daz
     daz/morph.cpp daz/morph.hpp
     daz/pose.cpp daz/pose.hpp
     daz/preset.cpp daz/preset.hpp
+    daz/recolour.cpp daz/recolour.hpp
     daz/restyle.cpp daz/restyle.hpp
     daz/rig.cpp daz/rig.hpp
     daz/script_preset.cpp daz/script_preset.hpp

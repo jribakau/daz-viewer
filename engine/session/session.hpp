@@ -388,8 +388,10 @@ public:
   /// `id` without reading the figure again (daz::wearItems: read on the restyler, fitted to its shape and
   /// pose), then a new version, an undo step; what it wore of the same garment goes off with it. A file
   /// it wears already is taken off instead (a second click took it off in the old app). What it did is
-  /// a notice; why it couldn't, an error.
-  void putOn(uint32_t id, const std::string& file);
+  /// a notice; why it couldn't, an error. With a `colour` (a material preset's library path), it goes on in
+  /// that colour (MaterialChoices::colors), one step with it; else a 3Delight-era item takes the one of
+  /// `iray` (its product's material presets) that keeps its look in Iray (daz::chooseIrayPreset).
+  void putOn(uint32_t id, const std::string& file, std::string colour = {}, std::vector<std::string> iray = {});
   /// Takes figure `id`'s items `keys` (daz::EditableFigure::Item::key) off, their own dials, colours and
   /// surfaces' edits going with them: an undo step, made on the restyler
   void takeOffItems(uint32_t id, std::vector<std::string> keys);
@@ -403,6 +405,14 @@ public:
   std::vector<std::string> itemsFrom(uint32_t id, const std::string& file) const;
   /// Whether something is being put on or taken off figure `id`
   bool dressing(uint32_t id) const;
+  /// Whether figure `id`'s item `key` wears `colour` because it was picked as it went on: its installed
+  /// Iray material, the item being 3Delight's (putOn's `iray`)
+  bool colourPicked(uint32_t id, const std::string& key, const std::string& colour) const;
+  /// What tells which material presets land on figure `id`'s items `keys` as their colour
+  /// (daz::presetsOnItems): a function to call off the UI thread, as it reads them; none when it can't
+  /// be told (the figure wasn't read from the content library)
+  std::function<std::vector<uint8_t>(std::span<const std::string> files)> presetsOnItems(uint32_t id,
+                                                                                         std::vector<std::string> keys) const;
 
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
@@ -471,7 +481,7 @@ private:
                  std::shared_ptr<const daz::EditableFigure> figure      = {},
                  std::shared_ptr<const daz::Shape>          shape       = {},
                  std::vector<std::string>                   hiddenItems = {},
-                 std::vector<std::string>                   unworn      = {});
+                 std::vector<doc::Unworn>                   unworn      = {});
   /// Reshapes, on the shaper, each DAZ figure the document draws whose model is behind its dials,
   /// unless one is on its way already
   void reshapeStale();
@@ -620,6 +630,9 @@ private:
     // change, the step's name it may tell better (the eyes), or why it can't go on
     std::function<MaterialChange(daz::AssetStore&, const daz::MaterialSource&, const scene::MaterialChoices&, std::string& error, std::string& label)> resolve;
     uint64_t asked = 0;  // the history's mark as it was asked for: a drag begun since stays one step (editLanded)
+    // what a drag's values are of (a tint dragged): one waiting is replaced by the next of its kind, and
+    // each that lands joins the step of the one before it (History::record's kind); empty: neither
+    std::string kind;
   };
   // what a prop's materials are made from, and what it was read as: its model, and a figure's editable
   // figure, whose reshaped models share its materials (a reshape changes the geometry alone)
@@ -637,6 +650,8 @@ private:
   struct Dressing;
   std::deque<std::shared_ptr<Dressing>> m_dressings;
   bool                                  m_dressingUnderWay = false;
+  // the colours picked as an item went on (its Iray material), by prop and item key
+  std::map<std::pair<uint32_t, std::string>, std::string> m_pickedColours;
   /// Makes the next wear or take-off asked for, unless one is under way
   void startDressing();
   // last: they may still run a job that reads the rest. Environment images are read on a loader of

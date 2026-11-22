@@ -386,7 +386,8 @@ TEST(SessionWardrobe, AnOldFilesHiddenItemIsOnSoItsSurfacesKeysAreAsTheOldAppCou
   const auto* jacket = itemFrom(prop, "Jacket");
   ASSERT_TRUE(shirt && jacket);
   EXPECT_EQ(prop.hiddenItems, std::vector<std::string>{shirt->key});
-  EXPECT_EQ(prop.unworn, std::vector<std::string>{"people/clothing/gone.duf|Gone"});
+  ASSERT_EQ(prop.unworn.size(), 1u);
+  EXPECT_EQ(prop.unworn[0].identity, "people/clothing/gone.duf|Gone");
   EXPECT_EQ(fv::doc::editsOf(prop, jacket->materials[0]).number("roughness"), 0.25f);
   EXPECT_FALSE(fv::doc::editsOf(prop, shirt->materials[0]).has("roughness"));
   EXPECT_EQ(drawnMaterials(display), (std::vector<std::string>{"Cloth", "Skin"}));
@@ -402,4 +403,149 @@ TEST(SessionWardrobe, AnOldFilesHiddenItemIsOnSoItsSurfacesKeysAreAsTheOldAppCou
   EXPECT_EQ(worn[1]["cloth"]["on"], false);
   EXPECT_EQ(worn[1]["key"], jacket->key);
   EXPECT_EQ(worn[2], Json::parse(R"({"rel": "People/Clothing/Gone.duf", "visible": true, "label": "Gone"})"));
+}
+
+TEST(SessionWardrobe, AColourAskedForWhileSomethingGoesOnIsMadeAgainNotLost) {
+  const std::filesystem::path library = writeLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  session.putOn(id, "People/Clothing/Shirt.duf");
+  settle(session, display, ui);
+  // the jacket going on (on the restyler), and the shirt's colour asked for behind it: the jacket lands
+  // first, a figure the colour wasn't made for, which it is made again for
+  session.putOn(id, "People/Clothing/Jacket.duf");
+  session.setItemColor(id, {"w1"}, "People/Clothing/Shirt Blue.duf");
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  const fv::doc::Prop& prop = propOf(session, id);
+  ASSERT_EQ(prop.figure->items().size(), 2u);
+  ASSERT_TRUE(prop.materials);
+  EXPECT_EQ(prop.materials->choices.colors,
+            (std::vector<std::pair<std::string, std::string>>{{"w1", "People/Clothing/Shirt Blue.duf"}}));
+  EXPECT_EQ(glm::vec3(fv::doc::materialsOf(prop)[1].baseColor), glm::vec3(0, 0, 1));
+  EXPECT_EQ(session.history().undoLabel(), "Colour Shirt: Shirt Blue");
+}
+
+TEST(SessionWardrobe, SomethingPutOnInAColourIsOneStepAndAHiddenItemIsntOnTheGpu) {
+  const std::filesystem::path library = writeLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id   = addFigure(session, display, ui, library);
+  const auto                  bare = session.document().scene;
+  session.putOn(id, "People/Clothing/Shirt.duf", "People/Clothing/Shirt Blue.duf");
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  const fv::doc::Prop& prop = propOf(session, id);
+  ASSERT_EQ(prop.figure->items().size(), 1u);
+  EXPECT_EQ(glm::vec3(fv::doc::materialsOf(prop)[1].baseColor), glm::vec3(0, 0, 1));
+  EXPECT_EQ(session.history().undoLabel(), "Put Shirt on Fig in Shirt Blue");
+  // worn already: the colour goes on it, not off
+  session.putOn(id, "People/Clothing/Shirt.duf", "");
+  settle(session, display, ui);
+  EXPECT_EQ(propOf(session, id).figure->items().size(), 0u);  // "" is no colour: a second click takes it off
+  session.undo();
+  // hidden, its vertex sets aren't put in the scene drawn
+  session.setItemsShown(id, {"w1"}, false);
+  settle(session, display, ui);
+  EXPECT_EQ(display.scenes.back().scene->vertices.size(), 1u);
+  session.undo();
+  session.undo();
+  EXPECT_EQ(session.document().scene, bare);
+}
+
+TEST(SessionWardrobe, StepsFarBackShareAModelOfEachFigureThePropWas) {
+  const std::filesystem::path library = writeLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  session.putOn(id, "People/Clothing/Shirt.duf");
+  settle(session, display, ui);
+  const auto    dressed = propOf(session, id).model;  // the farthest step with the shirt on
+  constexpr int kSteps  = 8;
+  for(int step = 1; step <= kSteps; ++step) {
+    session.setDials(id, {{"body_bs_LoosenNeck@w1", 0.1f * float(step)}}, "Loosen Neck");
+    settle(session, display, ui);
+  }
+  // going back: the nearest steps have their own models, those further back share the one the shirt
+  // went on with (the step before the shirt is another figure's, which they don't wait for)
+  std::vector<std::shared_ptr<const fv::scene::Model>> models;
+  for(int step = 1; step < kSteps; ++step) {
+    session.undo();
+    models.push_back(propOf(session, id).model);
+  }
+  constexpr size_t kNear = 4;  // Session's kShapedSteps
+  for(size_t i = kNear; i < models.size(); ++i)
+    EXPECT_EQ(models[i], dressed) << i;
+}
+
+TEST(SessionWardrobe, AFilesItemItCouldntPutOnKeepsItsKeyAndNumberAndItsPlace) {
+  const std::filesystem::path library = writeLibrary();
+  const std::filesystem::path path    = folder() / "unworn.fvscene";
+  std::ofstream(path, std::ios::binary) << R"({"version": 3, "app": "Figure Viewer", "props": [
+    {"id": "p:1", "kind": "character", "name": "Fig", "parent": null, "visible": true,
+     "transform": {"t": [0, 0, 0], "r": [0, 0, 0, 1], "e": [0, 0, 0], "s": [1, 1, 1]},
+     "source": {"path": null, "rel": "People/Fig.duf", "format": "duf"},
+     "figure": {"worn": [{"rel": "People/Clothing/Gone.duf", "visible": true, "label": "Gone", "id": 9, "key": "w2", "tight": 0.4},
+                         {"rel": "People/Clothing/Shirt.duf", "visible": true, "label": "Shirt", "id": 3, "key": "w1"}],
+                "morphs": {}, "pose": [], "materialPresets": []}}]})";
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.setViewSize(800, 600);
+  session.open(path);
+  settle(session, display, ui);
+  (void)session.takeErrors();
+  const uint32_t id = session.document().scene->props.at(0).id;
+  // the jacket put on: not the gone file's key or number
+  session.putOn(id, "People/Clothing/Jacket.duf");
+  settle(session, display, ui);
+  const fv::daz::EditableFigure::Item* jacket = itemFrom(propOf(session, id), "Jacket");
+  ASSERT_TRUE(jacket);
+  EXPECT_EQ(jacket->key, "w3");
+  EXPECT_EQ(jacket->id, 10);
+  // saved: the gone one as it was and where it was, the jacket a record of its own after them
+  ASSERT_EQ(session.save(path), "");
+  std::ifstream in(path, std::ios::binary);
+  const Json    worn = Json::parse(in)["props"][0]["figure"]["worn"];
+  ASSERT_EQ(worn.size(), 3u);
+  EXPECT_EQ(worn[0]["rel"], "People/Clothing/Gone.duf");
+  EXPECT_EQ(worn[0]["tight"], 0.4);
+  EXPECT_EQ(worn[1]["key"], "w1");
+  EXPECT_EQ(worn[2]["key"], "w3");
+  EXPECT_FALSE(worn[2].contains("tight"));
+}
+
+TEST(SessionWardrobe, AWearAfterAFilesPresetWasTakenOffDoesntBringItBack) {
+  const std::filesystem::path library = writeLibrary();
+  std::ofstream(library / "People/Skin Red.duf", std::ios::binary)
+      << R"({"scene": {"animations": [{"url": "name://@selection#materials/Skin:?diffuse/value", "keys": [[0, [1, 0, 0]]]}]}})";
+  const std::filesystem::path path = folder() / "red.fvscene";
+  std::ofstream(path, std::ios::binary) << R"({"version": 3, "app": "Figure Viewer", "props": [
+    {"id": "p:1", "kind": "character", "name": "Fig", "parent": null, "visible": true,
+     "transform": {"t": [0, 0, 0], "r": [0, 0, 0, 1], "e": [0, 0, 0], "s": [1, 1, 1]},
+     "source": {"path": null, "rel": "People/Fig.duf", "format": "duf"},
+     "figure": {"worn": [], "morphs": {}, "pose": [], "materialPresets": ["People/Skin Red.duf"]}}]})";
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.setViewSize(800, 600);
+  session.open(path);
+  settle(session, display, ui);
+  const uint32_t id     = session.document().scene->props.at(0).id;
+  const auto     skinOf = [&] { return glm::vec3(fv::doc::materialsOf(propOf(session, id))[0].baseColor); };
+  EXPECT_EQ(skinOf(), glm::vec3(1, 0, 0));  // read with it
+  session.removeMaterialPreset(id, "People/Skin Red.duf");
+  settle(session, display, ui);
+  EXPECT_EQ(skinOf(), glm::vec3(1));
+  // the model's own materials were read with it: a wear makes them again without it
+  session.putOn(id, "People/Clothing/Shirt.duf");
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  EXPECT_EQ(skinOf(), glm::vec3(1));
 }

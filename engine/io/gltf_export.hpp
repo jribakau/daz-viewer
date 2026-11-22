@@ -30,6 +30,9 @@ struct ExportProp {
   std::shared_ptr<const scene::MaterialSet> materials;
   bool settleHair = false;  ///< its dForce hair settles as it is drawn, which the file can't carry (doc::Prop::settleHair)
   bool hidden = false;      ///< written hidden (KHR_node_visibility), to be shown in the tool it is opened in
+  /// Its vertex sets and lights the scene doesn't draw (a DAZ figure's worn items hidden), in order:
+  /// written, but hidden as the prop's are
+  std::vector<uint32_t> hiddenSets, hiddenLights;
 };
 
 /// The view an export carries as a camera, as the picture of a view `aspect` wide (width over height)

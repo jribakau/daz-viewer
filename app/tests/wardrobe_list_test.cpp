@@ -9,7 +9,7 @@ using fv::app::WornPiece;
 
 TEST(WardrobeList, ShelvesAndRowsAreTheOldAppsWornShelves) {
   const std::vector<WornPiece> pieces = {
-      {.key = "w1", .label = "Genesis 9 Eyes", .asset = "data/Eyes.duf", .body = true},
+      {.key = "w1", .label = "Genesis 9 Eyes", .asset = "data/Eyes.duf", .anatomy = true},
       {.key = "w2", .label = "G9 Eyebrows Card Style 06", .asset = "data/Card Eyebrows.duf"},
       {.key = "w3", .label = "Lena Hair Base", .asset = "People/Hair/Lena/Lena Curls.duf", .hair = true},
       {.key = "w4", .label = "NC Bodysuit", .asset = "People/Clothing/Outfit.duf"},
@@ -49,4 +49,46 @@ TEST(WardrobeList, BrowsAndLashesAreTheFacesByAWholeWord) {
   EXPECT_FALSE(fv::app::saysBrowOrLash("Eyelashesque"));
   EXPECT_EQ(fv::app::fileTitle("People/Hair/Lena/Lena Curls.duf"), "Lena Curls");
   EXPECT_EQ(fv::app::fileTitle("Lena"), "Lena");
+}
+
+TEST(WardrobeList, APieceIsWhatItsFileAndLabelSayAsTheOldAppsKindOf) {
+  using fv::app::WornKind;
+  using fv::app::wornKindOf;
+  // a "Full Load" character's own pieces, by her file: her hair, her outfit, her eyes and mouth
+  EXPECT_EQ(wornKindOf("People/Genesis 9/Characters/Lena Full.duf", "Lena Hair"), WornKind::Hair);
+  EXPECT_EQ(wornKindOf("People/Genesis 9/Characters/Lena Full.duf", "Lena Dress"), WornKind::Clothing);
+  EXPECT_EQ(wornKindOf("People/Genesis 9/Genesis 9.duf", "Genesis 9 Eyes"), WornKind::Anatomy);
+  EXPECT_EQ(wornKindOf("People/Genesis 9/Genesis 9.duf", "Genesis 9 Mouth"), WornKind::Anatomy);
+  // a hair folder's files are hair; an anatomy folder's are the body's, whatever they are called
+  EXPECT_EQ(wornKindOf(R"(People\Genesis 9\Hair\Lena\Lena Curls.duf)", "Curls"), WornKind::Hair);
+  EXPECT_EQ(wornKindOf("People/Genesis 9/Anatomy/Graft Hair.duf", "Graft"), WornKind::Anatomy);
+  // a catsuit whose surfaces are named for the body is clothing all the same
+  EXPECT_EQ(wornKindOf("People/Genesis 9/Clothing/Catsuit/Catsuit.duf", "Catsuit"), WornKind::Clothing);
+  EXPECT_EQ(wornKindOf("People/Genesis 9/Clothing/Chair.duf", "Hairbrush"), WornKind::Clothing);  // not a whole word
+
+  // shelved by that: anatomy is the body's, a figure's own hair goes under Hair
+  const std::vector<WornPiece> pieces = {
+      {.key = "Lena Hair", .label = "Lena Hair", .hair = true},
+      {.key = "Eyes", .label = "Genesis 9 Eyes", .anatomy = true},
+      {.key = "w1", .label = "Catsuit", .asset = "People/Clothing/Catsuit.duf"},
+  };
+  EXPECT_EQ(fv::app::shelfOf(pieces[0]), Shelf::Hair);
+  EXPECT_EQ(fv::app::shelfOf(pieces[1]), Shelf::Body);
+  EXPECT_EQ(fv::app::shelfOf(pieces[2]), Shelf::Clothing);
+}
+
+TEST(WardrobeList, ARowsColoursAreThoseForItEachOnceItsIrayFileFirst) {
+  using fv::app::ColourFile;
+  const std::vector<ColourFile> files = {
+      {.path = "People/Hair/Lena/Materials/3Delight/Lena Auburn.duf", .name = "Lena Auburn"},
+      {.path = "People/Hair/Lena/Materials/Iray/Lena Auburn.duf", .name = "Lena Auburn Iray"},
+      {.path = "People/Hair/Lena/Materials/Iray/Lena Black.duf", .name = "Lena Black"},
+      {.path = "People/Hair/Lena/Materials/Iray/Lena Boots Brown.duf", .name = "Lena Boots Brown"},  // another piece's
+      {.path = "People/Hair/Lena/Materials/Lena Blonde MAT.duf", .name = "Lena Blonde MAT"},
+  };
+  const std::vector<uint8_t> lands = {1, 1, 1, 0, 1};
+  // auburn once, its Iray file in its 3Delight one's place; the boots' left out
+  EXPECT_EQ(fv::app::colourChoices(files, lands), (std::vector<size_t>{1, 2, 4}));
+  // none told yet: none
+  EXPECT_TRUE(fv::app::colourChoices(files, {}).empty());
 }

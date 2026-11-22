@@ -57,6 +57,9 @@ constexpr QRgb kStarColour = 0xffe0b030;
 // How long values set wait for the others of the same frame before they are sent, ms: a drag's mouse
 // moves come far faster than a figure is reshaped and drawn
 constexpr int kSendIntervalMs = 16;
+// the parameter group a worn item's own dial is listed under (then its item's label): placeOf puts the
+// clothing's groups on the Fit tab, a section an item
+constexpr std::string_view kItemDialGroup = "/Clothing";
 // what the settings keep the stars, the dials changed last and the tab under
 constexpr char kFavouritesKey[] = "morphs/favorites";
 constexpr char kRecentKey[]     = "morphs/recent";
@@ -772,6 +775,19 @@ void MorphsPanel::takeFigure() {
                          .rest         = info.rest,
                          .inert        = !info.moves,
                          .items        = info.items});
+    // an item's own dials (a garment's Loosen Neck, a hair's style) on the Fit tab, each item's under its
+    // label, as the old app listed them; where its file stands one is its rest
+    for(const daz::EditableFigure::ItemDial& dial : m_figure->itemDials()) {
+      const std::string& item = m_figure->items()[dial.item].label;
+      m_dials.push_back({.name   = dial.name,
+                         .label  = dial.label,
+                         .folder = item,
+                         .group  = std::format("{}/{}", kItemDialGroup, item),
+                         .min    = dial.min,
+                         .max    = dial.max,
+                         .rest   = dial.loaded,
+                         .items  = {item}});
+    }
     m_places.clear();
     for(const MorphDial& dial : m_dials)
       m_places.push_back(placeOf(dial));
@@ -793,6 +809,12 @@ void MorphsPanel::takeFigure() {
   for(size_t d = 0; d < infos.size(); ++d) {
     m_values[d]  = valueIn(prop->shaping->dials, d);
     m_applied[d] = applied && valueIn(shape->values.dials, d) == m_values[d] ? shape->applied[d] : m_values[d];
+  }
+  // the items' own dials after them, applied as they are set (no formula drives them)
+  for(const daz::EditableFigure::ItemDial& dial : m_figure->itemDials()) {
+    const auto set = prop->shaping->dials.find(dial.name);
+    m_values.push_back(set != prop->shaping->dials.end() ? set->second : dial.loaded);
+    m_applied.push_back(m_values.back());
   }
 }
 

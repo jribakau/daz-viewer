@@ -117,17 +117,37 @@ TEST(SceneWorn, WhatItWearsNowIsWrittenOverWhatTheFileHad) {
   EXPECT_EQ(written[1]["visible"], true);
   EXPECT_EQ(written[1]["tight"], 0.5);
   EXPECT_EQ(written[1]["fit"], "common");
-  // the new one as the old app wrote one
-  EXPECT_EQ(written[2], Json::parse(R"({"rel": "People/Genesis 9/Clothing/Dress.duf", "visible": true, "label": "Dress", "id": 7, "key": "w4"})"));
-  // the one it couldn't put on, as it was
-  EXPECT_EQ(written[3], Json::parse(kOldScene)["props"][0]["figure"]["worn"][3]);
+  // the one it couldn't put on, as it was and where it was: the old app wears the list in its order, and
+  // its "#n" material keys count in it
+  EXPECT_EQ(written[2], Json::parse(kOldScene)["props"][0]["figure"]["worn"][3]);
+  // the new one as the old app wrote one, last
+  EXPECT_EQ(written[3], Json::parse(R"({"rel": "People/Genesis 9/Clothing/Dress.duf", "visible": true, "label": "Dress", "id": 7, "key": "w4"})"));
   // and read back as written
   const auto again = readSceneFile(path);
   ASSERT_TRUE(again.ok()) << again.error;
   ASSERT_EQ(again.props[0].worn.size(), 4u);
   EXPECT_EQ(again.props[0].worn[0].color, "");
-  EXPECT_EQ(again.props[0].worn[2].key, "w4");
-  EXPECT_EQ(again.props[0].worn[2].id, 7);
+  EXPECT_EQ(again.props[0].worn[3].key, "w4");
+  EXPECT_EQ(again.props[0].worn[3].id, 7);
+}
+
+TEST(SceneWorn, AKeyGivenAgainToAnotherFileTakesNothingOfTheEntryItHad) {
+  // the shirt (w3, its fit and tightness in the file) taken off, trousers put on and given its key again
+  const auto        path = writeFile("reused.fvscene", kOldScene);
+  const auto        file = readSceneFile(path);
+  fv::io::SceneSave save = saveOf(file);
+  SceneProp&        prop = save.props[0];
+  prop.writesWorn        = true;
+  prop.keptWorn          = {fv::io::wornIdentity(prop.worn[3])};
+  prop.worn = {prop.worn[0],
+               prop.worn[1],
+               {.asset = "People/Genesis 9/Clothing/Trousers.duf", .label = "Trousers", .key = "w3", .id = 9}};
+  ASSERT_TRUE(fv::io::writeSceneFile(path, save));
+  const Json written = jsonOf(path)["props"][0]["figure"]["worn"];
+  ASSERT_EQ(written.size(), 4u);
+  // the boots kept in their place, after the curls; the trousers a record of their own, not the shirt's
+  EXPECT_EQ(written[2], Json::parse(kOldScene)["props"][0]["figure"]["worn"][3]);
+  EXPECT_EQ(written[3], Json::parse(R"({"rel": "People/Genesis 9/Clothing/Trousers.duf", "visible": true, "label": "Trousers", "id": 9, "key": "w3"})"));
 }
 
 TEST(SceneWorn, ANewFiguresRecordHasWhatItWears) {

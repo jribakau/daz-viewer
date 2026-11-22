@@ -249,7 +249,7 @@ scene::ModelVertices shellOf(const scene::ModelVertices& was) {
 // change sharing it: a subdivision's or strand hair's cage, else its triangles made again
 scene::ModelVertices remade(const scene::ModelVertices&   was,
                             const PolygonMesh&            mesh,
-                            const std::optional<UvSet>&   uvs,
+                            const UvSet*                  uvs,
                             size_t                        groups,
                             const std::vector<glm::vec3>& positions) {
   scene::ModelVertices out = shellOf(was);
@@ -260,7 +260,7 @@ scene::ModelVertices remade(const scene::ModelVertices&   was,
     out.vertices.texCoords = was.vertices.texCoords;
   } else {
     PolygonMesh shaped{.positions = positions, .polygonStart = mesh.polygonStart, .corners = mesh.corners, .materialOf = mesh.materialOf};
-    out.vertices = triangulate(shaped, uvs ? &*uvs : nullptr, groups, kMetresPerCentimetre).vertices;
+    out.vertices = triangulate(shaped, uvs, groups, kMetresPerCentimetre).vertices;
   }
   return out;
 }
@@ -315,7 +315,7 @@ EditableFigure::EditableFigure(AssetStore& store, Parts parts)
   // its body sliders, where its body has what they need
   if(!m_parts.meshes.empty())
     for(BodySlider& slider :
-        bodySliders(m_parts.rig, m_parts.meshes.front().mesh.positions, m_parts.bodySkin, body->index.get())) {
+        bodySliders(m_parts.rig, m_parts.meshes.front().mesh->positions, m_parts.bodySkin, body->index.get())) {
       body->extra.push_back(std::move(slider.dial));
       body->extraDeltas.push_back(slider.deltas.empty() ? nullptr : std::make_shared<const Deltas>(std::move(slider.deltas)));
       std::ranges::move(slider.formulas, std::back_inserter(body->formulas));
@@ -374,6 +374,7 @@ void EditableFigure::wear(AssetStore& store) {
   }
   nameDials();
   nameItemDials();
+  findItemCorrectives();
   m_poseRig = std::make_shared<const PoseRig>(poseRigOf(m_parts.rig, m_parts.root, m_parts.itemBones));
 }
 
@@ -383,7 +384,7 @@ const MorphDial& EditableFigure::dial(uint32_t d) const {
 }
 
 const MorphDial* EditableFigure::copyFor(size_t w, uint32_t d) const {
-  const size_t bodyCount = m_parts.meshes.empty() ? 0 : m_parts.meshes.front().mesh.positions.size();
+  const size_t bodyCount = m_parts.meshes.empty() ? 0 : m_parts.meshes.front().mesh->positions.size();
   const size_t indexed   = m_body->index ? m_body->index->dials.size() : 0;
   // a body slider is the app's own: no item has a copy of it
   if(!m_copies[w] || bodyCount == 0 || d >= indexed)
@@ -392,7 +393,7 @@ const MorphDial* EditableFigure::copyFor(size_t w, uint32_t d) const {
   if(each.vertexCount != bodyCount && each.vertexCount != 0)
     return nullptr;  // a dial for another of its meshes
   const MorphDial* copy = copyOf(*m_copies[w], each);
-  return copy && copy->vertexCount == m_parts.worn[w].mesh.positions.size() ? copy : nullptr;
+  return copy && copy->vertexCount == m_parts.worn[w].mesh->positions.size() ? copy : nullptr;
 }
 
 void EditableFigure::nameItemDials() {
@@ -408,7 +409,7 @@ void EditableFigure::nameItemDials() {
     for(uint32_t c = 0; c < m_copies[w]->dials.size(); ++c) {
       const MorphDial&  own  = m_copies[w]->dials[c];
       const std::string stem = stemOf(own.file);
-      if(own.vertexCount != worn.mesh.positions.size() || notADial(own) || hiddenMorph(stem) || hiddenMorph(own.id)
+      if(own.vertexCount != worn.mesh->positions.size() || notADial(own) || hiddenMorph(stem) || hiddenMorph(own.id)
          || !adjustmentMorph(stem) || find(own.id) || find(stem))
         continue;
       const auto [at, added] = byStem.try_emplace({worn.owner, lowered(stem)}, uint32_t(m_itemDials.size()));
@@ -429,6 +430,36 @@ void EditableFigure::nameItemDials() {
         m_itemDialMoves.emplace_back();
       }
       m_itemDialMoves[at->second].emplace_back(w, c);
+    }
+  }
+}
+
+void EditableFigure::findItemCorrectives() {
+  // a worn mesh's own morph that is a joint corrective (hidden by its name: the old app's
+  // addItemCorrectives), of its mesh, that the figure has no dial of its name for (one it has moves the
+  // item through its copy already), and that formulas drive
+  for(uint32_t w = 0; w < m_parts.worn.size(); ++w) {
+    if(!m_copies[w])
+      continue;
+    const MorphIndex&                                           index = *m_copies[w];
+    std::unordered_map<ChannelKey, std::vector<const Formula*>> into;
+    for(const Formula& formula : index.formulas)
+      into[formula.output].push_back(&formula);
+    for(uint32_t c = 0; c < index.dials.size(); ++c) {
+      const MorphDial&  own  = index.dials[c];
+      const std::string stem = stemOf(own.file);
+      if(own.vertexCount != m_parts.worn[w].mesh->positions.size() || !(hiddenMorph(stem) || hiddenMorph(own.id)))
+        continue;
+      const size_t      tag  = stem.rfind(kHexTag);
+      const std::string name = tag == std::string::npos ? stem : stem.substr(0, tag);  // a transfer's tag off
+      if(find(name) || find(own.id))
+        continue;
+      const ChannelKey key    = channelKey(own.id, kDialValue);
+      const auto       driven = into.find(key);
+      if(driven == into.end())
+        continue;
+      m_itemCorrectives.push_back(
+          {.worn = w, .dial = c, .key = key, .formulas = driven->second, .limits = own.limits, .value = own.value});
     }
   }
 }
@@ -609,8 +640,8 @@ const SurfaceIndex& EditableFigure::surface() const {
     shared.bodyLimbs.resize(body.strongest.size());
     for(size_t v = 0; v < shared.bodyLimbs.size(); ++v)
       shared.bodyLimbs[v] = boneLimbs[body.strongest[v]];
-    shared.triangles = trianglesOf(body.mesh);
-    shared.surface   = std::make_unique<SurfaceIndex>(body.mesh.positions, shared.triangles, shared.bodyLimbs);
+    shared.triangles = trianglesOf(*body.mesh);
+    shared.surface   = std::make_unique<SurfaceIndex>(body.mesh->positions, shared.triangles, shared.bodyLimbs);
   });
   return *shared.surface;
 }
@@ -625,10 +656,10 @@ std::shared_ptr<const std::vector<SurfacePoint>> EditableFigure::bindingOf(Asset
     std::vector<Limb>       limbs(worn.strongest.size());
     for(size_t v = 0; v < limbs.size(); ++v)
       limbs[v] = boneLimbs[worn.strongest[v]];
-    return bindToSurface(on, worn.mesh.positions, limbs);
+    return bindToSurface(on, worn.mesh->positions, limbs);
   };
   return m_body->kept.get<std::vector<SurfacePoint>>(key, [&] {
-    const uint64_t bodies = body.mesh.positions.size(), points = worn.mesh.positions.size();
+    const uint64_t bodies = body.mesh->positions.size(), points = worn.mesh->positions.size();
     // the disk cache's, where it holds them for the two geometries' files as they are
     const auto stampOfGeometry = [&](const std::string& geometry) -> std::optional<FileStamp> {
       const auto file = store.library().find(std::string_view(geometry).substr(0, geometry.rfind('#')));
@@ -665,7 +696,7 @@ std::shared_ptr<const std::vector<uint32_t>> EditableFigure::cornersOf(size_t w,
   const std::string key = std::format("{}{}|{}", kCornersKey, m_parts.meshes.front().geometry, m_parts.worn[w].geometry);
   return m_body->kept.get<std::vector<uint32_t>>(key, [&] {
     // a mark a body vertex, not a sort of a strand hair's millions of corners
-    std::vector<uint8_t> bound(m_parts.meshes.front().mesh.positions.size(), 0);
+    std::vector<uint8_t> bound(m_parts.meshes.front().mesh->positions.size(), 0);
     for(const SurfacePoint& point : binding)
       for(glm::length_t c = 0; c < 3; ++c)
         if(point.weights[c] != 0.0f && point.corners[c] < bound.size())
@@ -738,6 +769,15 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
   if(rest.unread > 0)
     note(std::format("{} of its skeleton's formulas aren't evaluated yet", rest.unread));
   giveOwn(rest, bones, channels);
+  // what it wears of its own that its bones drive: its items' joint correctives
+  for(const ItemCorrective& corrective : m_itemCorrectives) {
+    for(const Formula* formula : corrective.formulas)
+      channels.add(*formula);
+    if(corrective.value != 0.0f)
+      channels.setOwn(corrective.key, corrective.value);
+    if(corrective.limits)
+      channels.setLimits(corrective.key, corrective.limits->first, corrective.limits->second);
+  }
 
   // the dials that move a mesh, and their weights, in their order; their deltas, those not read yet
   // read beside each other
@@ -773,7 +813,7 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
   shape->detail.resize(meshCount);
   for(size_t m = 0; m < meshCount; ++m) {
     const OwnMesh&         own       = m_parts.meshes[m];
-    std::vector<glm::vec3> positions = own.mesh.positions;
+    std::vector<glm::vec3> positions = own.mesh->positions;
     for(size_t i = 0; i < moving.size(); ++i) {
       const auto& [d, weight] = moving[i];
       if(dial(d).vertexCount != positions.size() || !deltas[i])
@@ -796,7 +836,7 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
     if(samePositions && sameDetail)
       ++out.kept;
     else {
-      scene::ModelVertices next = remade(was, own.mesh, own.uvs, own.groups, positions);
+      scene::ModelVertices next = remade(was, *own.mesh, own.uvs.get(), own.groups, positions);
       if(!sameDetail) {
         next.detail.reset();
         auto detail = std::make_shared<scene::SubdivisionDetail>();
@@ -806,12 +846,12 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
             note(kept->error);
             continue;
           }
-          if(kept->morph.faceCount != own.mesh.polygonCount()) {
+          if(kept->morph.faceCount != own.mesh->polygonCount()) {
             note(std::format("{}'s HD detail is for a mesh of {} faces, not {}", dial(d).id, kept->morph.faceCount,
-                             own.mesh.polygonCount()));
+                             own.mesh->polygonCount()));
             continue;
           }
-          if(const size_t dropped = addDetail(*detail, *own.subdivision, own.mesh, kept->morph, weight * kMetresPerCentimetre);
+          if(const size_t dropped = addDetail(*detail, *own.subdivision, *own.mesh, kept->morph, weight * kMetresPerCentimetre);
              dropped > 0)
             note(std::format("{} of {}'s HD edits are for faces its mesh hasn't", dropped, dial(d).id));
           ++out.detailedBy;
@@ -837,7 +877,7 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
   bool anyChanged = false;
   if(meshCount > 0) {
     const std::vector<glm::vec3>& body = shape->meshes.front();
-    const std::vector<glm::vec3>& from = m_parts.meshes.front().mesh.positions;
+    const std::vector<glm::vec3>& from = m_parts.meshes.front().mesh->positions;
     shift.resize(body.size());
     changed.assign(body.size(), made && !made->meshes.empty() && made->meshes.front().size() == body.size() ? 0 : 1);
     for(size_t v = 0; v < body.size(); ++v) {
@@ -862,6 +902,10 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
     if(const float weight = itemWeights[i]; std::abs(weight) >= kLeastDialValue)
       for(const auto& [w, c] : m_itemDialMoves[i])
         itemOwn[w].emplace_back(c, weight);
+  // its items' joint correctives, as the bones drive them
+  for(const ItemCorrective& corrective : m_itemCorrectives)
+    if(const float weight = channels.value(corrective.key); std::abs(weight) >= kLeastDialValue)
+      itemOwn[corrective.worn].emplace_back(corrective.dial, weight);
   std::vector<std::optional<scene::ModelVertices>> fitted(wornCount);
   std::vector<std::vector<std::string>>            wornNotes(wornCount);
   std::atomic<size_t>                              shapedBy{0}, kept{0};
@@ -870,7 +914,7 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
   core::parallelFor(wornCount, core::backgroundThreads(), [&](size_t w) {
     core::throwIfStopped(stop);
     const WornMesh& worn  = m_parts.worn[w];
-    const size_t    count = worn.mesh.positions.size();
+    const size_t    count = worn.mesh->positions.size();
     // its own copies of the body's dials that move it
     std::vector<std::pair<uint32_t, float>> own;
     std::vector<size_t>                     copied;  // into `moving`
@@ -943,7 +987,7 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
       ++shapedBy;
     }
     const auto at = [&](size_t v) {
-      glm::vec3 p = worn.mesh.positions[v];
+      glm::vec3 p = worn.mesh->positions[v];
       if(!followed.empty())
         p += followed[v];
       if(!mine.empty())
@@ -964,7 +1008,7 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
       std::vector<glm::vec3> positions(count);
       for(size_t v = 0; v < count; ++v)
         positions[v] = at(v);
-      fitted[w] = remade(was, worn.mesh, worn.uvs, worn.groups, positions);
+      fitted[w] = remade(was, *worn.mesh, worn.uvs.get(), worn.groups, positions);
     }
     shape->own[w] = std::move(own);
   });

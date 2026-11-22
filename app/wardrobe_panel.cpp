@@ -1,22 +1,27 @@
 #include "app/wardrobe_panel.hpp"
 
 #include "app/library_images.hpp"
-#include "engine/core/parallel.hpp"
 #include "app/morph_list.hpp"
 #include "app/section.hpp"
 #include "app/thumbnails.hpp"
+#include "engine/core/parallel.hpp"
 #include "engine/daz/editable.hpp"
 #include "engine/doc/materials.hpp"
+#include "engine/scene/color.hpp"
 #include "engine/scene/fabric.hpp"
 
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QImageReader>
 #include <QLabel>
 #include <QListWidget>
+#include <QMargins>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -25,6 +30,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <format>
 
 namespace fv::app {
@@ -34,16 +40,21 @@ namespace edit = scene::edit;
 
 // what a scene file calls a figure that is a character (a body), which the tab's rule prefers
 constexpr std::string_view kCharacterKind = "character";
-// a colour preset's picture, a map's, and a fabric's, logical px
+// a colour preset's picture, a map's, a fabric's and a hair colour's swatch, logical px
 constexpr int kColourPicture = 56;
 constexpr int kMapPicture    = 40;
 constexpr int kFabricPicture = 48;
-// a fabric's tiles across the tab
+constexpr int kSwatch        = 18;
+// a fabric's tiles, and the hair colours' swatches, across the tab
 constexpr int kFabricColumns = 4;
+constexpr int kSwatchColumns = 6;
 // the colour list's rows shown before it scrolls
 constexpr int kColourRows = 2;
-// the room round a colour's picture in its cell, px: its name under it
-constexpr int kColourCellPad = 22;
+// the room round a colour's picture in its cell, px: its name under it; and under the list's last row
+constexpr int kColourCellPad  = 22;
+constexpr int kColourListFoot = kColourCellPad / 2;
+// the room round a note, and round whose wardrobe it is, px
+constexpr QMargins kTextMargins{8, 4, 8, 4};
 // what a heading's fold is kept under (QSettings), after its title
 constexpr char kShelfKey[] = "wardrobe/shelf/";
 // a tint's start where none is set: a hair's brown and anything else's grey (the old app's starts)
@@ -56,10 +67,35 @@ const Range kTurn{.min = -180.0, .max = 180.0, .step = 1.0, .decimals = 0, .unit
 const Range kFabricScale{.min = 0.1, .max = 5.0, .step = 0.05, .decimals = 2, .unit = QStringLiteral("×")};
 const Range kFabricStrength{.min = 0.0, .max = 2.0, .step = 0.01, .decimals = 2};
 const Range kStrength{.min = 0.0, .max = 1.0, .step = 0.01, .decimals = 2};
-// a map's tiling, offset and turn as a surface came (the edits' own)
-constexpr float kOwnTiles = 1.0f;
-// a fabric's scale and strength where none is set
-constexpr float kOwnFabric = 1.0f;
+// an item's own dial's slider: its step and decimals (its ends are its file's)
+constexpr double kDialStep     = 0.01;
+constexpr int    kDialDecimals = 2;
+// a map's tiling as a surface came (the edits' own), a fabric's scale and strength and a tint's strength
+// where none is set
+constexpr float kOwnTiles    = 1.0f;
+constexpr float kOwnFabric   = 1.0f;
+constexpr float kOwnStrength = 1.0f;
+// the most material presets a wear offers to pick an Iray one from: a product's colours rarely number more
+// (the old app's IRAY_CANDIDATES)
+constexpr size_t kIrayCandidates = 40;
+// tiles across and down this close are square (the old app's near)
+constexpr double kSquareNear = 1e-4;
+// a file's size in the units a row gives it in (the old app's bytesText), and the decimals it shows
+constexpr double kKilo         = 1e3;
+constexpr double kMega         = 1e6;
+constexpr double kGiga         = 1e9;
+constexpr int    kSizeDecimals = 1;
+
+// A hair colour a tint offers (the old app's HAIR_SWATCHES): sRGB 0xrrggbb, and its name
+struct Swatch {
+  uint32_t    rgb;
+  const char* name;
+};
+constexpr Swatch kHairSwatches[] = {
+    {0x1c1714, "Black"},  {0x3b2a20, "Dark brown"},  {0x6a4a33, "Brown"},         {0x8a4a2a, "Auburn"},
+    {0xb0562b, "Copper"}, {0xb58a5c, "Dark blonde"}, {0xd9b77e, "Golden blonde"}, {0xe8dcc4, "Platinum"},
+    {0x9a9590, "Grey"},   {0xd9a0b8, "Pastel pink"}, {0x4f6fb0, "Blue"},          {0x6a3a7a, "Plum"},
+};
 
 // What a map slot of a DAZ surface is: its edit, its label, what it does, and the path it has now (the
 // Material tab's)
@@ -93,17 +129,21 @@ std::string pathKey(std::string_view path) {
   return key;
 }
 
-// A library path's file on disk, in the first content folder that has it; empty for none
-std::filesystem::path onDisk(std::span<const std::filesystem::path> roots, std::string_view path) {
-  std::string rel(path);
-  rel.erase(0, rel.find_first_not_of("/\\"));
-  for(const std::filesystem::path& root : roots) {
-    std::filesystem::path file = root / std::u8string(rel.begin(), rel.end());
-    std::error_code       none;
-    if(std::filesystem::is_regular_file(file, none))
-      return file;
-  }
-  return {};
+// A library path's file name, its extension kept ("Shirt_D.jpg")
+std::string fileNameOf(std::string_view path) {
+  const size_t slash = path.find_last_of("/\\");
+  return std::string(slash == std::string_view::npos ? path : path.substr(slash + 1));
+}
+
+// A file's size as a row says it: "5.3 MB", "340.0 KB"
+QString bytesText(uint64_t bytes) {
+  const auto in = [&](double unit, const char* name) {
+    return QStringLiteral("%1 %2").arg(double(bytes) / unit, 0, 'f', kSizeDecimals).arg(QLatin1String(name));
+  };
+  return double(bytes) >= kGiga ? in(kGiga, "GB") :
+         double(bytes) >= kMega ? in(kMega, "MB") :
+         double(bytes) >= kKilo ? in(kKilo, "KB") :
+                                  QStringLiteral("%1 B").arg(bytes);
 }
 
 // A row of buttons, filling across
@@ -115,6 +155,14 @@ QWidget* buttonRow(std::initializer_list<QWidget*> buttons) {
     layout->addWidget(button);
   layout->addStretch(1);
   return row;
+}
+
+// A note in the tab, wrapped
+QLabel* note(const QString& said) {
+  auto* label = new QLabel(said);
+  label->setWordWrap(true);
+  label->setContentsMargins(kTextMargins);
+  return label;
 }
 }  // namespace
 
@@ -128,7 +176,8 @@ WardrobePanel::WardrobePanel(session::Session&                  session,
     , m_libraries(std::move(libraries))
     , m_openLibrary(std::move(openLibrary))
     , m_showMaterial(std::move(showMaterial)) {
-  m_worker.post([] { core::lowerThisThreadsPriority(); });  // a copy, a fabric's picture: they yield to the frames and the UI
+  // a copy, a fabric's picture, a map's header, a preset read: they yield to the frames and the UI
+  m_worker.post([] { core::lowerThisThreadsPriority(); });
   m_pictures = new Thumbnails(this);
   connect(m_pictures, &Thumbnails::ready, this, [this] {
     for(const auto& show : m_refresh)
@@ -138,7 +187,7 @@ WardrobePanel::WardrobePanel(session::Session&                  session,
   column->setContentsMargins(0, 0, 0, 0);
   m_who = new QLabel;
   m_who->setWordWrap(true);
-  m_who->setContentsMargins(8, 4, 8, 4);
+  m_who->setContentsMargins(kTextMargins);
   column->addWidget(m_who);
   m_message = new QLabel;
   m_message->setWordWrap(true);
@@ -159,6 +208,7 @@ WardrobePanel::~WardrobePanel() {
 void WardrobePanel::setIndex(std::shared_ptr<const library::Index> index) {
   m_index = std::move(index);
   m_fileOf.clear();
+  m_landing.clear();  // its products' files may be others now
   if(m_index)
     for(uint32_t f = 0; f < m_index->files.size(); ++f)
       m_fileOf.try_emplace(pathKey(m_index->files[f].path), f);
@@ -183,21 +233,23 @@ WardrobePanel::Now WardrobePanel::now() const {
     const library::File* file = fileOf(asset);
     return file ? std::optional(file->kind) : std::nullopt;
   };
+  // what each piece is, by its file and label (a piece of the figure's own file by that file's: a "Full
+  // Load" character's hair is hair, her outfit clothing), then what the Library and its strands say
+  const std::u8string figurePath = out.prop->source.generic_u8string();
+  const std::string   figureFile(figurePath.begin(), figurePath.end());
   for(const daz::EditableFigure::Item& item : figure.items()) {
-    const auto all = [&](auto is) {
-      return !item.materials.empty()
-             && std::ranges::all_of(item.materials, [&](uint32_t m) { return m < facts.size() && is(facts[m]); });
-    };
-    const auto kind = kindOf(item.asset);
-    out.pieces.push_back({.key   = item.key,
-                          .label = item.label,
-                          .asset = item.asset,
-                          .shown = !std::ranges::contains(out.prop->hiddenItems, item.key),
-                          .hair  = kind == library::Kind::Hair || all([](const scene::SurfaceFacts& f) {
-                                    return f.kind == scene::SurfaceKind::Hair || f.strands;
-                                   }),
-                          .prop  = kind == library::Kind::Prop,
-                          .body  = all([](const scene::SurfaceFacts& f) { return f.body; })});
+    const bool     strands = !item.materials.empty() && std::ranges::all_of(item.materials, [&](uint32_t m) {
+      return m < facts.size() && facts[m].strands;
+    });
+    const auto     library = kindOf(item.asset);
+    const WornKind kind    = wornKindOf(item.asset.empty() ? figureFile : item.asset, item.label);
+    out.pieces.push_back({.key     = item.key,
+                          .label   = item.label,
+                          .asset   = item.asset,
+                          .shown   = !std::ranges::contains(out.prop->hiddenItems, item.key),
+                          .hair    = kind == WornKind::Hair || library == library::Kind::Hair || strands,
+                          .prop    = library == library::Kind::Prop,
+                          .anatomy = kind == WornKind::Anatomy});
   }
   out.shelves = wornShelves(out.pieces);
   out.entry   = entryOf(out.shelves, out.pieces, m_chosen);
@@ -219,13 +271,24 @@ WardrobePanel::Now WardrobePanel::now() const {
   return out;
 }
 
+bool WardrobePanel::square(const Now& now) const {
+  if(!now.prop || now.targets.empty())
+    return true;
+  const std::string key = std::format("{}|{}", now.prop->id, now.targets.front());
+  if(m_square && m_square->first == key)
+    return m_square->second;
+  const scene::MaterialEdits& edits = doc::editsOf(*now.prop, now.targets.front());
+  return std::abs(double(edits.number(edit::kUvScaleU).value_or(kOwnTiles)) - double(edits.number(edit::kUvScaleV).value_or(kOwnTiles)))
+         < kSquareNear;
+}
+
 std::string WardrobePanel::layoutKey(const Now& now) const {
   if(!now.prop || !now.prop->figure)
     return "none";
-  std::string key =
-      std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}", now.prop->id, static_cast<const void*>(now.prop->figure.get()),
-                  now.entry ? now.entry->key : std::string(), m_all, m_square, static_cast<const void*>(m_index.get()),
-                  m_session.dressing(now.prop->id), m_session.restyling(now.prop->id), m_fabricPictures.size());
+  std::string key = std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", now.prop->id,
+                                static_cast<const void*>(now.prop->figure.get()), now.entry ? now.entry->key : std::string(),
+                                m_all, square(now), static_cast<const void*>(m_index.get()), m_session.dressing(now.prop->id),
+                                m_session.restyling(now.prop->id), m_fabricPictures.size(), m_landing.size());
   for(const WornPiece& piece : now.pieces)
     key += std::format("|{}{}", piece.key, piece.shown);
   if(now.prop->materials)
@@ -314,27 +377,30 @@ void WardrobePanel::rebuild(const Now& now) {
   buildList(now);
   if(!now.entry)
     return;
-  const auto& item = now.prop->figure->items()[now.entry->pieces.front()];
-  if(shelfOf(now.pieces[now.entry->pieces.front()]) == Shelf::Body) {
-    // part of the body: its colour and surfaces are the Material tab's
-    auto* note =
-        new QLabel(tr("%1 is part of the body: its colour and surfaces are in the Material tab.").arg(text(now.entry->label)));
-    note->setWordWrap(true);
-    note->setContentsMargins(8, 4, 8, 4);
-    m_body->addWidget(note);
+  const WornPiece& first = now.pieces[now.entry->pieces.front()];
+  if(shelfOf(first) == Shelf::Body) {
+    // part of the body: its surfaces are the Material tab's; brows' and lashes' colour is here too, as
+    // the old Material tab had it for them
+    const bool hairy = saysBrowOrLash(first.label);
+    m_body->addWidget(note(
+        hairy ? tr("%1 is part of the face: its colour is below, its surfaces in the Material tab.").arg(text(now.entry->label)) :
+                tr("%1 is part of the body: its colour and surfaces are in the Material tab.").arg(text(now.entry->label))));
     auto* open = new QPushButton(tr("Open in Material"));
-    connect(open, &QPushButton::clicked, this,
-            [this, prop = now.prop->id, m = item.materials.empty() ? 0u : item.materials.front()] {
-              m_showMaterial(prop, m);
-            });
+    if(!now.surfaces.empty())
+      connect(open, &QPushButton::clicked, this, [this, prop = now.prop->id, surfaces = now.surfaces, name = now.entry->label] {
+        m_showMaterial(prop, surfaces.front(), surfaces, name);
+      });
     m_body->addWidget(buttonRow({open}));
+    if(hairy)
+      buildColour(now);
     return;
   }
   buildColour(now);
   buildFit(now);
   buildParts(now);
   buildSurface(now);
-  if(now.targets.empty())
+  // a hair has no maps, tiling or weave to change (the old app's)
+  if(now.targets.empty() || first.hair)
     return;
   buildMaps(now);
   buildTiling(now);
@@ -353,8 +419,9 @@ void WardrobePanel::buildList(const Now& now) {
     form->addRow(empty);
   }
   auto* add = new QPushButton(tr("Open the Library"));
-  add->setToolTip(
-      tr("Clothing, shoes and hair from it go on %1: Put on figure (a second time takes it off)").arg(text(now.prop->name)));
+  add->setToolTip(tr("Clothing, shoes and hair from it go on %1: Put on figure (a second time takes it off; Shift adds it "
+                     "to the scene as a prop of its own)")
+                      .arg(text(now.prop->name)));
   connect(add, &QPushButton::clicked, this, [this] { m_openLibrary(); });
   form->addRow(buttonRow({add}));
   for(const WornShelf& shelf : now.shelves) {
@@ -437,6 +504,38 @@ void WardrobePanel::buildList(const Now& now) {
   }
 }
 
+const WardrobePanel::Landing* WardrobePanel::landing(const std::vector<std::string>& keys, std::vector<ColourFile> files) {
+  // asked again for each figure the prop is (a wear makes another), and each row of it
+  const doc::Prop* prop = m_session.document().scene->find(m_prop);
+  std::string      id   = std::format("{}|{}", m_prop, static_cast<const void*>(prop ? prop->figure.get() : nullptr));
+  for(const std::string& key : keys)
+    id += "|" + key;
+  if(const auto found = m_landing.find(id); found != m_landing.end())
+    return found->second.lands.empty() ? nullptr : &found->second;
+  auto lands = m_session.presetsOnItems(m_prop, keys);
+  if(!lands)
+    return nullptr;
+  m_landing[id].files = files;
+  // read on the worker: the presets are files of the library, their reach on the item's surfaces
+  m_worker.post([this, id, lands = std::move(lands), files = std::move(files)] {
+    std::vector<std::string> paths;
+    for(const ColourFile& file : files)
+      paths.push_back(file.path);
+    std::vector<uint8_t> told = lands(paths);
+    told.resize(files.size(), 0);
+    QMetaObject::invokeMethod(
+        this,
+        [this, id, told = std::move(told)]() mutable {
+          if(const auto at = m_landing.find(id); at != m_landing.end())
+            at->second.lands = std::move(told);
+          m_layout.clear();  // its colours listed
+          refresh();
+        },
+        Qt::QueuedConnection);
+  });
+  return nullptr;
+}
+
 void WardrobePanel::buildColour(const Now& now) {
   const uint32_t           prop  = now.prop->id;
   const WornPiece&         first = now.pieces[now.entry->pieces.front()];
@@ -447,38 +546,45 @@ void WardrobePanel::buildColour(const Now& now) {
   QFormLayout* form    = section->form();
   m_body->addWidget(section);
 
-  // its colour presets: its product's material presets, as the Library lists them
-  struct Choice {
-    std::string path;
-    std::string name;
-    QString     picture;  // on disk
-  };
-  std::vector<Choice> choices;
-  if(const library::File* file = fileOf(first.asset); file && file->product != library::kNoProduct)
-    for(const uint32_t f : m_index->products[file->product].files)
+  // its colours: its product's material presets that land on it (the old app's colorChoices: its own
+  // colours and its product's, not another piece's or a renderer's twin), each with its picture
+  const library::File*    worn = fileOf(first.asset);
+  std::vector<ColourFile> files;
+  if(worn && worn->product != library::kNoProduct)
+    for(const uint32_t f : m_index->products[worn->product].files)
       if(const library::File& preset = m_index->files[f]; preset.kind == library::Kind::Material)
-        choices.push_back({.path = preset.path,
-                           .name = preset.name,
-                           .picture = preset.thumbnail.empty() ?
-                                          QString() :
-                                          QString::fromStdWString(m_index->onDisk(preset.root, preset.thumbnail).wstring())});
-  const std::optional<std::string> colour = [&]() -> std::optional<std::string> {
+        files.push_back({.path = preset.path, .name = preset.name});
+  const Landing*                   told    = files.empty() ? nullptr : landing(keys, files);
+  const std::vector<size_t>        offered = told ? colourChoices(told->files, told->lands) : std::vector<size_t>{};
+  const std::optional<std::string> colour  = [&]() -> std::optional<std::string> {
     if(!now.prop->materials)
       return std::nullopt;
     const auto& colors = now.prop->materials->choices.colors;
     const auto  found  = std::ranges::find(colors, first.key, &std::pair<std::string, std::string>::first);
     return found == colors.end() || found->second.empty() ? std::nullopt : std::optional(found->second);
   }();
-  const auto chosen = colour ? std::ranges::find(choices, *colour, &Choice::path) : choices.end();
-  auto*      said   = new QLabel(tr("Colour: %1")
-                                     .arg(!colour                 ? tr("as worn") :
-                                          chosen != choices.end() ? text(chosen->name) :
-                                                                    text(fileTitle(*colour))));
+  const auto named =
+      colour ? std::ranges::find(files, pathKey(*colour), [](const ColourFile& f) { return pathKey(f.path); }) : files.end();
+  auto* said = new QLabel(tr("Colour: %1%2")
+                              .arg(!colour              ? tr("as worn") :
+                                   named != files.end() ? text(named->name) :
+                                                          text(fileTitle(*colour)),
+                                   colour && m_session.colourPicked(prop, first.key, *colour) ?
+                                       tr(" · its installed Iray material, picked as it went on (a 3Delight item)") :
+                                       QString()));
+  said->setWordWrap(true);
   form->addRow(said);
-  if(choices.empty()) {
+  const auto pictureOf = [&](const std::string& path) {
+    const library::File* file = fileOf(path);
+    return file && !file->thumbnail.empty() ? QString::fromStdWString(m_index->onDisk(file->root, file->thumbnail).wstring()) :
+                                              QString();
+  };
+  if(!m_index || files.empty() || offered.empty()) {
     auto* none = new QLabel(
-        m_index ? tr("No colour presets for %1 in the Library: the tint below colours it.").arg(text(now.entry->label)) :
-                  tr("The Library lists its colours once it is read: open it."));
+        !m_index ? tr("The Library lists its colours once it is read: open it.") :
+        files.empty() ? tr("No colour presets for %1 in the Library: the tint below colours it.").arg(text(now.entry->label)) :
+        !told ? tr("Finding its colours in the Library…") :
+                tr("None of its product's material presets is for %1: the tint below colours it.").arg(text(now.entry->label)));
     none->setWordWrap(true);
     form->addRow(none);
   } else {
@@ -489,22 +595,28 @@ void WardrobePanel::buildColour(const Now& now) {
     list->setWrapping(true);
     list->setIconSize(QSize(kColourPicture, kColourPicture));
     list->setGridSize(QSize(kColourPicture + kColourCellPad, kColourPicture + kColourCellPad));
-    list->setFixedHeight(kColourRows * (kColourPicture + kColourCellPad) + kColourCellPad / 2);
+    list->setFixedHeight(kColourRows * (kColourPicture + kColourCellPad) + kColourListFoot);
     list->setWordWrap(true);
-    auto* own = new QListWidgetItem(tr("As worn"), list);
-    own->setToolTip(tr("The colour %1 was worn with").arg(text(now.entry->label)));
-    own->setData(Qt::UserRole, QString());
-    for(const Choice& choice : choices) {
-      auto* entry = new QListWidgetItem(text(choice.name), list);
-      entry->setToolTip(text(choice.path));
-      entry->setData(Qt::UserRole, text(choice.path));
-      if(!choice.picture.isEmpty())
-        m_refresh.push_back([this, entry, picture = choice.picture] {
+    // as worn: the item's own picture (the old app's)
+    const auto tile = [&](const QString& name, const QString& tip, const QString& path, const QString& picture) {
+      auto* entry = new QListWidgetItem(name, list);
+      entry->setToolTip(tip);
+      entry->setData(Qt::UserRole, path);
+      if(!picture.isEmpty())
+        m_refresh.push_back([this, entry, picture] {
           if(const QPixmap found = m_pictures->find(picture, kColourPicture, devicePixelRatioF()); !found.isNull())
             entry->setIcon(QIcon(found));
         });
+    };
+    tile(tr("As worn"), tr("The colour %1 was worn with").arg(text(now.entry->label)), QString(), pictureOf(first.asset));
+    int current = colour ? -1 : 0;
+    for(const size_t f : offered) {
+      const ColourFile& file = told->files[f];
+      if(colour && pathKey(file.path) == pathKey(*colour))
+        current = list->count();
+      tile(text(file.name), text(file.path), text(file.path), pictureOf(file.path));
     }
-    list->setCurrentRow(chosen == choices.end() ? (colour ? -1 : 0) : int(chosen - choices.begin()) + 1);
+    list->setCurrentRow(current);
     for(const auto& show : m_refresh)
       show();
     list->setEnabled(!m_session.restyling(prop));
@@ -523,7 +635,11 @@ void WardrobePanel::buildColour(const Now& now) {
   if(tinted.empty())
     tinted = now.surfaces;
   const glm::vec3 start = first.hair ? kHairTint : kGreyTint;
-  const QString   baked = tr("Moves its colour's mean, its detail kept (not drawn yet: kept and saved)");
+  const QString baked = tr("Moves its colour's mean, its detail kept: baked into its texture as its materials are made again");
+  const auto tintedNow = [this, tinted] {
+    const doc::Prop* p = m_session.document().scene->find(m_prop);
+    return p && !tinted.empty() && doc::editsOf(*p, tinted.front()).has(edit::kRecolor);
+  };
   m_controls.color(
       form, tr("Tint"), baked,
       [this, tinted, start] {
@@ -534,20 +650,53 @@ void WardrobePanel::buildColour(const Now& now) {
         m_session.setMaterialValues(prop, tinted, {{std::string(edit::kRecolor), scene::EditValue(color)}},
                                     std::format("Tint {}", label));
       });
+  // a hair's colours to pick from (the old app's hair swatches)
+  if(first.hair && !tinted.empty()) {
+    auto* swatches = new QWidget;
+    auto* grid     = new QGridLayout(swatches);
+    grid->setContentsMargins(0, 0, 0, 0);
+    int at = 0;
+    for(const Swatch& swatch : kHairSwatches) {
+      auto*   button = new QToolButton;
+      QPixmap chip(kSwatch, kSwatch);
+      chip.fill(QColor::fromRgb(QRgb(swatch.rgb)));
+      button->setIcon(QIcon(chip));
+      button->setIconSize(QSize(kSwatch, kSwatch));
+      button->setAutoRaise(true);
+      button->setToolTip(tr("%1: a tint of it").arg(tr(swatch.name)));
+      connect(button, &QToolButton::clicked, this, [this, prop, tinted, swatch, label = now.entry->label] {
+        m_session.setMaterialValues(prop, tinted,
+                                    {{std::string(edit::kRecolor), scene::EditValue(scene::linearFromSrgb(swatch.rgb))}},
+                                    std::format("Tint {} {}", label, swatch.name));
+      });
+      grid->addWidget(button, at / kSwatchColumns, at % kSwatchColumns);
+      ++at;
+    }
+    form->addRow(tr("Hair colours"), swatches);
+  }
   m_controls.slider(
       form, tr("Strength"), baked, kStrength,
       [this, tinted] {
         const doc::Prop* p = m_session.document().scene->find(m_prop);
-        return p && !tinted.empty() ? double(doc::editsOf(*p, tinted.front()).number(edit::kRecolorStrength).value_or(1.0f)) : 1.0;
+        return p && !tinted.empty() ?
+                   double(doc::editsOf(*p, tinted.front()).number(edit::kRecolorStrength).value_or(kOwnStrength)) :
+                   double(kOwnStrength);
       },
       [this, prop, tinted, label = now.entry->label](double x) {
         m_session.setMaterialValues(prop, tinted, {{std::string(edit::kRecolorStrength), scene::EditValue(float(x))}},
                                     std::format("Tint strength {}", label));
       },
-      [this, tinted] {
-        const doc::Prop* p = m_session.document().scene->find(m_prop);
-        return p && !tinted.empty() && doc::editsOf(*p, tinted.front()).has(edit::kRecolor);
-      });
+      tintedNow,
+      {.edited =
+           [this, tinted] {
+             const doc::Prop* p = m_session.document().scene->find(m_prop);
+             return p && !tinted.empty() && doc::editsOf(*p, tinted.front()).has(edit::kRecolorStrength);
+           },
+       .unset =
+           [this, prop, tinted, label = now.entry->label] {
+             m_session.setMaterialValues(prop, tinted, {{std::string(edit::kRecolorStrength), std::nullopt}},
+                                         std::format("Tint strength {}", label));
+           }});
   m_controls.action(
       form, {}, tr("Back to the colour of the preset on it"), [this] { return tr("Reset tint"); },
       [this, prop, tinted, label = now.entry->label] {
@@ -555,10 +704,7 @@ void WardrobePanel::buildColour(const Now& now) {
                                     {{std::string(edit::kRecolor), std::nullopt}, {std::string(edit::kRecolorStrength), std::nullopt}},
                                     std::format("Reset the tint of {}", label));
       },
-      [this, tinted] {
-        const doc::Prop* p = m_session.document().scene->find(m_prop);
-        return p && !tinted.empty() && doc::editsOf(*p, tinted.front()).has(edit::kRecolor);
-      });
+      tintedNow);
 }
 
 void WardrobePanel::buildFit(const Now& now) {
@@ -579,19 +725,27 @@ void WardrobePanel::buildFit(const Now& now) {
     QString                              label = text(dial.label);
     if(many)
       label += QStringLiteral(" · %1").arg(text(figure.items()[dial.item].label));
+    const auto set = [this, prop, name = dial.name, label = dial.label](float value) {
+      m_session.setDials(prop, {{name, value}}, std::format("Set {}", label), std::format("wardrobe dial {}", name));
+    };
     m_controls.slider(
         form, label, tr("%1's own dial: how it fits, or how it is styled").arg(text(figure.items()[dial.item].label)),
-        Range{.min = dial.min, .max = dial.max, .step = 0.01, .decimals = 2},
+        Range{.min = dial.min, .max = dial.max, .step = kDialStep, .decimals = kDialDecimals},
         [this, name = dial.name, loaded = dial.loaded] {
           const doc::Prop* p = m_session.document().scene->find(m_prop);
           if(!p || !p->shaping)
             return double(loaded);
-          const auto set = p->shaping->dials.find(name);
-          return double(set == p->shaping->dials.end() ? loaded : set->second);
+          const auto at = p->shaping->dials.find(name);
+          return double(at == p->shaping->dials.end() ? loaded : at->second);
         },
-        [this, prop, name = dial.name, label = dial.label](double value) {
-          m_session.setDials(prop, {{name, float(value)}}, std::format("Set {}", label), std::format("wardrobe dial {}", name));
-        });
+        [set](double value) { set(float(value)); }, {},
+        // set back where its file stands it, it is no longer the user's (Session::setDials)
+        {.edited =
+             [this, name = dial.name] {
+               const doc::Prop* p = m_session.document().scene->find(m_prop);
+               return p && p->shaping && p->shaping->dials.contains(name);
+             },
+         .unset = [set, loaded = dial.loaded] { set(loaded); }});
   }
 }
 
@@ -650,10 +804,14 @@ void WardrobePanel::buildSurface(const Now& now) {
     });
     form->addRow(all);
   }
+  // its values in the Material tab, to the surfaces an edit here goes to: all of the row's, or the one
   auto* values = new QPushButton(tr("Its values in Material"));
-  values->setToolTip(tr("Its colour, gloss, opacity and the rest, in the Material tab"));
+  values->setToolTip(m_all ? tr("Its colour, gloss, opacity and the rest, in the Material tab: an edit there goes to all of them") :
+                             tr("Its colour, gloss, opacity and the rest, in the Material tab"));
   connect(values, &QPushButton::clicked, this,
-          [this, prop = now.prop->id, m = now.targets.front()] { m_showMaterial(prop, m); });
+          [this, prop = now.prop->id, targets = now.targets, all = m_all, name = now.entry->label] {
+            m_showMaterial(prop, targets.front(), all ? targets : std::vector<uint32_t>{}, name);
+          });
   auto* reset = new QPushButton(tr("Reset"));
   reset->setToolTip(tr("Every surface of %1 as it was worn: values, maps, tiling and fabric (Undo brings the edits back)")
                         .arg(text(now.entry->label)));
@@ -676,6 +834,38 @@ void WardrobePanel::set(std::vector<session::Session::MaterialValue> values, con
   m_message->setVisible(!error.empty());
 }
 
+const WardrobePanel::MapFile* WardrobePanel::mapFile(const std::string& path) {
+  if(const auto found = m_mapFiles.find(path); found != m_mapFiles.end())
+    return &found->second;
+  // a file of the library (a layered image is composited, not a file), found off the UI thread
+  const std::string_view rel = std::string_view(path).substr(std::min(path.find_first_not_of("/\\"), path.size()));
+  if(rel.empty() || rel.find(':') != std::string_view::npos || !m_mapsAsked.insert(path).second)
+    return nullptr;
+  m_worker.post([this, path, rel = std::string(rel), roots = m_libraries] {
+    MapFile found;
+    for(const std::filesystem::path& root : roots) {
+      const std::filesystem::path file = root / std::u8string(rel.begin(), rel.end());
+      std::error_code             none;
+      if(!std::filesystem::is_regular_file(file, none))
+        continue;
+      found.file  = file;
+      found.bytes = std::filesystem::file_size(file, none);
+      found.size  = QImageReader(QString::fromStdWString(file.wstring())).size();  // its header alone
+      break;
+    }
+    QMetaObject::invokeMethod(
+        this,
+        [this, path, found = std::move(found)]() mutable {
+          m_mapsAsked.erase(path);
+          m_mapFiles.insert_or_assign(path, std::move(found));
+          for(const auto& show : m_refresh)
+            show();
+        },
+        Qt::QueuedConnection);
+  });
+  return nullptr;
+}
+
 void WardrobePanel::buildMaps(const Now& now) {
   auto*        section = new Section(tr("Maps"), QStringLiteral("wardrobe.maps"));
   QFormLayout* form    = section->form();
@@ -694,18 +884,31 @@ void WardrobePanel::buildMaps(const Now& now) {
     auto* picture = new QLabel(QStringLiteral("—"));
     picture->setFixedSize(kMapPicture, kMapPicture);
     picture->setAlignment(Qt::AlignCenter);
-    if(!path.empty())
-      if(const std::filesystem::path file = onDisk(m_libraries, path); !file.empty()) {
-        const auto show = [this, picture, file = QString::fromStdWString(file.wstring())] {
-          if(const QPixmap found = m_pictures->find(file, kMapPicture, devicePixelRatioF()); !found.isNull())
-            picture->setPixmap(found);
-        };
-        m_refresh.push_back(show);
-        show();
-      }
-    auto* name = new QLabel(path.empty() ? (edited ? tr("Removed") : tr("No map")) : text(fileTitle(path)));
+    // its name, its extension kept, and its size in pixels and on disk once they are read
+    auto* name = new QLabel(path.empty() ? (edited ? tr("Removed") : tr("No map")) : text(fileNameOf(path)));
     name->setToolTip(text(path));
     name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    name->setWordWrap(true);
+    if(!path.empty()) {
+      const auto show = [this, picture, name, path, title = text(fileNameOf(path))] {
+        const MapFile* found = mapFile(path);
+        if(!found)
+          return;
+        if(found->file.empty()) {
+          name->setText(tr("%1\nnot in the content folders").arg(title));
+          return;
+        }
+        QString about = bytesText(found->bytes);
+        if(found->size.isValid())
+          about = tr("%1 × %2 · %3").arg(found->size.width()).arg(found->size.height()).arg(about);
+        name->setText(QStringLiteral("%1\n%2").arg(title, about));
+        if(const QPixmap made = m_pictures->find(QString::fromStdWString(found->file.wstring()), kMapPicture, devicePixelRatioF());
+           !made.isNull())
+          picture->setPixmap(made);
+      };
+      m_refresh.push_back(show);
+      show();
+    }
     layout->addWidget(picture);
     layout->addWidget(name, 1);
     const std::string key(slot.key);
@@ -737,6 +940,17 @@ void WardrobePanel::buildMaps(const Now& now) {
     auto* title = new QLabel(tr(slot.label) + (edited ? QStringLiteral(" •") : QString()));
     title->setToolTip(tr(slot.tip));
     form->addRow(title, row);
+  }
+  // the surface's other maps (its translucency, a detail map), to be seen, not swapped here
+  for(const scene::SurfaceTexture& other : facts[first].textures) {
+    if(std::ranges::any_of(kMapSlots, [&](const MapSlot& slot) { return facts[first].maps.*slot.path == other.path; }))
+      continue;
+    auto* shown = new QLabel(text(fileNameOf(other.path)));
+    shown->setToolTip(text(other.path));
+    shown->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto* title = new QLabel(text(other.channel));
+    title->setToolTip(tr("A map of the surface's %1, as it came (the Material tab's)").arg(text(other.channel)));
+    form->addRow(title, shown);
   }
 }
 
@@ -776,34 +990,56 @@ void WardrobePanel::buildTiling(const Now& now) {
   auto*        section = new Section(tr("Tiling"), QStringLiteral("wardrobe.tiling"));
   QFormLayout* form    = section->form();
   m_body->addWidget(section);
-  const auto value = [this, first = now.targets.front()](std::string_view key, float own) {
+  const uint32_t first = now.targets.front();
+  const auto     value = [this, first](std::string_view key, float own) {
     const doc::Prop* p = m_session.document().scene->find(m_prop);
     return p ? double(doc::editsOf(*p, first).number(key).value_or(own)) : double(own);
   };
+  // a slider's edit: marked, and taken off by its button
+  const auto unsetOf = [this, first](std::vector<std::string_view> keys, QString what) -> Unset {
+    return {.edited =
+                [this, first, keys] {
+                  const doc::Prop* p = m_session.document().scene->find(m_prop);
+                  return p && std::ranges::any_of(keys, [&](std::string_view key) {
+                           return doc::editsOf(*p, first).has(key);
+                         });
+                },
+            .unset =
+                [this, keys, what] {
+                  std::vector<session::Session::MaterialValue> values;
+                  for(const std::string_view key : keys)
+                    values.emplace_back(std::string(key), std::nullopt);
+                  set(std::move(values), what);
+                }};
+  };
   const QString tiles = tr("How many times the maps repeat, times the surface's own tiling (a fabric's weave keeps its own size)");
-  if(m_square)
+  const bool keepSquare = square(now);
+  if(keepSquare)
     m_controls.slider(
         form, tr("Tiles"), tiles, kTiles, [value] { return value(edit::kUvScaleU, kOwnTiles); },
         [this](double x) {
           set({{std::string(edit::kUvScaleU), scene::EditValue(float(x))},
                {std::string(edit::kUvScaleV), scene::EditValue(float(x))}},
               tr("Tiles"));
-        });
+        },
+        {}, unsetOf({edit::kUvScaleU, edit::kUvScaleV}, tr("Tiles as they came")));
   else {
     m_controls.slider(
         form, tr("Tiles across"), tiles, kTiles, [value] { return value(edit::kUvScaleU, kOwnTiles); },
-        [this](double x) { set({{std::string(edit::kUvScaleU), scene::EditValue(float(x))}}, tr("Tiles across")); });
+        [this](double x) { set({{std::string(edit::kUvScaleU), scene::EditValue(float(x))}}, tr("Tiles across")); }, {},
+        unsetOf({edit::kUvScaleU}, tr("Tiles across as they came")));
     m_controls.slider(
         form, tr("Tiles down"), tiles, kTiles, [value] { return value(edit::kUvScaleV, kOwnTiles); },
-        [this](double x) { set({{std::string(edit::kUvScaleV), scene::EditValue(float(x))}}, tr("Tiles down")); });
+        [this](double x) { set({{std::string(edit::kUvScaleV), scene::EditValue(float(x))}}, tr("Tiles down")); }, {},
+        unsetOf({edit::kUvScaleV}, tr("Tiles down as they came")));
   }
   auto* square = new QCheckBox(tr("Keep square"));
-  square->setChecked(m_square);
+  square->setChecked(keepSquare);
   square->setToolTip(
       tr("Across and down repeat the same number of times, so the tiles keep the shape the surface gave them. "
          "Ticking it gives both the tiling across"));
-  connect(square, &QCheckBox::clicked, this, [this, value](bool on) {
-    m_square = on;
+  connect(square, &QCheckBox::clicked, this, [this, value, key = std::format("{}|{}", now.prop->id, first)](bool on) {
+    m_square = std::pair(key, on);
     if(on && value(edit::kUvScaleU, kOwnTiles) != value(edit::kUvScaleV, kOwnTiles))
       set({{std::string(edit::kUvScaleV), scene::EditValue(float(value(edit::kUvScaleU, kOwnTiles)))}}, tr("Tiles"));
     refresh();
@@ -812,15 +1048,18 @@ void WardrobePanel::buildTiling(const Now& now) {
   m_controls.slider(
       form, tr("Offset across"), tr("Slides the maps across, in tiles"), kOffset,
       [value] { return value(edit::kUvOffsetU, 0.0f); },
-      [this](double x) { set({{std::string(edit::kUvOffsetU), scene::EditValue(float(x))}}, tr("Offset across")); });
+      [this](double x) { set({{std::string(edit::kUvOffsetU), scene::EditValue(float(x))}}, tr("Offset across")); }, {},
+      unsetOf({edit::kUvOffsetU}, tr("No offset across")));
   m_controls.slider(
       form, tr("Offset down"), tr("Slides the maps down, in tiles"), kOffset,
       [value] { return value(edit::kUvOffsetV, 0.0f); },
-      [this](double x) { set({{std::string(edit::kUvOffsetV), scene::EditValue(float(x))}}, tr("Offset down")); });
+      [this](double x) { set({{std::string(edit::kUvOffsetV), scene::EditValue(float(x))}}, tr("Offset down")); }, {},
+      unsetOf({edit::kUvOffsetV}, tr("No offset down")));
   m_controls.slider(
       form, tr("Rotation"), tr("Turns the maps counter-clockwise"), kTurn,
       [value] { return value(edit::kUvRotation, 0.0f); },
-      [this](double x) { set({{std::string(edit::kUvRotation), scene::EditValue(float(x))}}, tr("Rotation")); });
+      [this](double x) { set({{std::string(edit::kUvRotation), scene::EditValue(float(x))}}, tr("Rotation")); }, {},
+      unsetOf({edit::kUvRotation}, tr("No rotation")));
   m_controls.action(
       form, {}, tr("The maps as the surface came: its own tiling, no offset, no turn"),
       [this] { return tr("Reset tiling"); },
@@ -859,7 +1098,8 @@ void WardrobePanel::buildFabric(const Now& now) {
   auto*        section = new Section(tr("Fabric"), QStringLiteral("wardrobe.fabric"));
   QFormLayout* form    = section->form();
   m_body->addWidget(section);
-  const std::optional<std::string> current = doc::editsOf(*now.prop, now.targets.front()).text(edit::kFabric);
+  const uint32_t                   first   = now.targets.front();
+  const std::optional<std::string> current = doc::editsOf(*now.prop, first).text(edit::kFabric);
   auto*                            grid    = new QWidget;
   auto*                            tiles   = new QGridLayout(grid);
   tiles->setContentsMargins(0, 0, 0, 0);
@@ -890,26 +1130,95 @@ void WardrobePanel::buildFabric(const Now& now) {
     add(at++, text(fabric.label), text(fabric.title), std::string(fabric.key));
   form->addRow(grid);
   if(!current || current->empty()) {
-    auto* note = new QLabel(
+    auto* weave = new QLabel(
         tr("A weave laid over the surface as fine relief and roughness, at its real size (not drawn yet: kept and saved)."));
-    note->setWordWrap(true);
-    form->addRow(note);
+    weave->setWordWrap(true);
+    form->addRow(weave);
     return;
   }
-  const auto value = [this, first = now.targets.front()](std::string_view key) {
+  const auto value = [this, first](std::string_view key) {
     const doc::Prop* p = m_session.document().scene->find(m_prop);
     return p ? double(doc::editsOf(*p, first).number(key).value_or(kOwnFabric)) : double(kOwnFabric);
+  };
+  // each slider's edit taken off by its button, so the file leaves the key out (not 1 typed back)
+  const auto unsetOf = [this, first](std::string_view key, QString what) -> Unset {
+    return {.edited =
+                [this, first, key] {
+                  const doc::Prop* p = m_session.document().scene->find(m_prop);
+                  return p && doc::editsOf(*p, first).has(key);
+                },
+            .unset = [this, key, what] { set({{std::string(key), std::nullopt}}, what); }};
   };
   m_controls.slider(
       form, tr("Scale"), tr("The weave's size, times its natural size: 2 is twice as coarse"), kFabricScale,
       [value] { return value(edit::kFabricScale); },
-      [this](double x) { set({{std::string(edit::kFabricScale), scene::EditValue(float(x))}}, tr("Fabric scale")); });
+      [this](double x) { set({{std::string(edit::kFabricScale), scene::EditValue(float(x))}}, tr("Fabric scale")); },
+      {}, unsetOf(edit::kFabricScale, tr("Fabric scale as it comes")));
   m_controls.slider(
       form, tr("Strength"), tr("How deep the weave's relief looks"), kFabricStrength,
       [value] { return value(edit::kFabricStrength); },
       [this](double x) {
         set({{std::string(edit::kFabricStrength), scene::EditValue(float(x))}}, tr("Fabric strength"));
-      });
+      },
+      {}, unsetOf(edit::kFabricStrength, tr("Fabric strength as it comes")));
+}
+
+std::vector<std::string> WardrobePanel::irayCandidates(const std::string& file) const {
+  std::vector<std::string> out;
+  const library::File*     worn = fileOf(file);
+  if(worn && worn->product != library::kNoProduct)
+    for(const uint32_t f : m_index->products[worn->product].files)
+      if(const library::File& preset = m_index->files[f]; preset.kind == library::Kind::Material && out.size() < kIrayCandidates)
+        out.push_back(preset.path);
+  return out;
+}
+
+QString WardrobePanel::putOnAsColour(const library::File& file, uint32_t figure, std::function<void()> otherwise) {
+  const doc::Prop* prop = m_session.document().scene->find(figure);
+  if(!m_index || file.kind != library::Kind::Material || file.product == library::kNoProduct || !prop || !prop->figure)
+    return {};
+  // the pieces of its product the figure wears, each file's keys; and those it doesn't
+  const library::Product&               product = m_index->products[file.product];
+  std::vector<std::vector<std::string>> worn;
+  std::vector<std::string>              unworn;
+  for(const uint32_t f : product.files)
+    if(const library::File& piece = m_index->files[f]; piece.kind == library::Kind::Wardrobe || piece.kind == library::Kind::Hair) {
+      if(std::vector<std::string> keys = m_session.itemsFrom(figure, piece.path); !keys.empty())
+        worn.push_back(std::move(keys));
+      else
+        unworn.push_back(piece.path);
+    }
+  const QString name = text(file.name);
+  if(!worn.empty()) {
+    // on the pieces it lands on, as their colour; else as any preset goes on
+    std::vector<std::function<std::vector<uint8_t>(std::span<const std::string>)>> lands;
+    for(const std::vector<std::string>& keys : worn)
+      lands.push_back(m_session.presetsOnItems(figure, keys));
+    if(std::ranges::any_of(lands, [](const auto& tell) { return !tell; }))
+      return {};
+    m_worker.post([this, figure, path = file.path, worn = std::move(worn), lands = std::move(lands), otherwise] {
+      std::vector<std::string> keys;
+      for(size_t i = 0; i < worn.size(); ++i)
+        if(lands[i](std::span<const std::string>(&path, 1)).front())
+          keys.insert(keys.end(), worn[i].begin(), worn[i].end());
+      QMetaObject::invokeMethod(
+          this,
+          [this, figure, path, keys = std::move(keys), otherwise] {
+            if(keys.empty())
+              otherwise();
+            else
+              m_session.setItemColor(figure, keys, path);
+          },
+          Qt::QueuedConnection);
+    });
+    return tr("Colouring with %1…").arg(name);
+  }
+  // wearing none of it: a product of one piece (not a character's, whose presets are her skin's) puts
+  // it on in this colour, as the old Library wore a swatch's item first
+  if(unworn.size() != 1 || (product.kinds & library::kindBit(library::Kind::Figure)))
+    return {};
+  m_session.putOn(figure, unworn.front(), file.path);
+  return tr("Putting %1 on in %2…").arg(text(fileTitle(unworn.front())), name);
 }
 
 }  // namespace fv::app

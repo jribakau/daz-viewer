@@ -258,3 +258,26 @@ TEST(Model, ItIsDrawnWithTheDocumentsMaterialsInPlaceOfItsOwnEachPartKnownByItsP
   flatten(model, {}, glm::mat4(1.0f), own);
   EXPECT_FLOAT_EQ(own.materials[0].roughness, model.materials[0].roughness);
 }
+
+// A worn item hidden: its vertex sets aren't posed or put in the scene, its parts neither, its lights dark;
+// what is drawn knows its parts by their place in the model all the same
+TEST(Model, WhatItHidesIsLeftOutWholeItsLightsDark) {
+  Model model  = skinnedAndRigid();
+  model.lights = {{.light = {.type = fv::scene::Light::Type::Spot, .intensity = 20.0f}, .node = 1},
+                  {.light = {.type = fv::scene::Light::Type::Point, .intensity = 5.0f}, .node = 0}};
+  RenderScene before;
+  before.vertices.resize(1, {.positions = {{0, 0, 0}}});  // what was there, which it goes after
+  const uint32_t hidden[] = {0}, dark[] = {0};
+  flatten(model, {}, glm::mat4(1.0f), before, {.prop = 7, .hidden = hidden, .hiddenLights = dark});
+  ASSERT_TRUE(before.firstProblem().empty()) << before.firstProblem();
+  // the rigid triangle alone, after what was there
+  ASSERT_EQ(before.vertices.size(), 2u);
+  expectNear(before.vertices[1].positions[1], {1, 0, 0});
+  ASSERT_EQ(before.parts.size(), 1u);
+  EXPECT_EQ(before.parts[0].vertices, 1u);
+  ASSERT_EQ(before.placements.size(), 1u);
+  EXPECT_EQ(before.placements[0].part, 0u);
+  EXPECT_EQ(before.placements[0].modelPart, 1u);  // a click on it still names the model's part
+  ASSERT_EQ(before.lights.size(), 1u);
+  EXPECT_EQ(before.lights[0].light.type, fv::scene::Light::Type::Point);
+}

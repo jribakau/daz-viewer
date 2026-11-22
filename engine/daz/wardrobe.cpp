@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <chrono>
 #include <format>
 #include <numeric>
@@ -40,7 +41,44 @@ std::vector<std::optional<uint32_t>> wasOf(const std::vector<std::optional<uint3
 double msSince(std::chrono::steady_clock::time_point start) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
+
+// A foot's channel this close to what a heel set it to still stands where the heel put it
+constexpr float kSameFoot = 1e-4f;
+
+// Where `values` stand the foot channel `change` names; none: as the figure's files stand it
+std::optional<float> footValue(const ShapeValues& values, const FootChange& change) {
+  if(!change.dial.empty()) {
+    const auto set = values.dials.find(change.dial);
+    return set == values.dials.end() ? std::nullopt : std::optional(set->second);
+  }
+  for(const PoseValue& value : values.pose)
+    if(value.bone == change.bone && value.motion == Motion::Rotation && value.axis == change.axis)
+      return value.value;
+  return std::nullopt;
+}
 }  // namespace
+
+void putFeet(ShapeValues& values, std::span<const FootChange> changes) {
+  for(const FootChange& change : changes) {
+    if(change.onlyAt) {
+      const std::optional<float> now = footValue(values, change);
+      if(!now || std::abs(*now - *change.onlyAt) > kSameFoot)
+        continue;  // moved since: the user's now
+    }
+    if(!change.dial.empty()) {
+      if(change.value)
+        values.dials[change.dial] = *change.value;
+      else
+        values.dials.erase(change.dial);
+      continue;
+    }
+    std::erase_if(values.pose, [&](const PoseValue& value) {
+      return value.bone == change.bone && value.motion == Motion::Rotation && value.axis == change.axis;
+    });
+    if(change.value)
+      values.pose.push_back({.bone = change.bone, .motion = Motion::Rotation, .axis = change.axis, .value = *change.value});
+  }
+}
 
 int pieceOfKey(std::string_view key) {
   const size_t dot   = key.find('.');
@@ -113,6 +151,22 @@ TakenOut takeOut(const EditableFigure& figure, const scene::Model& model, const 
       out.areas.push_back(source.area(m));
     }
   out.materialWas = wasOf(materialTo);
+  // the images what is left reads, in their order: those only what goes read go with it, so no model
+  // after it holds them (or has them drawn)
+  std::vector<uint8_t> imageGone(model.images.size(), 1);
+  for(const scene::Material& material : left.materials)
+    for(const scene::TextureRef* texture : material.textures())
+      if(texture->image && *texture->image < imageGone.size())
+        imageGone[*texture->image] = 0;
+  const auto imageTo = movedOn(imageGone.size(), imageGone);
+  left.images.clear();
+  for(size_t i = 0; i < model.images.size(); ++i)
+    if(imageTo[i])
+      left.images.push_back(model.images[i]);
+  for(scene::Material& material : left.materials)
+    for(scene::TextureRef* texture : material.textures())
+      if(texture->image)
+        texture->image = *texture->image < imageTo.size() ? imageTo[*texture->image] : std::nullopt;
 
   // the figure's parts with what is left, each where it is now
   out.parts = parts;
@@ -129,6 +183,19 @@ TakenOut takeOut(const EditableFigure& figure, const scene::Model& model, const 
     kept.owner = worn.owner < itemTo.size() && itemTo[worn.owner] ? *itemTo[worn.owner] : std::numeric_limits<uint32_t>::max();
   }
   out.wornWas = wasOf(wornTo);
+  // the bones the items brought of their own (a skirt's) that only what goes is skinned to
+  std::vector<uint8_t> jointOf(model.nodes.size(), 0);  // 1: of what goes, 2: of what stays
+  for(size_t set = 0; set < model.vertices.size(); ++set)
+    if(const auto skin = model.vertices[set].skin; skin && *skin < model.skins.size())
+      for(const uint32_t joint : model.skins[*skin].joints)
+        if(joint < jointOf.size())
+          jointOf[joint] = std::max<uint8_t>(jointOf[joint], setGone[set] ? 1 : 2);
+  for(const uint32_t bone : parts.itemBones)
+    if(bone < parts.rig.bones.size() && bone + 1 < jointOf.size() && jointOf[bone + 1] == 1) {
+      out.bonesGone.push_back(parts.rig.bones[bone].id);
+      if(parts.rig.bones[bone].name != parts.rig.bones[bone].id)
+        out.bonesGone.push_back(parts.rig.bones[bone].name);  // a pose names a bone by either
+    }
   for(EditableFigure::OwnMesh& own : out.parts.meshes)
     own.set = setTo[own.set].value_or(0);
   out.parts.items.clear();
@@ -178,13 +245,20 @@ std::expected<Redressed, std::string> takeOffItems(const Wearer& wearer, std::sp
                 .model       = std::move(left.model),
                 .materials   = wearer.materials->with(std::move(left.base), std::move(left.areas)),
                 .materialWas = std::move(left.materialWas)};
-  for(const uint32_t item : items)
+  for(const uint32_t item : items) {
     out.takenOff.push_back(wearer.figure->items()[item].key);
+    // the feet a heel posed go back as they were, unless they were moved since (the old removeItem)
+    for(const EditableFigure::FootSet& set : wearer.figure->items()[item].feet)
+      out.feet.push_back({.dial = set.dial, .bone = set.bone, .axis = set.axis, .value = set.before, .onlyAt = set.value});
+  }
+  out.bonesGone = std::move(left.bonesGone);
   // what is left is as it stood: its own dials, which leave with it, aren't the shape's
   if(wearer.shape) {
     std::shared_ptr<Shape> shape = reshelved(*wearer.shape, std::vector<std::optional<uint32_t>>(left.wornWas));
     for(const std::string& key : out.takenOff)
       std::erase_if(shape->values.dials, [&](const auto& dial) { return dial.first.ends_with(std::format("@{}", key)); });
+    std::erase_if(shape->values.pose,
+                  [&](const PoseValue& value) { return std::ranges::contains(out.bonesGone, value.bone); });
     out.shape = std::move(shape);
   }
   out.ms = msSince(started);

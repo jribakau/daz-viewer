@@ -214,7 +214,6 @@ std::string Model::firstProblem() const {
 void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld, RenderScene& into, const FlattenOptions& options) {
   const auto materialBase = uint32_t(into.materials.size());
   const auto vertexBase   = uint32_t(into.vertices.size());
-  const auto partBase     = uint32_t(into.parts.size());
 
   // every node in the world, the model's roots placed by toWorld: a parent comes before its children
   const bool             posed = pose.size() == model.nodes.size();
@@ -230,31 +229,37 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
   // the vertex sets: a skinned one posed into the world, the rest as they are (their placements put
   // them); a subdivision surface's cage refined once posed, its detail sized as the world sizes it
   const float worldScale = std::cbrt(std::abs(glm::determinant(glm::mat3(toWorld))));
-  into.vertices.resize(vertexBase + model.vertices.size());
+  // where each vertex set goes in `into`: none for a hidden one, which is left out whole
+  std::vector<std::optional<uint32_t>> vertexAt(model.vertices.size());
+  auto                                 drawnSets = vertexBase;
+  for(size_t i = 0; i < model.vertices.size(); ++i)
+    if(!std::ranges::binary_search(options.hidden, uint32_t(i)))
+      vertexAt[i] = drawnSets++;
+  into.vertices.resize(drawnSets);
   // strand hair that settles, posed into the world by its skin: its cage, posed, kept for the renderer
-  const auto hidden  = [&](size_t set) { return std::ranges::binary_search(options.hidden, uint32_t(set)); };
   const auto settles = [&](const ModelVertices& set) {
     return options.settleStrands && set.strands && set.skin && set.strands->settles();
   };
   std::vector<std::vector<glm::vec3>> cages(model.vertices.size());
   core::parallelFor(model.vertices.size(), core::backgroundThreads(), [&](size_t i) {
+    if(!vertexAt[i])
+      return;
     const ModelVertices& set = model.vertices[i];
-    Vertices&            out = into.vertices[vertexBase + i];
+    Vertices&            out = into.vertices[*vertexAt[i]];
     out                      = set.vertices;
     if(set.skin)
       poseVertices(set, skins[*set.skin], out);
     if(set.subdivision)
       out = refine(*set.subdivision, out.positions, set.detail.get(), set.skin ? worldScale : 1.0f);
     if(set.strands) {
-      if(settles(set) && !hidden(i))
+      if(settles(set))
         cages[i] = out.positions;
       out = expandStrands(*set.strands, out.positions);
     }
   });
   for(size_t i = 0; i < model.vertices.size(); ++i)
-    if(settles(model.vertices[i]) && !hidden(i))
-      into.settling.push_back(
-          {.vertices = vertexBase + uint32_t(i), .strands = model.vertices[i].strands, .cage = std::move(cages[i])});
+    if(vertexAt[i] && settles(model.vertices[i]))
+      into.settling.push_back({.vertices = *vertexAt[i], .strands = model.vertices[i].strands, .cage = std::move(cages[i])});
 
   // the images, each once however many times it is flattened: where each of the model's is in `into`;
   // its materials as the document has them, in place of its own
@@ -273,23 +278,33 @@ void flatten(const Model& model, const NodePose& pose, const glm::mat4& toWorld,
         texture->image = imageAt[*texture->image];
     into.materials.push_back(std::move(material));
   }
-  for(const Part& part : model.parts)
-    into.parts.push_back({.vertices = vertexBase + part.vertices, .indices = part.indices, .material = materialBase + part.material});
+  // the parts of the vertex sets drawn, each where it goes in `into`
+  std::vector<std::optional<uint32_t>> partAt(model.parts.size());
+  for(size_t p = 0; p < model.parts.size(); ++p) {
+    const Part& part = model.parts[p];
+    if(!vertexAt[part.vertices])
+      continue;
+    partAt[p] = uint32_t(into.parts.size());
+    into.parts.push_back({.vertices = *vertexAt[part.vertices], .indices = part.indices, .material = materialBase + part.material});
+  }
   for(const NodePlacement& placement : model.placements) {
-    if(hidden(model.parts[placement.part].vertices))
+    if(!partAt[placement.part])
       continue;
     const bool skinned = model.vertices[model.parts[placement.part].vertices].skin.has_value();
-    into.placements.push_back({.part      = partBase + placement.part,
+    into.placements.push_back({.part      = *partAt[placement.part],
                                .toWorld   = skinned ? glm::mat4(1.0f) : world[placement.node],
                                .prop      = options.prop,
                                .node      = placement.node,
                                .modelPart = placement.part});
   }
   // a light where its node stands, shining down its -Z; one whose node is scaled to nothing points
-  // nowhere, and is left out
-  for(const NodeLight& light : model.lights) {
-    const glm::mat4& at   = world[light.node];
-    const glm::vec3  down = -glm::vec3(at[2]);
+  // nowhere, and is left out, as is one of a worn item hidden
+  for(size_t l = 0; l < model.lights.size(); ++l) {
+    if(std::ranges::binary_search(options.hiddenLights, uint32_t(l)))
+      continue;
+    const NodeLight& light = model.lights[l];
+    const glm::mat4& at    = world[light.node];
+    const glm::vec3  down  = -glm::vec3(at[2]);
     if(!(glm::length(down) > 0.0f))
       continue;
     into.lights.push_back({.light = light.light, .position = glm::vec3(at[3]), .direction = glm::normalize(down)});

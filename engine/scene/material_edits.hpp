@@ -101,6 +101,9 @@ inline constexpr std::string_view kBlend  = "blend";
 bool isMapEdit(std::string_view key);
 /// The edits that swap one of a DAZ surface's maps (isMapEdit), in the Material tab's order
 std::span<const std::string_view> mapEditKeys();
+/// The edits a DAZ figure's materials are made again for (daz::restyle): its maps swapped (mapEditKeys)
+/// and a tint (recolor, recolorStrength), which is baked into its colour's image
+std::span<const std::string_view> remadeEditKeys();
 
 /// What the user changed of a material over what its file and presets gave (the old renderer's
 /// mat::Edits): a value for each edit made, none for the rest, which keep the material's own.
@@ -249,8 +252,9 @@ struct MaterialChoices {
   std::vector<Tattoo>        tattoos;      ///< bottom up
   std::vector<std::pair<std::string, Shader>> shaders;  ///< by the key of the material it is on (materialKeys)
   /// The colour preset chosen for each worn item (a scene file's worn `color`), by the item's key
-  /// (daz::EditableFigure::Item::key): a library path laid over its surfaces as it came, before the
-  /// presets above; "" its own (the file's null). An item not listed is as it was worn.
+  /// (daz::EditableFigure::Item::key): a library path laid over its surfaces as they came, after the
+  /// presets above and in place of what they did to it (the old app's order), before the shaders; ""
+  /// its own (the file's null): as it came. An item not listed is as it was worn.
   std::vector<std::pair<std::string, std::string>> colors;
 
   bool empty() const {

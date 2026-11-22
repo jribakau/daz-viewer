@@ -118,9 +118,11 @@ struct FlattenOptions {
   /// Its materials as the document has them (doc::PropMaterials: edited, or made again with other
   /// presets), in place of its own, with the images they read; none: its own
   const MaterialSet* materials = nullptr;
-  /// Its vertex sets not drawn (a worn item hidden), in order: their parts aren't placed, nor do their
-  /// strands settle
+  /// Its vertex sets not drawn (a worn item hidden), in order: they aren't posed, refined or drawn as
+  /// ribbons, and neither they nor their parts go into the scene (nothing of them is put on the GPU)
   std::span<const uint32_t> hidden;
+  /// Its lights not drawn (a worn item's hidden), in order
+  std::span<const uint32_t> hiddenLights;
 };
 
 /// Poses `model` (its nodes as `pose` has them) and places it in the world by `toWorld`, appending it

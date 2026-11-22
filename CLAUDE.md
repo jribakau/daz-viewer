@@ -172,20 +172,36 @@ wardrobe and hair go on through `Session::putOn` (a file worn already comes off)
 (`daz/wardrobe.*`, in `figure.cpp` for its builder) reads only the item's files against the figure's rig, merges it into
 the model and makes a new figure of the same body (`EditableFigure(store, body, parts)`: the body's index, deltas read,
 formulas and fitting surface shared, `EditableFigure::Body`), then reshapes with the shape before so only the item is
-fitted; the same garment (a node definition in common) comes off first. `takeOffItems` takes an item's sets, parts,
-materials and lights out (its bones and skins stay), nothing reshaped. Each lands as an undo step on the version it was
-made for (else it is made again), the Material tab's edits moved with their materials and the prop's
-`MaterialSource` one more of its list. A hidden item is the prop's `hiddenItems` (flatten leaves its sets unplaced:
-`FlattenOptions::hidden`); a colour is `MaterialChoices::colors` (laid over the item as it came, before the presets).
+fitted; the same garment (a node definition in common) comes off first; a key or number a scene file's unworn entry
+holds isn't given again (`Wearer::takenKeys`). A heel's file poses the feet (its foot bones' turns, a G9 foot dial),
+kept by the item to put back as it comes off where nothing moved them (`Item::feet`, `FootChange`, `putFeet`); an
+item's own joint correctives (hidden morphs of its Morphs folder the figure has no dial for) fire as the bones drive
+them; a 3Delight-era item takes its product's installed Iray preset that keeps its look (`chooseIrayPreset`, the
+Library's candidates). `takeOffItems` takes an item's sets, parts, materials, images and lights out (its bones and
+skins stay, the pose of bones only it was skinned to dropped: `bonesGone`), nothing reshaped. A figure's meshes at rest
+are shared by every figure of the body that wears them (`OwnMesh::mesh`, `WornMesh::mesh`), and `thinHistory` keeps a
+stand-in for each figure a prop has been. Each lands as an undo step on the version it was made for (else it is made
+again, as a restyle that lands on a figure it wasn't made for is), the Material tab's edits moved with their materials
+and the prop's `MaterialSource` one more of its list; materials a restyle made are made again for it. A hidden item is
+the prop's `hiddenItems` (flatten leaves its sets out whole, not posed or put on the GPU, and its lights dark:
+`FlattenOptions::hidden`, `hiddenLights`; an export writes them hidden); a colour is `MaterialChoices::colors` (laid
+over the item as it came, after the presets and tattoos, before the shaders: the old app's order). A tint (recolor,
+recolorStrength) is baked into the surface's colour map as its materials are made (`daz/recolour.*`: the old app's
+Oklab shift; a strand hair's colours, a flat colour), so it is a restyle like a map swap (`remadeEditKeys`), a drag's
+restyles coalescing into one step.
 A scene file's `figure.worn` (`io/scene_worn.*`) is read whole, hidden items too (put on and hidden, so the "#n" material
 keys count them as the old app did), and written over the entries it was read from, what this app doesn't read of one
 kept (its cloth, tight, fit), those it couldn't put on (`Prop::unworn`) kept as they were. A pose preset's node
 visibility (a geograft's Apply and Remove) and a worn item's dial by its node go through `applyPosePreset`. The Wardrobe
 tab (`app/wardrobe_panel.*`, its shelves `app/wardrobe_list.*`) lists them under Hair, Clothing, Props and Body for the
-figure the Morphs tab edits, with a row's colours (its product's material presets from the Library's index), tint, fit
-dials, parts, and its surfaces' maps, tiling and fabric (`scene/fabric.*`: the old app's fabrics.rs weaves, made in
-memory for the tiles; the fabric isn't drawn yet). `--wear <library path>` puts one on a smoke run's first figure, hides
-it, takes it off and undoes each.
+figure the Morphs tab edits (by what its file and label say it is, `wornKindOf`), with a row's colours (its product's
+material presets that land on it, told off the UI thread, an Iray file over its 3Delight twin: `colourChoices`), tint
+(hair colours offered), fit dials (also the Morphs tab's Fit, under the item), parts, and but for a hair its surfaces'
+maps (their size read off the UI thread), tiling and fabric (`scene/fabric.*`: the old app's fabrics.rs weaves, made in
+memory for the tiles; the fabric isn't drawn yet); brows and lashes have their colour there too, and Its values in
+Material hands the row's surfaces over as one group. A Library colour of a worn piece goes on as its colour, a piece of
+a one-piece product not worn goes on in it, and Shift adds a wearable as a prop of its own. `--wear <library path>`
+puts one on a smoke run's first figure, hides it, takes it off and undoes each.
 
 File › Export glTF (`app/model_exporter.*`) writes the scene, or the selected prop and what stands in it (at the
 origin), as a .glb (`io/gltf_export.*`, round-tripped through `io::importGltf` in its tests) from the document's

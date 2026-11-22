@@ -24,7 +24,22 @@ struct Wearer {
   std::shared_ptr<MaterialSource>       materials;  ///< what its materials are made from
   ShapeValues                           values;     ///< what it is shaped and posed at now
   std::string asset;  ///< the library path of its own .duf: the presets its post-load script puts on its add-ons
+  /// Keys it doesn't wear that what is put on isn't given: its scene file's items it couldn't put on
+  std::vector<std::string> takenKeys;
+  int64_t                  lastId = 0;  ///< the highest number of those; what is put on is numbered past it
 };
+
+/// A change of a figure's feet that putting something on or taking it off makes (a heel's pose, set as
+/// it goes on and put back as it comes off): for the caller to make in its values (putFeet)
+struct FootChange {
+  std::string          dial;  ///< a dial's name, as a scene file names it; empty: bone `bone`'s turn about `axis`
+  std::string          bone;  ///< the bone's id
+  int                  axis = 0;
+  std::optional<float> value;   ///< what it goes to; none: as the figure's files stand it
+  std::optional<float> onlyAt;  ///< made only where it stands at this (what the heel set); none: wherever it stands
+};
+/// Makes `changes` in `values`
+void putFeet(ShapeValues& values, std::span<const FootChange> changes);
 
 /// A figure that has put something on or taken something off: a figure of the same body that wears
 /// other things, its model as it is now, and what its materials are made from
@@ -39,7 +54,13 @@ struct Redressed {
   std::vector<std::string>             put;  ///< the keys of the items put on
   std::vector<std::string> takenOff;         ///< the keys of those taken off (the same garment worn before, replaced)
   std::vector<std::string> notes;            ///< what couldn't be read or made, a line each
-  double                   ms = 0.0;
+  /// The ids (and names) of the bones only what was taken off was skinned to (a skirt's own): their pose
+  /// goes with it, out of `shape` and for the caller out of its values
+  std::vector<std::string> bonesGone;
+  /// What it did to the figure's feet (a heel's pose set, or put back), for the caller's values: `model`
+  /// put on is fitted with them made, one taken off is as it stood (a reshape puts the feet back)
+  std::vector<FootChange> feet;
+  double                  ms = 0.0;
 
   /// How long a wear's steps took, milliseconds: what a slow one's log says it went on
   struct Steps {
@@ -68,9 +89,10 @@ struct Redressed {
                                                               std::span<const std::string> items,
                                                               const LoadOptions&           options = {});
 
-/// Takes the items of `keys` off `wearer`'s figure: their meshes, parts, materials and lights out of its
-/// model (the bones and skins they brought stay, unused), the figure made again of what is left with
-/// nothing read or reshaped (what remains is as it stood)
+/// Takes the items of `keys` off `wearer`'s figure: their meshes, parts, materials, images and lights out
+/// of its model (the bones and skins they brought stay, unused, their bones' pose for the caller to drop:
+/// Redressed::bonesGone), the figure made again of what is left with nothing read or reshaped (what
+/// remains is as it stood)
 /// @return the figure without them, or why: it wears none of them
 [[nodiscard]] std::expected<Redressed, std::string> takeOffItems(const Wearer& wearer, std::span<const std::string> keys, AssetStore& store);
 
@@ -83,6 +105,7 @@ struct TakenOut {
   std::vector<double>                  areas;
   std::vector<std::optional<uint32_t>> materialWas;  ///< each material left's place before
   std::vector<std::optional<uint32_t>> wornWas;      ///< each worn mesh left's place before
+  std::vector<std::string> bonesGone;  ///< the ids and names of the items' own bones only what went was skinned to
 };
 /// `figure` (its model `model`, its materials made from `source`) without its items `items` (by their
 /// place in its items): their vertex sets, parts and their placements, materials and lights out, every

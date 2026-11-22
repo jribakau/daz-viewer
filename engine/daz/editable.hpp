@@ -138,28 +138,38 @@ struct Reshaped {
 /// it; any thread may reshape it.
 class EditableFigure {
 public:
+  // A mesh's rest, its texturing and its bones are never changed once read: every figure of the same
+  // body that wears it shares them (a wear copies a figure's parts, not a strand hair's points)
   /// A mesh of the figure's own, which its dials shape
   struct OwnMesh {
     uint32_t                                  set = 0;      ///< the model's vertex set
-    PolygonMesh                               mesh;         ///< at rest, centimetres
-    std::optional<UvSet>                      uvs;          ///< what its triangles are textured by; none for none
+    std::shared_ptr<const PolygonMesh>        mesh;         ///< at rest, centimetres
+    std::shared_ptr<const UvSet>              uvs;          ///< what its triangles are textured by; none for none
     size_t                                    groups = 0;   ///< its material groups, a part each
-    std::vector<uint32_t>                     strongest;    ///< each position's strongest bone
+    scene::SharedVector<uint32_t>             strongest;    ///< each position's strongest bone
     std::string                               geometry;     ///< its definition's file and id
     std::shared_ptr<const scene::Subdivision> subdivision;  ///< a SubD mesh's, which its HD dials add detail to
   };
   /// A mesh of what the figure wears, fitted to its shape
   struct WornMesh {
-    uint32_t                set = 0;      ///< the model's vertex set
-    PolygonMesh             mesh;         ///< at rest, centimetres
-    std::optional<UvSet>    uvs;          ///< what its triangles are textured by; none for none
-    size_t                  groups = 0;   ///< its material groups, a part each
-    std::vector<uint32_t>   strongest;    ///< each position's strongest bone, what limb it is bound within
-    std::optional<Rigidity> rigidity;     ///< its rigid groups (an eyeball), each moved as one block
-    std::string             morphFolder;  ///< where its own copies of the body's dials would be
-    std::string             geometry;     ///< its definition's file and id
-    std::string             item;  ///< its node's label ("Genesis 9 Eyes"), as a list of dials says what a dial moves
-    uint32_t                owner = 0;  ///< the item it is of (Parts::items)
+    uint32_t                           set = 0;      ///< the model's vertex set
+    std::shared_ptr<const PolygonMesh> mesh;         ///< at rest, centimetres
+    std::shared_ptr<const UvSet>       uvs;          ///< what its triangles are textured by; none for none
+    size_t                             groups = 0;   ///< its material groups, a part each
+    scene::SharedVector<uint32_t>      strongest;    ///< each position's strongest bone, what limb it is bound within
+    std::shared_ptr<const Rigidity>    rigidity;     ///< its rigid groups (an eyeball), each moved as one block
+    std::string                        morphFolder;  ///< where its own copies of the body's dials would be
+    std::string                        geometry;     ///< its definition's file and id
+    std::string item;       ///< its node's label ("Genesis 9 Eyes"), as a list of dials says what a dial moves
+    uint32_t    owner = 0;  ///< the item it is of (Parts::items)
+  };
+  /// A channel of the figure's feet an item set as it went on (a heel's pose, the old app's footSet)
+  struct FootSet {
+    std::string          dial;  ///< a dial's name, as a scene file names it; empty: bone `bone`'s turn about `axis`
+    std::string          bone;  ///< the bone's id
+    int                  axis  = 0;     ///< 0 to 2
+    float                value = 0.0f;  ///< what it set: degrees, or a dial's value
+    std::optional<float> before;        ///< what it was; none: as the figure's files stand it
   };
   /// Something the figure wears (a garment, a hair, its eyes): a node of a file put on it with what
   /// hangs under it, and what of the figure's model is its, which taking it off takes out
@@ -175,17 +185,20 @@ public:
     std::vector<std::string> sources;   ///< its nodes' definitions ("file#id"): the same garment has the same
     /// The dials its file sets on it (a hair's style), by id, where it isn't as their files stand them
     std::vector<std::pair<std::string, float>> own;
-    // its share of the figure's model, each in order
-    std::vector<uint32_t> sets;
-    std::vector<uint32_t> parts;
-    std::vector<uint32_t> materials;
-    std::vector<uint32_t> skins;
-    std::vector<uint32_t> lights;
+    // its share of the figure's model, each in order: what taking it off takes out
+    std::vector<uint32_t> sets;       ///< the model's vertex sets that are its meshes
+    std::vector<uint32_t> parts;      ///< the model's parts on them
+    std::vector<uint32_t> materials;  ///< the model's materials its parts are drawn with: its surfaces
+    std::vector<uint32_t> skins;      ///< the model's skins its meshes are posed by
+    std::vector<uint32_t> lights;     ///< the model's lights of its nodes (a lantern's)
+    /// What putting it on set of the figure's feet (a heel's pose), put back as it was when it comes
+    /// off where nothing moved it since
+    std::vector<FootSet> feet;
   };
   /// A dial an item brings of its own (a garment's Loosen Neck, a hair's style), named
   /// "<its file's stem>@<the item's key>" as the old app named it in a scene file's morphs
   struct ItemDial {
-    std::string name;
+    std::string name;           ///< "<its file's stem>@<the item's key>": DialValues' key, as a scene file names it
     std::string label;          ///< its channel's label, else one made of its name
     uint32_t    item   = 0;     ///< Parts::items'
     float       min    = 0.0f;  ///< its slider's range
@@ -203,7 +216,7 @@ public:
     std::vector<WornMesh>                      worn;
     std::vector<Item>                          items;  ///< what it wears, in the order put on
     /// Each of the body's positions' bones (the rig's) and weights: what its body sliders are made from
-    std::vector<std::vector<std::pair<uint32_t, float>>> bodySkin;
+    scene::SharedVector<std::vector<std::pair<uint32_t, float>>> bodySkin;
   };
 
   /// Takes what its load read; indexes its Morphs folder (kept by the store), its worn meshes' own
@@ -307,6 +320,8 @@ private:
   void nameDials();
   /// Its items' own dials (itemDials), and what each moves
   void nameItemDials();
+  /// Its items' own joint correctives (m_itemCorrectives)
+  void findItemCorrectives();
 
   Parts                       m_parts;
   std::shared_ptr<const Body> m_body;
@@ -320,7 +335,18 @@ private:
   std::vector<ItemDial>                          m_itemDials;
   // what each item dial moves: each worn mesh's dial of its own copies' index (m_copies)
   std::vector<std::vector<std::pair<uint32_t, uint32_t>>> m_itemDialMoves;
-  std::shared_ptr<const PoseRig>                          m_poseRig;  // its own bones, as the Pose tab lists them
+  // A worn mesh's own joint corrective: a hidden morph of its Morphs folder the figure has no dial of
+  // its name for, driven by the figure's bones through its formulas (MUO Sweater's forearm twists)
+  struct ItemCorrective {
+    uint32_t                               worn = 0;      // its worn mesh
+    uint32_t                               dial = 0;      // its dial of that mesh's own copies' index (m_copies)
+    ChannelKey                             key  = 0;      // its value's channel
+    std::vector<const Formula*>            formulas;      // those that drive it, the index's
+    std::optional<std::pair<float, float>> limits;        // what its value is clamped to
+    float                                  value = 0.0f;  // its own, until its formulas add to it
+  };
+  std::vector<ItemCorrective>    m_itemCorrectives;
+  std::shared_ptr<const PoseRig> m_poseRig;  // its own bones, as the Pose tab lists them
   // the items' own bones' joints on the body at rest, made the first time they are moved
   mutable std::once_flag            m_jointsOnce;
   mutable std::vector<SurfacePoint> m_itemJoints;
