@@ -1415,6 +1415,7 @@ void Session::undo() {
   if(std::shared_ptr<const doc::Scene> before = m_history.undo(m_doc.scene)) {
     ++m_jumps;
     setScene(std::move(before));
+    lightAsVersion();
     thinHistory();
     showAnimation();  // what moves, as its timeline stands it now
   }
@@ -1425,6 +1426,7 @@ void Session::redo() {
   if(std::shared_ptr<const doc::Scene> after = m_history.redo(m_doc.scene)) {
     ++m_jumps;
     setScene(std::move(after));
+    lightAsVersion();
     thinHistory();
     showAnimation();
   }
@@ -1506,13 +1508,6 @@ void Session::setLook(const scene::Look& look) {
   m_doc.stage.look = look;
   m_display.setStage(m_doc.stage);
   stageEdited();
-}
-
-void Session::setSurroundings(const scene::Surroundings& surroundings) {
-  takeSurroundings(surroundings);
-  m_display.setStage(m_doc.stage);
-  stageEdited();
-  drawScene();  // a light mix of the lamps or the glow is the scene's to draw again
 }
 
 void Session::stageEdited() {

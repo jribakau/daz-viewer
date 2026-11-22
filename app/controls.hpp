@@ -5,6 +5,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
+
 #include <functional>
 #include <vector>
 
@@ -13,14 +15,16 @@ class QFormLayout;
 namespace fv::app {
 
 /// A slider's values: `min` to `max` in steps of `step`, shown to `decimals` places in `unit`s. Its
-/// travel runs as the value's `power`: 2 gives the low end more of it.
+/// travel runs as the value's `power`: 2 gives the low end more of it; or, `logarithmic`, as its
+/// logarithm (a min above 0), each value it gives to two figures.
 struct Range {
-  double  min      = 0.0;
-  double  max      = 1.0;
-  double  step     = 0.01;
-  int     decimals = 2;
-  QString unit     = {};  ///< beside the box, which holds only the number
-  double  power    = 1.0;
+  double  min         = 0.0;
+  double  max         = 1.0;
+  double  step        = 0.01;
+  int     decimals    = 2;
+  QString unit        = {};  ///< beside the box, which holds only the number
+  double  power       = 1.0;
+  bool    logarithmic = false;
 };
 
 /// A whole number's values: `min` to `max`, the box's arrows a `step` apart, in `unit`s; `min` shown as
@@ -130,8 +134,16 @@ public:
 
   void refresh() const;
 
+  /// Which gesture the user's last edit is of: each slider's drag one however long it pauses, each other
+  /// edit (a click, a value typed, a step of a slider, a colour picked) one of its own, so a panel can make
+  /// each one undo step (doc::History::Merge::Gesture by a kind naming it)
+  uint64_t gesture() const { return m_gesture; }
+  /// Starts another gesture: an edit of a control of the panel's own
+  void newGesture() { ++m_gesture; }
+
 private:
   std::vector<std::function<void()>> m_refresh;  // each control's
+  uint64_t                           m_gesture = 0;
 };
 
 }  // namespace fv::app

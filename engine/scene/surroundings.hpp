@@ -2,6 +2,7 @@
 
 #include "engine/scene/color.hpp"
 #include "engine/scene/light_mix.hpp"
+#include "engine/scene/sky.hpp"
 
 #include <glm/glm.hpp>
 
@@ -21,9 +22,10 @@ struct EnvironmentImage {
 
 /// What surrounds the scene, as a scene file's `lighting` block gives it (the app's Env).
 struct Environment {
-  /// The app's built-in studio image (render::studioImage), one colour all round, nothing (black), or
-  /// an image loaded from a file (`image`)
-  enum class Source { Studio, Plain, None, Image };
+  /// The app's built-in studio image (render::studioImage), one colour all round, nothing (black), an
+  /// image loaded from a file (`image`), or the physical sky (Surroundings::sky: an atmosphere lit by
+  /// the sun, its moon, night and clouds)
+  enum class Source { Studio, Plain, None, Image, Sky };
   /// What is seen where nothing is hit: the environment, the environment blurred, or a colour
   enum class Background { Environment, Blurred, Color };
 
@@ -97,12 +99,14 @@ struct Ground {
 
 /// What a scene stands in: the environment round it, the sun, and the ground under it, and how the
 /// light mix balances them and the scene's own lights. A scene file's `lighting` block gives the
-/// environment, the sun and the mix, its `raster.ground` the ground.
+/// environment, the sun, the physical sky and the mix, its `raster.ground` the ground.
 struct Surroundings {
   Environment environment;
   Sun         sun;
   Ground      ground;
   LightMix    mix;
+  /// The physical sky's (Environment::Source::Sky's): what it is made of beside the sun
+  Sky sky;
 
   bool operator==(const Surroundings&) const = default;
 };

@@ -3,6 +3,8 @@
 #include "app/light_fields.hpp"
 #include "app/light_presets.hpp"
 #include "app/section.hpp"
+#include "app/sky_controls.hpp"
+#include "engine/scene/sun_dial.hpp"
 #include "engine/session/session.hpp"
 
 #include <QComboBox>
@@ -24,7 +26,9 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <format>
 
 namespace fv::app {
 
@@ -38,7 +42,14 @@ using scene::Surroundings;
 const Range kEnvironmentIntensity{.min = 0.0, .max = 4.0, .step = 0.05};
 const Range kDegreesAround{.min = -180.0, .max = 180.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("°")};
 const Range kSunElevation{.min = -10.0, .max = 90.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("°")};
-const Range kSunIntensity{.min = 0.0, .max = 10.0, .step = 0.05};
+// under the physical sky the sun goes down through the twilight into the night (the old app's)
+const Range kSkySunElevation{.min = -70.0, .max = 90.0, .step = 1.0, .decimals = 0, .unit = QStringLiteral("°")};
+// the environments as the Light tab offers them, in the old app's order, and their names
+using EnvironmentSource                                  = scene::Environment::Source;
+constexpr std::array<EnvironmentSource, 5> kShownSources = {EnvironmentSource::Studio, EnvironmentSource::Sky,
+                                                            EnvironmentSource::Image, EnvironmentSource::Plain,
+                                                            EnvironmentSource::None};
+const Range                                kSunIntensity{.min = 0.0, .max = 10.0, .step = 0.05};
 // the sun's disk across, in degrees, to the softest sun's; most of the slider for the small ones
 const Range kSunSize{.min = 0.0, .max = Sun::kMaxSoftness * Sun::kDiskDegreesPerSoftness, .step = 0.01, .unit = QStringLiteral("°"), .power = 2.0};
 const Range kUnit{.min = 0.0, .max = 1.0, .step = 0.01};
@@ -130,14 +141,17 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
     , m_presets(lightPresets(m_sampleImages)) {
   QVBoxLayout* column = columnOf(this);
   const auto   now    = [this]() -> const Surroundings& { return m_session.document().stage.surroundings; };
-  // a setter of one part: the surroundings with `edit` made, drawn, and shown again
-  const auto change = [this](auto edit) {
-    return [this, edit](auto value) {
-      Surroundings surroundings = m_session.document().stage.surroundings;
-      edit(surroundings, value);
-      m_session.setSurroundings(surroundings);
-      m_controls.refresh();
-    };
+  // the surroundings with `edit` made, drawn and shown again: one undo step a gesture of the controls'
+  // (a slider's drag, however long it pauses; each other edit its own)
+  const EditSurroundings editLight = [this](const std::function<void(Surroundings&)>& edit) {
+    Surroundings surroundings = m_session.document().stage.surroundings;
+    edit(surroundings);
+    m_session.setSurroundings(surroundings, std::format("light #{}", m_controls.gesture()), doc::History::Merge::Gesture);
+    m_controls.refresh();
+  };
+  // a setter of one part
+  const auto change = [editLight](auto edit) {
+    return [editLight, edit](auto value) { editLight([&](Surroundings& s) { edit(s, value); }); };
   };
 
   QFormLayout* presets = addSection(column, tr("Presets"), QStringLiteral("light.presets"));
@@ -233,14 +247,17 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   };
   m_controls.choice(
       environment, tr("Light"),
-      tr("What lights the scene from all round: the studio, a room of soft light; one colour from every side; "
-         "nothing, the sun alone; or an HDR image of a place."),
-      {tr("Studio"), tr("Plain colour"), tr("None"), tr("HDR image")}, [now] { return int(now().environment.source); },
+      tr("What lights the scene from all round: the studio, a room of soft light; the physical sky, its light and colour "
+         "following the sun by the time of day under Sun; an HDR image of a place; one colour from every side; or "
+         "nothing, the sun alone."),
+      {tr("Studio"), tr("Physical sky"), tr("HDR image"), tr("Plain colour"), tr("None")},
+      [now] { return int(std::ranges::find(kShownSources, now().environment.source) - kShownSources.begin()); },
       [this, change](int i) {
-        if(Source(i) == Source::Image && m_session.document().stage.surroundings.environment.image.empty())
+        const Source source = kShownSources[size_t(i)];
+        if(source == Source::Image && m_session.document().stage.surroundings.environment.image.empty())
           chooseImage();  // none loaded yet
         else
-          change([](Surroundings& s, int source) { s.environment.source = Source(source); })(i);
+          change([](Surroundings& s, Source to) { s.environment.source = to; })(source);
       });
   m_controls.action(
       environment, tr("Image"),
@@ -290,6 +307,8 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
       environment, tr("Colour"), tr("The plain environment's colour"), [now] { return now().environment.plainColor; },
       change([](Surroundings& s, glm::vec3 c) { s.environment.plainColor = c; }),
       [now] { return now().environment.source == Source::Plain; });
+  // the physical sky's air and clouds (app/sky_controls.cpp)
+  addSkyRows(m_controls, environment, now, editLight);
   m_controls.slider(
       environment, tr("Intensity"), tr("The environment's light, 1 as it is"), kEnvironmentIntensity,
       [now] { return double(now().environment.intensity); },
@@ -302,29 +321,58 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
 
   QFormLayout* sun   = addSection(column, tr("Sun"), QStringLiteral("light.sun"));
   const auto   sunOn = [now] { return now().sun.on; };
+  const auto   sky   = [now] { return underSky(now()); };
+  // the sun's own light, its colour and size, where the physical sky doesn't set them; its place where it
+  // shines, or under the sky, where it sets the sky's light whether it shines or not
+  const auto ownSun = [now, sky] { return now().sun.on && !sky(); };
+  const auto placed = [now, sky] { return now().sun.on || sky(); };
   m_controls.toggle(sun, tr("Sunlight"), tr("The sun's direct light and its shadows. Off, the environment alone lights the scene."),
                     sunOn, change([](Surroundings& s, bool on) { s.sun.on = on; }));
+  // the dial, and the physical sky's clock, moon and night (app/sky_controls.cpp)
+  addSunClockRows(m_controls, sun, now, editLight, [this] {
+    const scene::CameraView& view = m_session.document().stage.view;
+    return scene::viewAzimuth(view.eye, view.target);
+  });
   m_controls.slider(
       sun, tr("Azimuth"), tr("Round the figure: 0 in front of it, 90 on its left (the picture's right from the front)"),
       kDegreesAround, [now] { return double(now().sun.azimuthDeg); },
-      change([](Surroundings& s, double v) { s.sun.azimuthDeg = float(v); }), sunOn);
+      change([](Surroundings& s, double v) { s.sun.azimuthDeg = float(v); }), placed);
   m_controls.slider(
       sun, tr("Elevation"), tr("Above the horizon"), kSunElevation, [now] { return double(now().sun.elevationDeg); },
       change([](Surroundings& s, double v) { s.sun.elevationDeg = float(v); }), sunOn);
+  const int ownElevationRow = sun->rowCount() - 1;
   m_controls.slider(
-      sun, tr("Intensity"), tr("The sun's light on a surface facing it"), kSunIntensity,
-      [now] { return double(now().sun.intensity); }, change([](Surroundings& s, double v) { s.sun.intensity = float(v); }), sunOn);
+      sun, tr("Elevation"), tr("Above the horizon; below it, only the sky's twilight is left, then the night"),
+      kSkySunElevation, [now] { return double(now().sun.elevationDeg); },
+      change([](Surroundings& s, double v) { s.sun.elevationDeg = float(v); }));
+  const int skyElevationRow = sun->rowCount() - 1;
+  m_controls.onRefresh([sun, ownElevationRow, skyElevationRow, sky] {
+    sun->setRowVisible(ownElevationRow, !sky());
+    sun->setRowVisible(skyElevationRow, sky());
+  });
+  m_controls.slider(
+      sun, tr("Intensity"),
+      tr("The sun's light on a surface facing it. Under the physical sky, at 2.2 the sun is the one the atmosphere gives, in "
+         "step with the sky; other values make it stronger or weaker than the sky would"),
+      kSunIntensity, [now] { return double(now().sun.intensity); },
+      change([](Surroundings& s, double v) { s.sun.intensity = float(v); }), sunOn);
   m_controls.color(
-      sun, tr("Colour"), tr("The sun's colour"), [now] { return now().sun.color; },
-      change([](Surroundings& s, glm::vec3 c) { s.sun.color = c; }), sunOn);
+      sun, tr("Colour"), tr("The sun's colour; the physical sky sets its own, the atmosphere's"),
+      [now] { return now().sun.color; }, change([](Surroundings& s, glm::vec3 c) { s.sun.color = c; }), ownSun);
   addTemperatureChoice(
-      m_controls, sun, [now] { return now().sun.color; }, change([](Surroundings& s, glm::vec3 c) { s.sun.color = c; }), sunOn);
+      m_controls, sun, [now] { return now().sun.color; }, change([](Surroundings& s, glm::vec3 c) { s.sun.color = c; }), ownSun);
   m_controls.slider(
       sun, tr("Size"),
       tr("How wide the light is, seen from the figure, which sets how soft its shadows are: the real sun is 0.53°, a "
-         "softbox at arm's length 20-30°"),
+         "softbox at arm's length 20-30°. The physical sky sets its own"),
       kSunSize, [now] { return double(now().sun.softness * Sun::kDiskDegreesPerSoftness); },
-      change([](Surroundings& s, double v) { s.sun.softness = float(v / Sun::kDiskDegreesPerSoftness); }), sunOn);
+      change([](Surroundings& s, double v) { s.sun.softness = float(v / Sun::kDiskDegreesPerSoftness); }), ownSun);
+  auto* skySun = new QLabel(tr("The sky sets the sun's colour and size: the atmosphere's, warmer and dimmer as it sets."));
+  skySun->setWordWrap(true);
+  skySun->setForegroundRole(QPalette::PlaceholderText);
+  sun->addRow(skySun);
+  const int skySunRow = sun->rowCount() - 1;
+  m_controls.onRefresh([sun, skySunRow, now, sky] { sun->setRowVisible(skySunRow, sky() && now().sun.on); });
 
   using Background        = scene::Environment::Background;
   QFormLayout* background = addSection(column, tr("Background"), QStringLiteral("light.background"));
@@ -408,7 +456,8 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   m_controls.onRefresh([neutral, now] { neutral->setEnabled(!now().mix.neutral()); });
 
   addReset(column, this, tr("The light as it starts"), [this] {
-    m_session.setSurroundings({});
+    m_controls.newGesture();
+    m_session.setSurroundings({}, std::format("light #{}", m_controls.gesture()), doc::History::Merge::Gesture);
     m_controls.refresh();
   });
   refresh();
@@ -421,7 +470,9 @@ void LightPanel::refresh() {
 
 void LightPanel::putOn(const LightPreset& preset) {
   m_lastPut = preset;
-  m_session.setSurroundings(preset.on(m_session.document().stage.surroundings));
+  m_controls.newGesture();
+  m_session.setSurroundings(preset.on(m_session.document().stage.surroundings),
+                            std::format("light #{}", m_controls.gesture()), doc::History::Merge::Gesture);
   refresh();
 }
 
@@ -438,7 +489,7 @@ void LightPanel::saveYours() {
   const QString name = QInputDialog::getText(this, tr("Save the light"), tr("Name"), QLineEdit::Normal, offered, &ok).trimmed();
   if(!ok || name.isEmpty())
     return;
-  const SavedLightPreset saved{.name = name, .environment = now.environment, .sun = now.sun};
+  const SavedLightPreset saved{.name = name, .environment = now.environment, .sun = now.sun, .sky = now.sky};
   m_saved = withSaved(std::move(m_saved), saved);
   QSettings().setValue(kSavedPresetsKey, writeSavedPresets(m_saved));
   m_lastPut = saved.preset();
@@ -653,6 +704,21 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
          "salmon."),
       {tr("Khronos PBR Neutral"), tr("ACES")}, [look] { return int(look().toneMap); },
       setLook([](Look& l, int i) { l.toneMap = Look::ToneMap(i); }));
+  // under the physical sky the camera meters its light (the old app's exposureFollowsSun): kept with the
+  // sky, set here as the old app's Exposure section set it
+  const auto lit = [this] { return m_session.document().stage.surroundings; };
+  m_controls.toggle(
+      exposure, tr("Follow the sky"),
+      tr("Under the physical sky, the exposure opens up as the light goes (the sun going down, or off, the clouds over it), and "
+         "the Exposure slider is set on top of that"),
+      [lit] { return lit().sky.exposureFollowsSun; },
+      [this](bool on) {
+        Surroundings surroundings           = m_session.document().stage.surroundings;
+        surroundings.sky.exposureFollowsSun = on;
+        m_session.setSurroundings(surroundings);
+        m_controls.refresh();
+      },
+      [lit] { return underSky(lit()); });
 
   QFormLayout* image = addSection(column, tr("Image"), QStringLiteral("camera.image"));
   m_controls.slider(

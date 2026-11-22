@@ -171,3 +171,33 @@ TEST(LightPresets, TheSamplesImagesAreFoundFromABuildsFolder) {
   EXPECT_EQ(findSampleImages(build), images);
   EXPECT_TRUE(findSampleImages(std::filesystem::path(testing::TempDir()) / "fv_presets").empty());
 }
+
+TEST(LightPresets, TheSkysOwnPutOnTheSunAtTheirStopOfTheDayAndKeepTheCamerasMetering) {
+  const LightPreset& golden = named("Golden hour");
+  EXPECT_EQ(golden.environment.source, Environment::Source::Sky);
+  ASSERT_TRUE(golden.sky.hour);
+  EXPECT_NEAR(golden.sun.elevationDeg, 6.0f, 1e-3f);  // the sun 6 degrees up in the evening
+  EXPECT_EQ(golden.sun.azimuthDeg, 70.0f);
+  EXPECT_FLOAT_EQ(named("Broken cloud").sky.clouds.coverage, 0.5f);
+  EXPECT_FALSE(named("Open shade").sun.on);
+  // put on, whether the exposure follows the sky stays the camera's
+  Surroundings before;
+  before.sky.exposureFollowsSun = false;
+  before.sky.clouds.high        = 0.3f;
+  const Surroundings after      = golden.on(before);
+  EXPECT_FALSE(after.sky.exposureFollowsSun);
+  EXPECT_EQ(after.sky.clouds.high, 0.0f);  // the rest of the sky the preset's
+  EXPECT_TRUE(golden.lights(after));
+  // the sky sets the sun's colour and size: they don't count under it, its clouds do
+  Surroundings coloured = after;
+  coloured.sun.color    = glm::vec3(1, 0, 0);
+  coloured.sun.softness = 1.0f;
+  EXPECT_TRUE(golden.lights(coloured));
+  coloured.sky.clouds.mid = 0.2f;
+  EXPECT_FALSE(golden.lights(coloured));
+  // and a saved one keeps its sky
+  fv::app::SavedLightPreset mine{.name = "Dusk", .environment = golden.environment, .sun = golden.sun, .sky = golden.sky};
+  mine.sky.clouds = {.coverage = 0.7f, .kind = fv::scene::Clouds::Kind::Stratus, .seed = 3};
+  mine.sky.night  = false;
+  EXPECT_EQ(fv::app::readSavedPresets(fv::app::writeSavedPresets({mine})), (std::vector{mine}));
+}

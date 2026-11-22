@@ -309,12 +309,16 @@ public:
   void setFraming(const scene::Framing& framing);
   /// How the picture is developed (the exposure, the tone map): into the document, and drawn
   void setLook(const scene::Look& look);
-  /// What surrounds the scene (the environment, the sun, the ground): into the document, and drawn.
-  /// An environment image it names that the display doesn't light with yet is read on the loader and
-  /// sent to it first: until it is drawn the environment's source and image stay as they were, and
-  /// then the image is the document's (its source Image, if that was asked for) and the stage
-  /// listener is called. If it can't be read, takeErrors says why and they stay.
-  void setSurroundings(const scene::Surroundings& surroundings);
+  /// What surrounds the scene (the environment, the sun, the physical sky, the ground, the mix): into the
+  /// document as an undo step ("Lighting"; one of the same non-empty `kind` as the last joins it as
+  /// doc::History::record says), and drawn; under the physical sky its clock follows the sun's height
+  /// (scene::followElevation). An environment image it names that the display doesn't light with yet is
+  /// read on the loader and sent to it first: until it is drawn the environment's source and image stay
+  /// as they were, and then the image is the document's (its source Image, if that was asked for) and the
+  /// stage listener is called. If it can't be read, takeErrors says why and they stay.
+  void setSurroundings(const scene::Surroundings& surroundings,
+                       std::string                kind  = {},
+                       doc::History::Merge        merge = doc::History::Merge::Window);
   /// The view's lens: the camera stays where it stands, and its field follows
   void setLens(const scene::Lens& lens);
   /// How DAZ assets are read (the app's Preferences)
@@ -724,6 +728,14 @@ private:
   void viewMoved();
   /// `wanted` into the document, but for an environment image not yet drawn, which is loaded (loadImage)
   void takeSurroundings(const scene::Surroundings& wanted);
+  /// The surroundings asked for last: the stage's, with the environment asked for (an image on its way)
+  scene::Surroundings surroundingsWanted() const;
+  /// Gives every version that has no light of its own (doc::Scene::surroundings: of before the first
+  /// lighting edit) the stage's, as it is asked for now, in the document and its history alike
+  /// (session/session_sky.cpp)
+  void lightVersions();
+  /// After an undo or a redo: the stage lit as the version is, where it has a light of its own
+  void lightAsVersion();
   /// Reads the environment image at `path` on the image loader and has the display light with it;
   /// once it does, it is the document's, and its source Image if that is still what was last asked
   void loadImage(const std::filesystem::path& path);

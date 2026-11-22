@@ -76,7 +76,7 @@ The document (`engine/doc`) is its stage and a version of its scene: every prop 
 a group, one hidden or unreadable too; a hidden one is read once it is shown), each placed in its parent. A
 version is never changed: an edit (`Session::setPlacement`, `setShown`) makes a new one sharing the models,
 and undo and redo move between versions (`doc::History`; quick edits of a kind merge into one step). The
-stage is saved but isn't an undo step. The newest version is drawn one at a time, sharing with the one drawn
+stage is saved; its light is an undo step (each version carries it), its view and look aren't. The newest version is drawn one at a time, sharing with the one drawn
 what didn't change (below); edits made meanwhile coalesce into the next draw. A save (`io::writeSceneFile`) writes over
 the JSON the file was read as, so what the app doesn't read is kept, and writes only what changed since it
 was read: a field of the look is a line in `writeLook`, beside `readLook`. The Scene tab (`app/scene_panel.*`)
@@ -386,6 +386,31 @@ notice over the viewport's bottom right (`app/notices.*`, `app/notice_list.*`, t
 dismissed, the rest go after their time, held while the pointer is on one), never a modal message box; a question still
 asks in one. The session's errors taken at once that share a subject (an open's problems, each `<file>: ...`) are one
 notice that counts them (`foldErrors`), and a failure's notice of where it was asked for isn't told again beside its error.
+
+The physical sky (`Environment::Source::Sky`, its own settings `scene::Sky` in `Surroundings`: the Air's visibility, the
+clock's hour and season, the moon, the night sky, whether the exposure follows the sun, and the clouds' three tiers, seed
+and wind) is the old renderer's, its Slang shaders under `render/shaders/sky/` (Bruneton's precomputed scattering,
+takram's clouds, the night sky: copied, the old renderer's surface aerial perspective left out). The clock is the old app's
+sunPath.ts (`scene/sun_path.*`: the sun and the moon at an hour, the stops, the meter `skyMeter`) with the dial's geometry
+(`scene/sun_dial.*`), and what the renderer lights with is `scene::skyLightOf` (`scene/sky_light.*`: the sun, or the moon once
+its light beats the twilight's, the other body's sky, the celestial axes). On the render thread `render::Sky`
+(`render/sky.*`, `renderer_sky.cpp`) makes, the first time a sky is drawn, its tables (`render/sky_tables.*`, built again
+only when the air changes: a drag's quality at once, the settled one once the edits pause, `Sky::kSettleAfter`), its
+clouds (`render/sky_clouds.*`, made the first time it has some: a drag's quarter-size preview, the full bake once they
+rest, every frame a preview while they drift) and its lighting field (`sky_bake.slang`: the sky without its sun into a
+1024 x 512 image, each texel's alpha its light sample's pdf, drawn by a sum pyramid on the GPU, `sampleSkyField`, so a new
+sky needs nothing of the CPU), all recorded into the frame's command buffer behind a wait for the frames reading them;
+`Sky::owes` keeps the viewport drawing until the settled ones are made. The path tracer reads it through set 2 and
+`PathFrame::sky` (`shaders/sky/sky_trace.h.slang`): the camera, a mirror and a narrow lobe see it per ray (the clouds,
+the stars, the moon's face, the sun's disk through the clouds), the sun's light is the disk's through the air times
+the clouds' shadow where it lands, and a night's light is kept scaled by whole powers of four (`PathFrame::lightScale`)
+for the moving view's half floats, the develop pass's exposure over it (`Renderer::developedLook`, which also follows
+the sun and what the clouds leave, read back from the bake's meter). A scene file's sky keys are `io/scene_sky.*`, read
+as the old app opened them (a file from before the clouds clear, its clock following the sun); the Light tab's sky
+rows and the sun dial are `app/sky_controls.*` and `app/sun_dial.*`, the sky's presets `app/light_presets.*`. The
+light round the scene is an undo step now (`doc::Scene::surroundings`, `session/session_sky.cpp`: each version carries
+the surroundings asked for, an undo or a redo lights the stage as its version does; one step a gesture of the Light
+tab's controls, `Controls::gesture`). `--sky-compare` times a still under the Studio and under the scene's own light.
 
 Where the lanes meet: a frame played is a version flattened on the last (the draw worker's cache), so a pose-only frame
 makes only the sets its joints move and refits their BLASes after its first; a wear, a take-off, a hidden item, a camera

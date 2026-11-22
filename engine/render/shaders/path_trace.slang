@@ -43,6 +43,7 @@
 #include "hdr_output.h"  // hdrNeutral: a check's background
 #include "shader_io.h"
 #include "shadow_ray.h"
+#include "sky/sky_trace.h.slang"  // the physical sky: set 2, PathFrame::sky
 #include "woven_opacity.h"
 #include "nvshaders/bsdf_functions.h.slang"     // bsdfEvaluateAll, bsdfSampleMixture
 #include "nvshaders/constants.h.slang"          // DIRAC, M_PI, M_TWO_PI
@@ -758,7 +759,8 @@ float3 sampleEnvironment(PathFrame frame, float3 xi, out float3 toLight, out flo
   uint2 size;
   g_environment.GetDimensions(size.x, size.y);
   float3       local;
-  const float2 uv = environmentSampleCoords(g_envTable, xi, size.x, size.y, local);
+  // the physical sky's field is drawn by its sums (sky_trace.h.slang), any other image by its alias table
+  const float2 uv = frame.sky != nullptr ? sampleSkyField(frame.sky, xi, local) : environmentSampleCoords(g_envTable, xi, size.x, size.y, local);
   toLight         = quatRotate(frame.envRotation, local);
   pdf             = g_environment.Load(int3(environmentTexel(uv), 0)).a;
   return g_environment.SampleLevel(uv, 0.0).rgb * frame.envColor.rgb * frame.envIntensity;
@@ -769,6 +771,9 @@ float3 background(PathFrame frame, float3 direction)
 {
   if(frame.backgroundColor.w != 0.0)
     return frame.backgroundColor.rgb;
+  // the physical sky as the camera sees it, sharp: its clouds, the night, the moon and the sun's disk
+  if(frame.sky != nullptr && frame.envBlur <= 0.0)
+    return skySeen(frame.sky, direction, frame.pixelAngle, true) * frame.envColor.rgb * frame.envIntensity;
   if(!environmentHasImage(frame) || frame.envBlur <= 0.0)
     return environmentLight(frame, direction);
   const float2 uv = getSphericalUv(quatRotateInverse(frame.envRotation, direction));
@@ -796,6 +801,19 @@ float3 coneDirection(float3 centre, float oneMinusCos, float2 xi)
   return normalize((tangent * cos(phi) + bitangent * sin(phi)) * sinTheta + centre * cosTheta);
 }
 
+// The sun's irradiance on a surface facing it: the frame's, times the physical sky's disk through the air
+// under it (the frame's is then its strength, the environment's intensity and the mix)
+float3 sunIrradiance(PathFrame frame)
+{
+  return frame.sky != nullptr ? frame.sunIrradiance.rgb * skyLightIrradiance(frame.sky) : frame.sunIrradiance.rgb;
+}
+
+// The share of the sun's light the physical sky's clouds let through to `p`; 1 under any other sky
+float sunShareAt(PathFrame frame, float3 p)
+{
+  return frame.sky != nullptr ? cloudSunShare(frame.sky, p, frame.toSun.xyz) : 1.0;
+}
+
 // The sun's radiance (its irradiance for a point) and a direction in its disk, its pdf DIRAC for a point
 float3 sampleSun(PathFrame frame, float2 xi, out float3 toLight, out float pdf)
 {
@@ -805,11 +823,11 @@ float3 sampleSun(PathFrame frame, float2 xi, out float3 toLight, out float pdf)
   {
     toLight = centre;
     pdf     = DIRAC;
-    return frame.sunIrradiance.rgb;
+    return sunIrradiance(frame);
   }
   toLight = coneDirection(centre, oneMinusCos, xi);
   pdf     = 1.0 / (M_TWO_PI * oneMinusCos);
-  return frame.sunIrradiance.rgb * pdf;
+  return sunIrradiance(frame) * pdf;
 }
 
 // Whether `direction` lies in the sun's disk: 1 - cos of its angle from the centre, as half the
@@ -1288,14 +1306,18 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
           return flatBackground(frame, ray.Direction);
         return background(frame, ray.Direction);  // the camera's backplate, through any film crossed
       }
-      // what the BSDF's sample saw, weighed against the light samples that could have found it
-      float3 light = environmentLight(frame, ray.Direction);
+      // what the BSDF's sample saw, weighed against the light samples that could have found it; a mirror
+      // and a narrow lobe see the physical sky per ray, as sharp as the camera does (the field agrees with
+      // it but in sharpness, so it is weighed as the field is)
+      float3 light = frame.sky != nullptr && (lastPdf == DIRAC || lastPdf > kSkyNarrowLobePdf) ?
+                         skySeen(frame.sky, ray.Direction, frame.pixelAngle, false) * frame.envColor.rgb * frame.envIntensity :
+                         environmentLight(frame, ray.Direction);
       if(lastPdf != DIRAC && environmentLights(frame))
         light *= powerHeuristic(lastPdf, environmentPdf(frame, ray.Direction));
       if(sunOn(frame) && inSun(frame, ray.Direction))
       {
         const float sunPdf = 1.0 / (M_TWO_PI * frame.toSun.w);
-        light += frame.sunIrradiance.rgb * sunPdf * (lastPdf == DIRAC ? 1.0 : powerHeuristic(lastPdf, sunPdf));
+        light += sunIrradiance(frame) * sunShareAt(frame, ray.Origin) * sunPdf * (lastPdf == DIRAC ? 1.0 : powerHeuristic(lastPdf, sunPdf));
       }
       addLight(frame, sample, throughput * light, indirect);
       break;
@@ -1376,7 +1398,7 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     {
       float3       toLight;
       float        pdf;
-      const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), toLight, pdf);
+      const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), toLight, pdf) * sunShareAt(frame, hit.pos);
       addLight(frame, sample, lightThrough(frame, hit, mat, toEye, throughput, toLight, radiance, pdf, kRayFar, last, rest, seed), indirect);
     }
     if(frame.lightCount > 0)
@@ -1582,7 +1604,7 @@ void main(uint3 id: SV_DispatchThreadID)
   // no mean to go by
   uint         seed   = xxhash32(uint3(pixel, g_push.sample));
   Guide        guide  = {};
-  const float3 sample = keptSample(tracePath(frame, pixel, 0.0, seed, guide));
+  const float3 sample = keptSample(tracePath(frame, pixel, 0.0, seed, guide)) * frame.lightScale;
   g_color[pixel]           = float4(sample, 1.0);
   g_diffuseAlbedo[pixel]   = float4(finiteGuide(guide.diffuseAlbedo), 1.0);
   g_specularAlbedo[pixel]  = float4(finiteGuide(guide.specularAlbedo), 1.0);
@@ -1600,12 +1622,13 @@ void main(uint3 id: SV_DispatchThreadID)
   const float    rest    = 0.0;
   const uint64_t started = pixelTimeClock();
 #else
-  const float rest = n >= kShadowRouletteFrom && frame.shadowShare > 0.0 ? luminance(mean) : 0.0;
+  // (the light is kept in the frame's scale; the path's terms aren't)
+  const float rest = n >= kShadowRouletteFrom && frame.shadowShare > 0.0 ? luminance(mean) / frame.lightScale : 0.0;
 #endif
 
   uint         seed   = xxhash32(uint3(pixel, n));
   Guide        guide  = {};
-  const float3 sample = keptSample(tracePath(frame, pixel, rest, seed, guide));
+  const float3 sample = keptSample(tracePath(frame, pixel, rest, seed, guide)) * frame.lightScale;
 #if FV_PIXEL_TIME
   // the mean of its samples' times in the light's alpha, the colour of that mean against the frame's
   // average in its colour (a display value), and the sample's time added to the sums of what it met

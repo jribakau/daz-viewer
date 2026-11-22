@@ -2,6 +2,7 @@
 
 #include "engine/render/compute_pipeline.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -43,6 +44,7 @@ public:
     VkImageView motion          = VK_NULL_HANDLE;  ///< DlssFrame only: RG16F
     VkImageView moments = VK_NULL_HANDLE;  ///< StillGuides only: the mean of the light's luminance squared, R32F
     VkImageView depth   = VK_NULL_HANDLE;  ///< R32F; StillGuides: the nearest
+    VkDescriptorSet sky = VK_NULL_HANDLE;  ///< the physical sky's set (Sky::set): its tables and clouds, stand-ins without one
   };
 
   /// @return what went wrong, for the user; empty on success
@@ -61,8 +63,10 @@ private:
   Variant               m_variant       = Variant::Accumulate;
   VkDevice              m_device        = VK_NULL_HANDLE;
   VkDescriptorSetLayout m_textureLayout = VK_NULL_HANDLE;  ///< set 1's (scene_textures.hpp)
-  VkDescriptorPool      m_noTexturePool = VK_NULL_HANDLE;
-  VkDescriptorSet       m_noTextures    = VK_NULL_HANDLE;  ///< what it reads without a scene's
+  /// sets 1 and 2's: the textures' and the sky's (render/sky.hpp)
+  std::array<VkDescriptorSetLayout, 2> m_setLayouts{};
+  VkDescriptorPool                     m_noTexturePool = VK_NULL_HANDLE;
+  VkDescriptorSet                      m_noTextures    = VK_NULL_HANDLE;  ///< what it reads without a scene's
 };
 
 }  // namespace fv::render

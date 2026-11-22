@@ -80,7 +80,8 @@ void ComputePipeline::dispatch(VkCommandBuffer                       cmd,
                                const void*                           push,
                                VkExtent2D                            extent,
                                uint32_t                              groupSize,
-                               std::span<const VkDescriptorSet>      moreSets) const {
+                               std::span<const VkDescriptorSet>      moreSets,
+                               uint32_t                              depthGroups) const {
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline);
   if(!writes.empty())  // a pass that reads only through addresses pushes no set
     vkCmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, uint32_t(writes.size()), writes.data());
@@ -90,7 +91,7 @@ void ComputePipeline::dispatch(VkCommandBuffer                       cmd,
   if(m_pushSize > 0)
     vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, m_pushSize, push);
   const VkExtent2D groups = nvvk::getGroupCounts(extent, groupSize);
-  vkCmdDispatch(cmd, groups.width, groups.height, 1);
+  vkCmdDispatch(cmd, groups.width, groups.height, depthGroups);
 }
 
 }  // namespace fv::render

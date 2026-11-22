@@ -5,6 +5,7 @@
 #include "engine/io/scene_animation_json.hpp"
 #include "engine/io/scene_materials.hpp"
 #include "engine/io/scene_props.hpp"
+#include "engine/io/scene_sky.hpp"
 #include "engine/io/scene_worn.hpp"
 #include "engine/scene/color.hpp"
 
@@ -225,7 +226,10 @@ void readEnvironment(const Json& lighting, const std::filesystem::path& folder, 
       change(out.surroundings, &Surroundings::environment, &Environment::source, Source::Image);
     }
   } else if(!from.empty()) {
-    const Source source = from == "plain" ? Source::Plain : from == "none" ? Source::None : Source::Studio;
+    const Source source = from == "plain" ? Source::Plain :
+                          from == "none"  ? Source::None :
+                          from == "sky"   ? Source::Sky :
+                                            Source::Studio;
     if(source == Source::Studio && from != "studio")
       out.notes.push_back(std::format("the {} environment isn't drawn yet: the studio stands in", from));
     change(out.surroundings, &Surroundings::environment, &Environment::source, source);
@@ -274,6 +278,7 @@ void readSurroundings(const Json& file, const std::filesystem::path& folder, Sce
   if(const Json* lighting = member(file, "lighting"); lighting && lighting->is_object()) {
     readEnvironment(*lighting, folder, out);
     readSun(*lighting, out);
+    sky::read(*lighting, out.surroundings);  // after the sun: its clock follows the sun's height
     props::readMix(*lighting, out.surroundings);
     noteLightNotDrawn(*lighting, raster, out);
   }
@@ -650,7 +655,7 @@ void writeSurroundings(const Surroundings& now, const Surroundings* was, Json& f
   using Background = Environment::Background;
   const Changed<Environment> environment{now.environment, was ? &was->environment : nullptr, file, "lighting"};
   if(environment.of(&Environment::source) || environment.of(&Environment::image)) {
-    constexpr const char* kSources[] = {"studio", "plain", "none", "hdr"};  // Environment::Source's, in its order
+    constexpr const char* kSources[] = {"studio", "plain", "none", "hdr", "sky"};  // Environment::Source's, in its order
     environment.put("envSource", kSources[size_t(now.environment.source)]);
     if(!now.environment.image.empty())
       environment.put("hdri", pathJson(now.environment.image));
@@ -673,6 +678,7 @@ void writeSurroundings(const Surroundings& now, const Surroundings* was, Json& f
   sun.number(&Sun::elevationDeg, "sunElevation");
   sun.color(&Sun::color, "sunColor");
   sun.number(&Sun::softness, "sunShadowSoftness");
+  sky::write(now.sky, was ? &was->sky : nullptr, file);
 
   using Mode = Ground::Mode;
   const Changed<Ground> ground{now.ground, was ? &was->ground : nullptr, file, "raster"};

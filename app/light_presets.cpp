@@ -1,6 +1,7 @@
 #include "app/light_presets.hpp"
 
 #include "app/folders.hpp"
+#include "engine/scene/sun_path.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,6 +18,8 @@ namespace fv::app {
 
 namespace {
 using scene::Environment;
+using scene::Season;
+using scene::Sky;
 using scene::Sun;
 using scene::Surroundings;
 
@@ -65,6 +68,31 @@ constexpr char kAzimuth[]         = "azimuth";
 constexpr char kElevation[]       = "elevation";
 constexpr char kColor[]           = "color";
 constexpr char kSoftness[]        = "softness";
+constexpr char kSky[]             = "sky";
+constexpr char kVisibility[]      = "visibility";
+constexpr char kHour[]            = "hour";
+constexpr char kSeason[]          = "season";
+constexpr char kMoon[]            = "moon";
+constexpr char kMoonPhase[]       = "moonPhase";
+constexpr char kNight[]           = "night";
+constexpr char kFollows[]         = "exposureFollowsSun";
+constexpr char kCoverage[]        = "coverage";
+constexpr char kThickness[]       = "thickness";
+constexpr char kKind[]            = "kind";
+constexpr char kMid[]             = "mid";
+constexpr char kHigh[]            = "high";
+constexpr char kSeed[]            = "seed";
+constexpr char kDrift[]           = "drift";
+constexpr char kDriftFrom[]       = "driftFrom";
+// the physical sky's presets: the sun's place round the figure at each, degrees (the old app's), and the
+// broken cloud's low cover
+constexpr float kNoonAzimuth      = 30.0f;
+constexpr float kMorningAzimuth   = 50.0f;
+constexpr float kGoldenAzimuth    = 70.0f;
+constexpr float kSunsetAzimuth    = 130.0f;
+constexpr float kBlueAzimuth      = 160.0f;
+constexpr float kAfternoonAzimuth = 40.0f;
+constexpr float kBrokenCloud      = 0.5f;
 
 QJsonArray colorJson(const glm::vec3& c) {
   return {double(c.x), double(c.y), double(c.z)};
@@ -93,6 +121,20 @@ Sun keyLight(float intensity, float azimuthDeg, float elevationDeg, float diskDe
       .color        = color,
       .softness     = diskDeg / Sun::kDiskDegreesPerSoftness,
   };
+}
+
+// The physical sky with the sun at the day's stop `stop` in summer, standing at `azimuthDeg` round the
+// figure (the old app's sky())
+LightPreset skyAt(const QString& label, const QString& tip, const char* stop, float azimuthDeg) {
+  LightPreset preset{.label = label, .group = kOutdoor, .tip = tip};
+  preset.environment.source     = Environment::Source::Sky;
+  preset.environment.background = Environment::Background::Environment;
+  preset.sun.azimuthDeg         = azimuthDeg;
+  const double hour             = scene::stopHour(*scene::findStop(stop), Season::Summer);
+  preset.sun.elevationDeg       = float(scene::sunAt(hour, Season::Summer).elevation);
+  preset.sky.hour               = float(hour);
+  preset.sky.season             = Season::Summer;
+  return preset;
 }
 
 // The studio dimmed to a fill of `fill`, in front of a backdrop of `backdrop` (sRGB)
@@ -152,9 +194,30 @@ bool sameImage(const std::filesystem::path& want, const std::filesystem::path& h
 std::vector<LightPreset> lightPresets(const std::filesystem::path& images) {
   Sun none;
   none.on = false;
-  // the old app's set-ups, as it had them, in its groups (its physical sky's need a sky the renderer
-  // hasn't yet: Clear noon, Morning, Golden hour, Sunset, Blue hour, Broken cloud and Open shade)
+  // the old app's set-ups, as it had them, in its groups: the physical sky's first
+  LightPreset cloudy = skyAt(QObject::tr("Broken cloud"),
+                             QObject::tr("The physical sky on a summer afternoon with cumulus over half of it: the light dims and "
+                                         "softens as a cloud crosses the sun"),
+                             "afternoon", kAfternoonAzimuth);
+  cloudy.sky.clouds.coverage = kBrokenCloud;
+  LightPreset shade = skyAt(QObject::tr("Open shade"),
+                            QObject::tr("The summer afternoon sky's light without the sun, as in a building's shadow: soft, "
+                                        "cool and even"),
+                            "afternoon", kAfternoonAzimuth);
+  shade.sun.on                     = false;
   std::vector<LightPreset> presets = {
+      skyAt(QObject::tr("Clear noon"),
+            QObject::tr("The physical sky on a summer noon: the sun at its highest, hard short shadows from above"), "noon", kNoonAzimuth),
+      skyAt(QObject::tr("Morning"), QObject::tr("The physical sky at 9 on a summer morning: clear light from the side and above"),
+            "morning", kMorningAzimuth),
+      skyAt(QObject::tr("Golden hour"),
+            QObject::tr("The physical sky with the sun 6° up in the evening: warm, low light and long shadows"), "golden", kGoldenAzimuth),
+      skyAt(QObject::tr("Sunset"), QObject::tr("The sun 1° up behind the figure's shoulder: a red rim against a glowing sky"),
+            "sunset", kSunsetAzimuth),
+      skyAt(QObject::tr("Blue hour"),
+            QObject::tr("After sunset, the sun 4° under the horizon: cool sky light and no shadows"), "blue", kBlueAzimuth),
+      cloudy,
+      shade,
       {QObject::tr("Overcast"), kOutdoor, QObject::tr("Soft daylight from a cloudy sky, no sun: skin tone and diffuse colour"),
        hdri(images, kOvercast, 0.0f), none},
       {QObject::tr("Moonlight"), kOutdoor, QObject::tr("A stylised night: a dim, cold key from the moon and a dark blue fill"),
@@ -194,11 +257,12 @@ std::vector<LightPreset> lightPresets(const std::filesystem::path& images) {
 }
 
 bool LightPreset::lights(const Surroundings& now) const {
-  using Source            = Environment::Source;
-  using Background        = Environment::Background;
-  const Environment& want = environment;
-  const Environment& have = now.environment;
-  const bool         lit  = want.source == Source::Studio || want.source == Source::Image;  // what turns with it
+  using Source                = Environment::Source;
+  using Background            = Environment::Background;
+  const Environment& want     = environment;
+  const Environment& have     = now.environment;
+  const bool         lit      = want.source == Source::Studio || want.source == Source::Image;  // what turns with it
+  const bool         physical = want.source == Source::Sky;
   if(want.source != have.source || want.background != have.background || sun.on != now.sun.on)
     return false;
   if(want.source != Source::None && !near(have.intensity, want.intensity))
@@ -213,17 +277,35 @@ bool LightPreset::lights(const Surroundings& now) const {
     return false;
   if(want.background == Background::Blurred && !near(have.blur, want.blur))
     return false;
+  const bool samePlace = std::abs(std::remainder(now.sun.azimuthDeg - sun.azimuthDeg, kFullTurnDeg)) <= kSameAzimuthDeg
+                         && near(now.sun.elevationDeg, sun.elevationDeg);
+  if(physical) {
+    // under the sky the sun's place sets its light, the sun on or off, and the clouds are the sky's: the low
+    // tier's kind and depth where it has any, the arrangement where any tier has
+    const scene::Clouds &a = now.sky.clouds, &b = this->sky.clouds;
+    if(!samePlace || now.sky.season != this->sky.season || !near(now.sky.visibilityKm, this->sky.visibilityKm)
+       || !near(a.coverage, b.coverage) || !near(a.mid, b.mid) || !near(a.high, b.high))
+      return false;
+    if(b.coverage > 0.0f && (!near(a.thicknessKm, b.thicknessKm) || a.kind != b.kind))
+      return false;
+    if(b.any() && a.seed != b.seed)
+      return false;
+    return !sun.on || near(now.sun.intensity, sun.intensity);  // its colour and size are the sky's
+  }
   if(!sun.on)
     return true;  // its colour, size and place don't show
-  return std::abs(std::remainder(now.sun.azimuthDeg - sun.azimuthDeg, kFullTurnDeg)) <= kSameAzimuthDeg
-         && near(now.sun.elevationDeg, sun.elevationDeg) && near(now.sun.intensity, sun.intensity)
-         && sameColour(now.sun.color, sun.color) && near(now.sun.softness, sun.softness);
+  return samePlace && near(now.sun.intensity, sun.intensity) && sameColour(now.sun.color, sun.color)
+         && near(now.sun.softness, sun.softness);
 }
 
 Surroundings LightPreset::on(Surroundings surroundings) const {
   const std::filesystem::path loaded = surroundings.environment.image;
   surroundings.environment           = environment;
   surroundings.sun                   = sun;
+  // the physical sky's own too; whether the exposure follows it is the camera's
+  const bool follows                  = surroundings.sky.exposureFollowsSun;
+  surroundings.sky                    = sky;
+  surroundings.sky.exposureFollowsSun = follows;
   if(environment.image.empty())
     surroundings.environment.image = loaded;  // for the Image source to go back to
   return surroundings;
@@ -261,7 +343,7 @@ std::vector<SavedLightPreset> readSavedPresets(const QByteArray& kept) {
     SavedLightPreset  saved{.name = name};
     Environment&      e = saved.environment;
     const Environment was;
-    e.source          = enumOf(env, kSource, Environment::Source::Image, was.source);
+    e.source          = enumOf(env, kSource, Environment::Source::Sky, was.source);
     e.image           = std::filesystem::path(env[QLatin1String(kImage)].toString().toStdWString());
     e.intensity       = numberOf(env, kIntensity, was.intensity);
     e.rotationDeg     = numberOf(env, kRotation, was.rotationDeg);
@@ -271,12 +353,31 @@ std::vector<SavedLightPreset> readSavedPresets(const QByteArray& kept) {
     e.backgroundColor = colorOf(env[QLatin1String(kBackgroundColor)], was.backgroundColor);
     Sun&      s       = saved.sun;
     const Sun before;
-    s.on           = sun[QLatin1String(kOn)].toBool(before.on);
-    s.intensity    = numberOf(sun, kIntensity, before.intensity);
-    s.azimuthDeg   = numberOf(sun, kAzimuth, before.azimuthDeg);
-    s.elevationDeg = numberOf(sun, kElevation, before.elevationDeg);
-    s.color        = colorOf(sun[QLatin1String(kColor)], before.color);
-    s.softness     = numberOf(sun, kSoftness, before.softness);
+    s.on                  = sun[QLatin1String(kOn)].toBool(before.on);
+    s.intensity           = numberOf(sun, kIntensity, before.intensity);
+    s.azimuthDeg          = numberOf(sun, kAzimuth, before.azimuthDeg);
+    s.elevationDeg        = numberOf(sun, kElevation, before.elevationDeg);
+    s.color               = colorOf(sun[QLatin1String(kColor)], before.color);
+    s.softness            = numberOf(sun, kSoftness, before.softness);
+    const QJsonObject sky = preset[QLatin1String(kSky)].toObject();
+    Sky&              k   = saved.sky;
+    const Sky         wasSky;
+    k.visibilityKm = numberOf(sky, kVisibility, wasSky.visibilityKm);
+    if(sky[QLatin1String(kHour)].isDouble())
+      k.hour = float(sky[QLatin1String(kHour)].toDouble());
+    k.season              = enumOf(sky, kSeason, Season::Winter, wasSky.season);
+    k.moon                = sky[QLatin1String(kMoon)].toBool(wasSky.moon);
+    k.moonPhase           = numberOf(sky, kMoonPhase, wasSky.moonPhase);
+    k.night               = sky[QLatin1String(kNight)].toBool(wasSky.night);
+    k.exposureFollowsSun  = sky[QLatin1String(kFollows)].toBool(wasSky.exposureFollowsSun);
+    k.clouds.coverage     = numberOf(sky, kCoverage, wasSky.clouds.coverage);
+    k.clouds.thicknessKm  = numberOf(sky, kThickness, wasSky.clouds.thicknessKm);
+    k.clouds.kind         = enumOf(sky, kKind, scene::Clouds::Kind::Stratus, wasSky.clouds.kind);
+    k.clouds.mid          = numberOf(sky, kMid, wasSky.clouds.mid);
+    k.clouds.high         = numberOf(sky, kHigh, wasSky.clouds.high);
+    k.clouds.seed         = uint32_t(std::max(0, sky[QLatin1String(kSeed)].toInt(int(wasSky.clouds.seed))));
+    k.clouds.driftKmh     = numberOf(sky, kDrift, wasSky.clouds.driftKmh);
+    k.clouds.driftFromDeg = numberOf(sky, kDriftFrom, wasSky.clouds.driftFromDeg);
     out.push_back(std::move(saved));
   }
   return out;
@@ -301,7 +402,24 @@ QByteArray writeSavedPresets(const std::vector<SavedLightPreset>& presets) {
                            {kElevation, double(s.elevationDeg)},
                            {kColor, colorJson(s.color)},
                            {kSoftness, double(s.softness)}};
-    all.append(QJsonObject{{kName, preset.name}, {kEnvironment, env}, {kSun, sun}});
+    const Sky&         k = preset.sky;
+    QJsonObject        sky{{kVisibility, double(k.visibilityKm)},
+                           {kSeason, int(k.season)},
+                           {kMoon, k.moon},
+                           {kMoonPhase, double(k.moonPhase)},
+                           {kNight, k.night},
+                           {kFollows, k.exposureFollowsSun},
+                           {kCoverage, double(k.clouds.coverage)},
+                           {kThickness, double(k.clouds.thicknessKm)},
+                           {kKind, int(k.clouds.kind)},
+                           {kMid, double(k.clouds.mid)},
+                           {kHigh, double(k.clouds.high)},
+                           {kSeed, int(k.clouds.seed)},
+                           {kDrift, double(k.clouds.driftKmh)},
+                           {kDriftFrom, double(k.clouds.driftFromDeg)}};
+    if(k.hour)
+      sky[QLatin1String(kHour)] = double(*k.hour);
+    all.append(QJsonObject{{kName, preset.name}, {kEnvironment, env}, {kSun, sun}, {kSky, sky}});
   }
   return QJsonDocument(all).toJson(QJsonDocument::Compact);
 }

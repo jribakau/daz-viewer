@@ -35,14 +35,15 @@ public:
   void                      deinit();
 
   /// Binds the pipeline, pushes `writes` as its set and `push` as its constants, and dispatches enough
-  /// `groupSize` x `groupSize` groups to cover `extent`
+  /// `groupSize` x `groupSize` groups to cover `extent`, `depthGroups` of them deep (a volume's)
   /// `moreSets` as sets 1 on
   void dispatch(VkCommandBuffer                       cmd,
                 std::span<const VkWriteDescriptorSet> writes,
                 const void*                           push,
                 VkExtent2D                            extent,
                 uint32_t                              groupSize,
-                std::span<const VkDescriptorSet>      moreSets = {}) const;
+                std::span<const VkDescriptorSet>      moreSets    = {},
+                uint32_t                              depthGroups = 1) const;
 
 private:
   VkDevice              m_device         = VK_NULL_HANDLE;
