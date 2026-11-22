@@ -102,9 +102,11 @@ int main(int argc, char* argv[]) {
                                          .arg(kSmokeTurntableFrames),
                                      "folder");
   const QCommandLineOption dragSteps("drag-steps",
-                                     "Once the scene opened is drawn, drag a dial of its first DAZ figure, a bone of it, its "
-                                     "first material's roughness, then move it, each <n> steps that wait for the one before "
-                                     "to be drawn, as the tabs drag them; the log says how soon each was drawn after it was set.",
+                                     "Once the scene opened is drawn, drag a dial of its first DAZ figure, a bone of it, the "
+                                     "bone again once the polish after that is due, its first material's roughness, move it, "
+                                     "then hide it and show it again, each <n> steps that "
+                                     "wait for the one before to be drawn, as the tabs drag them; the log says how soon each was "
+                                     "drawn after it was set.",
                                      "n");
   parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial, pose,
                      materialPreset, exportGlb, stats, grid, readout, turntable, dragSteps});

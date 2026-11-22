@@ -47,9 +47,12 @@ constexpr VkBuildAccelerationStructureFlagsKHR kBuildFlags = VK_BUILD_ACCELERATI
 constexpr VkBuildAccelerationStructureFlagsKHR kCompactedBuildFlags =
     VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
 // The BLASes an edit changed, which the next edit of a drag refits rather than builds: as built, until a
-// polish builds them again compacted (the old renderer's deforming BLASes, refittable and not compacted)
+// polish builds them again compacted, refittable still, so a later drag's first edit refits that (the old
+// renderer's blasCompactDeforming: about a seventh smaller once compacted). A refit's flags are its
+// source's, so every BLAS that may be refitted is built with these.
 constexpr VkBuildAccelerationStructureFlagsKHR kRefittableBuildFlags =
-    VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+    VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+    | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
 // The settled hair's BLASes, built again where they are once settled, then compacted
 constexpr VkBuildAccelerationStructureFlagsKHR kSettleBuildFlags =
     VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
@@ -74,6 +77,14 @@ constexpr VkDeviceSize kSectionAlignment = 16;
 constexpr size_t kShapeSamples = 512;
 // GpuScene::Settle's query pool holds one compacted size a settling BLAS
 constexpr VkQueryType kCompactedSizeQuery = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
+// The frames compactSettled waits for the compacted sizes a settle's last frame asked for, once that frame
+// is done (they are in by then: this only guards against a query never written), before it gives up
+// compacting and lets the scratch go
+constexpr uint32_t kCompactTries = 8;
+// GpuScene::m_blasOf's bit for a settling set's BLAS (of its Settle's), the set's index below it
+constexpr uint32_t kSettleBit = 1u << 31;
+// A matrix's floats, as a collider's placement is compared
+constexpr size_t kMatrixFloats = sizeof(glm::mat4) / sizeof(float);
 
 VkComponentSwizzle swizzleOf(uint8_t channel) {
   switch(channel) {
@@ -470,9 +481,10 @@ struct GpuScene::Blas {
   nvvk::AccelerationStructure                  accel;
   std::vector<Part>                            content;
   std::vector<std::shared_ptr<const Geometry>> geometries;  // what it reads, held while it lives
-  uint32_t                                     prop      = 0;
-  bool                                         updatable = false;  // built to be refitted: a polish builds it again
-  std::vector<glm::vec3>                       shape;              // a sample of its vertices as built (movedFar)
+  uint32_t                                     prop = 0;
+  bool                   refittable = false;  // built with kRefittableBuildFlags: a refit may start from it
+  bool                   compacted  = true;   // as small as it gets: a polish leaves it
+  std::vector<glm::vec3> shape;               // a sample of its vertices as built (movedFar)
 };
 
 struct GpuScene::Settle {
@@ -503,17 +515,24 @@ struct GpuScene::Settle {
 
   nvvk::ResourceAllocator* alloc  = nullptr;
   VkDevice                 device = VK_NULL_HANDLE;
-  // what it is of: each settling set's geometry (its ribbons are drawn into its buffer) and strands
+  // what it is of: each settling set's geometry (its ribbons are drawn into its buffer) and strands, and
+  // its BLAS's parts as a ray stops at them or not (the builds' geometry flags)
   std::vector<std::shared_ptr<const Geometry>>       geometries;
   std::vector<std::shared_ptr<const scene::Strands>> strands;
+  std::vector<std::vector<GpuScene::Blas::Part>>     contents;
   nvvk::Buffer chains, dynamics, position, previous, initial, rest, cageOf, cage, restCage, ribbonStrands, ribbonSets,
       pointCage, halfWidth, shift;
   uint32_t                                   chainCount = 0;
-  std::vector<std::pair<uint32_t, uint32_t>> setStrands;       // each set's first strand and how many
-  std::vector<SetBlas>                       blases;           // one a set
-  VkDeviceSize                               scratchSize = 0;  // a build of the largest of them
-  VkQueryPool                                queries     = VK_NULL_HANDLE;
-  bool                                       queried     = false;  // their compacted sizes asked for since built
+  std::vector<std::pair<uint32_t, uint32_t>> setStrands;        // each set's first strand and how many
+  std::vector<SetBlas>                       blases;            // one a set
+  VkDeviceSize                               scratchSize  = 0;  // a build of the largest of them
+  VkQueryPool                                queries      = VK_NULL_HANDLE;
+  bool                                       queried      = false;  // their compacted sizes asked for since built
+  uint32_t                                   compactTries = 0;      // frames compactSettled found them not in
+  // the render thread's once it is drawn: its BLASes built over its ribbons (settleBuilt), and those
+  // ribbons as styled rather than as it settled (drawnStyled)
+  bool built       = false;
+  bool drawnStyled = true;
   // the render thread's word, which the build thread reads: settled (or put back) as far as it goes; its
   // BLASes compacted (a build into them needs others of their full size); their bytes
   std::atomic<bool>     settled{false};
@@ -542,6 +561,13 @@ struct GpuScene::Measures {
     std::erase_if(slopes, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(means, [](const auto& entry) { return entry.first.expired(); });
   }
+};
+
+struct GpuScene::Hidden {
+  std::vector<std::shared_ptr<Geometry>> geometries;
+  std::vector<std::shared_ptr<Blas>>     blases;
+  /// each image by its scene's (by its owner: one freed since is never taken for another made where it was)
+  std::map<std::weak_ptr<const scene::Image>, std::shared_ptr<TextureImage>, std::owner_less<>> images;
 };
 
 /// What a version replaced on the render thread, freed once the frames that may read it are done
@@ -579,7 +605,7 @@ struct GpuScene::Pending {
   };
   std::vector<NewGeometry> newGeometries;
   // the BLASes made, each a layout BLAS's (of m_blases), as compacted, refittable or a refit of another
-  enum class Make { Compacted, Refittable, Refit };
+  using Make = BlasMake;
   struct NewBlas {
     uint32_t                             blas = 0;
     Make                                 make = Make::Compacted;
@@ -588,8 +614,10 @@ struct GpuScene::Pending {
     std::shared_ptr<const Blas>          from;   // a refit's: what it is refitted from
   };
   std::vector<NewBlas> newBlases;
-  // a settle of its own: its tables, and its BLASes' builds (their parts)
-  bool                               newSettle = false;
+  // a settle of its own: its tables, and its BLASes' builds (their parts); built by the first frame that
+  // draws it where it shares a set's vertices with a version before (Settle::built)
+  bool                               newSettle     = false;
+  bool                               settleByFrame = false;
   SettleTables                       settle;
   std::vector<std::vector<uint32_t>> settleParts;  // each settling set's layout parts
   // the tables, kept until they are copied in
@@ -602,13 +630,15 @@ struct GpuScene::Pending {
   VkDeviceSize                       tlasScratchSize  = 0;
   bool                               settleScratch    = false;  // it settles, or may, and needs scratch for it
   MemoryNeed                         need;
+  std::shared_ptr<const Hidden>      hidden;  // what the props hidden keep once it is made
 };
 
 std::string GpuScene::Stats::update() const {
   if(!incremental)
     return {};
-  return std::format("{} of {} vertex sets uploaded ({:.1f} MB); BLASes {} built, {} refitted, {} kept; {} new textures", newGeometries,
-                     geometries, double(uploadedBytes) / kBytesPerMb, builtBlases, refitBlases, keptBlases, newTextures);
+  return std::format("{} of {} vertex sets uploaded ({:.1f} MB); BLASes {} built, {} refitted, {} kept; {} new textures; {} hidden sets kept",
+                     newGeometries, geometries, double(uploadedBytes) / kBytesPerMb, builtBlases, refitBlases,
+                     keptBlases, newTextures, hiddenKept);
 }
 
 GpuScene::GpuScene() = default;
@@ -622,7 +652,10 @@ void GpuScene::destroy() {
     m_alloc->destroyAcceleration(m_tlas);
     for(nvvk::Buffer* buffer : buffers())
       m_alloc->destroyBuffer(*buffer);
+    m_alloc->destroyBuffer(m_settleScratch);
   }
+  m_settleScratch      = {};
+  m_settleScratchBytes = 0;
   m_geometries.clear();  // each freed with the last version that holds it
   m_blases.clear();
   m_blasOf.clear();
@@ -664,7 +697,7 @@ uint64_t GpuScene::memoryBytes() const {
 }
 
 void GpuScene::countMemory(std::set<const void*>& seen, uint64_t& bytes) const {
-  bytes += m_tlas.buffer.bufferSize;
+  bytes += m_tlas.buffer.bufferSize + m_settleScratchBytes.load();
   for(const nvvk::Buffer* buffer : buffers())
     bytes += buffer->bufferSize;
   for(const std::shared_ptr<Geometry>& geometry : m_geometries) {
@@ -691,6 +724,44 @@ void GpuScene::countTextureMemory(const Textures& textures, std::set<const void*
       bytes += image->memory;
 }
 
+void GpuScene::countHiddenMemory(const Hidden& hidden, std::set<const void*>& seen, uint64_t& bytes) {
+  for(const std::shared_ptr<Geometry>& geometry : hidden.geometries) {
+    if(seen.insert(geometry.get()).second)
+      bytes += geometry->buffer.bufferSize;
+    if(seen.insert(geometry->still.get()).second)
+      bytes += geometry->still->buffer.bufferSize;
+  }
+  for(const std::shared_ptr<Blas>& blas : hidden.blases)
+    if(seen.insert(blas.get()).second)
+      bytes += blas->accel.buffer.bufferSize;
+  for(const auto& [source, image] : hidden.images)
+    if(seen.insert(image.get()).second)
+      bytes += image->memory;
+}
+
+void GpuScene::markShared(std::set<const void*>& seen) const {
+  for(const std::shared_ptr<Geometry>& geometry : m_geometries) {
+    seen.insert(geometry.get());
+    seen.insert(geometry->still.get());
+  }
+  for(const std::shared_ptr<Blas>& blas : m_blases)
+    seen.insert(blas.get());
+  if(m_settle)
+    seen.insert(m_settle.get());
+  // its images: its set's once made, else the set it takes whole or those it shares into one of its own
+  const auto markImages = [&](std::span<const std::shared_ptr<TextureImage>> images) {
+    for(const std::shared_ptr<TextureImage>& image : images)
+      if(image)
+        seen.insert(image.get());
+  };
+  if(m_textures)
+    markImages(m_textures->images);
+  else if(m_pending && m_pending->reuse)
+    markImages(m_pending->reuse->images);
+  else if(m_pending)
+    markImages(m_pending->slotImages);
+}
+
 const MemoryNeed& GpuScene::need() const {
   static const MemoryNeed kNone;
   return m_pending ? m_pending->need : kNone;
@@ -700,12 +771,98 @@ bool GpuScene::takesTextures() const {
   return m_pending && m_pending->reuse;
 }
 
+std::shared_ptr<const GpuScene::Hidden> GpuScene::keptHidden() const {
+  return m_pending ? m_pending->hidden : nullptr;
+}
+
+std::shared_ptr<const GpuScene::Hidden> GpuScene::keepHidden(const scene::RenderScene& scene, const GpuScene* drawn, const Hidden* before) {
+  return hiddenOf(scene, drawn, before, nullptr);
+}
+
+std::shared_ptr<const GpuScene::Hidden> GpuScene::hiddenOf(const scene::RenderScene& scene,
+                                                           const GpuScene*           drawn,
+                                                           const Hidden*             before,
+                                                           const GpuScene*           made) {
+  if(scene.hidden.vertices.empty() && scene.hidden.images.empty())
+    return nullptr;
+  std::set<const void*> hiddenSets, hiddenImages, used;  // what the props hidden drew; what `made` holds itself
+  for(const std::shared_ptr<const scene::Vertices>& set : scene.hidden.vertices)
+    hiddenSets.insert(set.get());
+  for(const std::shared_ptr<const scene::Image>& image : scene.hidden.images)
+    hiddenImages.insert(image.get());
+  if(made)
+    made->markShared(used);
+  auto out = std::make_shared<Hidden>();
+  // each vertex set a prop hidden drew, as long as it lives (its prop's flatten, kept for when it shows again)
+  std::set<const void*> kept;
+  const auto            keepGeometry = [&](const std::shared_ptr<Geometry>& geometry) {
+    if(hiddenSets.contains(geometry->key) && !geometry->source.expired() && !used.contains(geometry.get())
+       && kept.insert(geometry.get()).second)
+      out->geometries.push_back(geometry);
+  };
+  // a BLAS over those alone
+  const auto keepBlas = [&](const std::shared_ptr<Blas>& blas) {
+    if(!used.contains(blas.get()) && !kept.contains(blas.get()) && !blas->geometries.empty()
+       && std::ranges::all_of(blas->geometries,
+                              [&](const std::shared_ptr<const Geometry>& g) { return kept.contains(g.get()); })) {
+      kept.insert(blas.get());
+      out->blases.push_back(blas);
+    }
+  };
+  const auto keepImage = [&](const std::weak_ptr<const scene::Image>& source, const std::shared_ptr<TextureImage>& image) {
+    const std::shared_ptr<const scene::Image> alive = source.lock();
+    if(alive && image && hiddenImages.contains(alive.get()) && !used.contains(image.get()))
+      out->images.emplace(source, image);
+  };
+  if(drawn)
+    for(const std::shared_ptr<Geometry>& geometry : drawn->m_geometries)
+      keepGeometry(geometry);
+  if(before)
+    for(const std::shared_ptr<Geometry>& geometry : before->geometries)
+      keepGeometry(geometry);
+  if(drawn)
+    for(const std::shared_ptr<Blas>& blas : drawn->m_blases)
+      keepBlas(blas);
+  if(before)
+    for(const std::shared_ptr<Blas>& blas : before->blases)
+      keepBlas(blas);
+  if(drawn && drawn->m_textures)
+    for(const auto& [source, slot] : drawn->m_textures->slotOf)
+      if(slot != shaderio::kNoTexture)
+        keepImage(source, drawn->m_textures->images[size_t(slot)]);
+  if(before)
+    for(const auto& [source, image] : before->images)
+      keepImage(source, image);
+  if(out->geometries.empty() && out->images.empty())
+    return nullptr;
+  return out;
+}
+
 bool GpuScene::polishable() const {
-  return std::ranges::any_of(m_blases, [](const std::shared_ptr<Blas>& blas) { return blas->updatable; });
+  return std::ranges::any_of(m_blases,
+                             [](const std::shared_ptr<Blas>& blas) { return blas->refittable && !blas->compacted; });
 }
 
 bool GpuScene::settled() const {
   return m_settle && m_settle->settled.load();
+}
+
+bool GpuScene::settleBuilt() const {
+  return m_settle && m_settle->built;
+}
+
+bool GpuScene::drawnStyled() const {
+  return m_settle && m_settle->drawnStyled;
+}
+
+void GpuScene::setDrawnStyled(bool styled) {
+  if(m_settle)
+    m_settle->drawnStyled = styled;
+}
+
+void GpuScene::setSettleScratch(nvvk::Buffer scratch) {
+  m_settleScratch      = scratch;
+  m_settleScratchBytes = scratch.bufferSize;
 }
 
 void GpuScene::setSettled(bool done) {
@@ -721,22 +878,29 @@ std::shared_ptr<void> GpuScene::takeReplaced() {
 }
 
 void GpuScene::takeSettleScratch(GpuScene& before) {
-  if(m_settle && m_settle == before.m_settle && !m_settleScratch.buffer && before.m_settleScratch.buffer)
-    m_settleScratch = std::exchange(before.m_settleScratch, {});
+  if(m_settle && m_settle == before.m_settle && !m_settleScratch.buffer && before.m_settleScratch.buffer) {
+    setSettleScratch(before.m_settleScratch);
+    before.setSettleScratch({});
+  }
 }
 
 std::string GpuScene::plan(const Device&                   device,
                            const scene::RenderScene&       scene,
                            std::shared_ptr<const GpuScene> drawn,
                            std::shared_ptr<const Textures> reuse,
-                           bool                            polish) {
+                           bool                            polish,
+                           std::shared_ptr<const Hidden>   hidden) {
   destroy();
   if(drawn && drawn->empty())
     drawn.reset();
-  // the vertex sets the version drawn has, by their objects: checked when it was made
+  // the vertex sets the version drawn has, and those the props hidden kept, by their objects: checked when
+  // they were made
   std::map<const scene::Vertices*, std::shared_ptr<Geometry>> drawnGeometries;
   if(drawn)
     for(const std::shared_ptr<Geometry>& geometry : drawn->m_geometries)
+      drawnGeometries.emplace(geometry->key, geometry);
+  if(hidden)
+    for(const std::shared_ptr<Geometry>& geometry : hidden->geometries)
       drawnGeometries.emplace(geometry->key, geometry);
   const auto drawnGeometryOf = [&](size_t set) -> std::shared_ptr<Geometry> {
     const std::shared_ptr<const scene::Vertices> item  = scene.vertices.item(set);
@@ -767,7 +931,7 @@ std::string GpuScene::plan(const Device&                   device,
   pending.scene          = &scene;
   pending.drawn          = drawn;
   pending.polish         = polish;
-  m_stats.incremental    = drawn != nullptr;
+  m_stats.incremental    = drawn != nullptr || hidden != nullptr;
   auto fail              = [&](std::string why) {
     destroy();
     return why;
@@ -776,7 +940,7 @@ std::string GpuScene::plan(const Device&                   device,
   // The images the GPU can read, each a slot in the textures' set; the rest are left out, their
   // materials read without them. A version before's set whole, where it holds every one of these (an
   // edit's: moving props leaves their images as they were); else a set of its own, each image a version
-  // before holds shared with it, only those it hasn't uploaded
+  // before holds (or a prop hidden kept) shared with it, only those it hasn't uploaded
   std::vector<int32_t>& slots = pending.slots;
   slots.assign(scene.images.size(), shaderio::kNoTexture);
   const std::shared_ptr<const Textures> drawnTextures = drawn ? drawn->m_textures : nullptr;
@@ -799,6 +963,9 @@ std::string GpuScene::plan(const Device&                   device,
       }
     if(leftOut)
       continue;
+    if(!held && hidden)
+      if(const auto found = hidden->images.find(scene.images[i]); found != hidden->images.end())
+        held = found->second;
     if(!held) {
       const auto         format = VkFormat(scene.images[i]->format);
       VkFormatProperties properties{};
@@ -846,10 +1013,9 @@ std::string GpuScene::plan(const Device&                   device,
   // the version drawn's geometries by their first triangles: a set made again of the same shape shares
   // what doesn't move of one of them
   std::map<const void*, std::vector<std::shared_ptr<Geometry>>> drawnByTriangles;
-  if(drawn)
-    for(const std::shared_ptr<Geometry>& geometry : drawn->m_geometries)
-      if(!geometry->still->lists.empty())
-        drawnByTriangles[geometry->still->lists[0].key].push_back(geometry);
+  for(const auto& [key, geometry] : drawnGeometries)
+    if(!geometry->still->lists.empty())
+      drawnByTriangles[geometry->still->lists[0].key].push_back(geometry);
   std::map<const scene::Vertices*, std::vector<uint32_t>> setsOf;   // each object's sets of the scene
   std::vector<const scene::Vertices*>                     objects;  // in the order first met
   for(uint32_t v = 0; v < scene.vertices.size(); ++v)
@@ -990,27 +1156,50 @@ std::string GpuScene::plan(const Device&                   device,
   for(const scene::Placement& placement : scene.placements)
     propOfPart[placement.part] = placement.prop;
 
-  // Settling strand hair: the version drawn's where it is of the same sets and strands (and so as far as
-  // it settled), else tables of its own
+  // Settling strand hair: the version drawn's where it is of the same sets and strands, each set's BLAS of
+  // the same parts as a ray stops at them (and so as far as it settled), else tables of its own
   std::vector<int32_t> settleOf(layout.blases.size(), -1);  // each layout BLAS's settling set, -1 for none
   if(!scene.settling.empty()) {
+    for(size_t b = 0; b < layout.blases.size(); ++b)
+      if(layout.blases[b].settles)
+        for(size_t s = 0; s < scene.settling.size(); ++s)
+          if(scene.parts[layout.blases[b].parts[0]].vertices == scene.settling[s].vertices)
+            settleOf[b] = int32_t(s);
     std::vector<std::shared_ptr<const Geometry>>       geometries;
     std::vector<std::shared_ptr<const scene::Strands>> strands;
+    std::vector<std::vector<Blas::Part>>               contents(scene.settling.size());
     for(const scene::SettlingStrands& settling : scene.settling) {
       geometries.push_back(m_geometries[pending.geometryOf[settling.vertices]]);
       strands.push_back(settling.strands);
     }
-    if(drawn && drawn->m_settle && drawn->m_settle->geometries == geometries && drawn->m_settle->strands == strands)
+    for(size_t b = 0; b < layout.blases.size(); ++b)
+      if(settleOf[b] >= 0) {
+        contents[size_t(settleOf[b])].clear();
+        for(const uint32_t p : layout.blases[b].parts)
+          contents[size_t(settleOf[b])].push_back(partOf(p));
+      }
+    if(drawn && drawn->m_settle && drawn->m_settle->geometries == geometries && drawn->m_settle->strands == strands
+       && drawn->m_settle->contents == contents)
       m_settle = drawn->m_settle;
     else {
       const std::vector<size_t> none(scene.vertices.size(), 0);  // each set's ribbons drawn from its own buffer's start
       SettleTables              tables = settleTables(scene, none, none);
       if(!tables.chains.empty()) {
-        m_settle             = std::make_shared<Settle>();
-        m_settle->geometries = std::move(geometries);
-        m_settle->strands    = std::move(strands);
-        m_settle->chainCount = uint32_t(tables.chains.size());
-        uint32_t first       = 0;
+        // a set's vertices a version before has: its buffer may hold that settle's ribbons, which the frames
+        // write, so the first frame that draws it builds the BLASes, the hair put back as styled first
+        std::set<uint32_t> made;
+        for(const Pending::NewGeometry& geometry : pending.newGeometries)
+          made.insert(geometry.geometry);
+        pending.settleByFrame = std::ranges::any_of(scene.settling, [&](const scene::SettlingStrands& settling) {
+          return !made.contains(pending.geometryOf[settling.vertices]);
+        });
+        m_settle              = std::make_shared<Settle>();
+        m_settle->geometries  = std::move(geometries);
+        m_settle->strands     = std::move(strands);
+        m_settle->contents    = std::move(contents);
+        m_settle->chainCount  = uint32_t(tables.chains.size());
+        m_settle->drawnStyled = !pending.settleByFrame;
+        uint32_t first        = 0;
         for(const scene::SettlingStrands& settling : scene.settling) {
           const auto count = uint32_t(settling.strands->strandCount());
           m_settle->setStrands.emplace_back(first, count);
@@ -1024,11 +1213,8 @@ std::string GpuScene::plan(const Device&                   device,
           need.buffers += bytes;
       }
     }
-    for(size_t b = 0; b < layout.blases.size() && m_settle; ++b)
-      if(layout.blases[b].settles)
-        for(size_t s = 0; s < scene.settling.size(); ++s)
-          if(scene.parts[layout.blases[b].parts[0]].vertices == scene.settling[s].vertices)
-            settleOf[b] = int32_t(s);
+    if(!m_settle)
+      settleOf.assign(layout.blases.size(), -1);  // none of its strands settle: their BLASes are as the rest
   }
   if(pending.newSettle)
     for(size_t b = 0; b < layout.blases.size(); ++b)
@@ -1043,21 +1229,24 @@ std::string GpuScene::plan(const Device&                   device,
       }
 
   // The BLASes: each layout BLAS's content its parts' triangles, as a ray stops at them or not. The version
-  // drawn's where it has one of that content (but one built to be refitted, for a polish); one of this
-  // version's where two props of a model draw the same; else made: refitted from the drawn one of the same
-  // prop and topology when that was built to be (an edit of a drag after its first) and they haven't gone
-  // far, built to be refitted when there is one (a drag's first edit), else built and compacted
+  // drawn's (or a prop hidden kept) where it has one of that content (but one built to be refitted, for a
+  // polish); one of this version's where two props of a model draw the same; else made as blasMakeOf says:
+  // refitted from the drawn one of the same prop and topology when that is refittable (a drag's edit after
+  // its first, or one polished since) and they haven't gone far, built to be refitted when there is one,
+  // else built and compacted
   std::map<std::vector<Blas::Part>, std::shared_ptr<Blas>>                       drawnByContent;
   std::map<std::pair<uint32_t, std::vector<Blas::Shape>>, std::shared_ptr<Blas>> drawnByShape;
+  const auto byContent = [&](const std::shared_ptr<Blas>& blas) {
+    drawnByContent.emplace(blas->content, blas);
+    drawnByShape.emplace(std::pair(blas->prop, blas->topology()), blas);
+  };
   if(drawn)
-    for(const std::shared_ptr<Blas>& blas : drawn->m_blases) {
-      drawnByContent.emplace(blas->content, blas);
-      drawnByShape.emplace(std::pair(blas->prop, blas->topology()), blas);
-    }
+    std::ranges::for_each(drawn->m_blases, byContent);
+  if(hidden)
+    std::ranges::for_each(hidden->blases, byContent);
   std::map<std::vector<Blas::Part>, uint32_t> madeByContent;
   std::vector<uint64_t>                       compactedSizes;  // as built, in the order they are
   VkDeviceSize                                batchScratch = 0, largestScratch = 0;
-  constexpr uint32_t                          kSettleBit = 1u << 31;  // m_blasOf's for a settling set's
   m_blasOf.resize(layout.blases.size());
   for(size_t b = 0; b < layout.blases.size(); ++b) {
     if(settleOf[b] >= 0) {
@@ -1075,7 +1264,8 @@ std::string GpuScene::plan(const Device&                   device,
     const auto at = uint32_t(m_blases.size());
     madeByContent.emplace(content, at);
     m_blasOf[b] = at;
-    if(const auto kept = drawnByContent.find(content); kept != drawnByContent.end() && !(polish && kept->second->updatable)) {
+    if(const auto kept = drawnByContent.find(content);
+       kept != drawnByContent.end() && !(polish && kept->second->refittable && !kept->second->compacted)) {
       m_blases.push_back(kept->second);
       ++m_stats.keptBlases;
       continue;
@@ -1097,20 +1287,23 @@ std::string GpuScene::plan(const Device&                   device,
       for(size_t v = 0; v < positions.size(); v += stride)
         blas->shape.push_back(positions[v]);
     }
-    Pending::NewBlas made{.blas = at, .parts = parts};
-    if(!polish)
-      if(const auto was = drawnByShape.find(std::pair(blas->prop, blas->topology())); was != drawnByShape.end())
-        made.make = was->second->updatable && !movedFar(was->second->shape, blas->shape) ? Pending::Make::Refit :
-                                                                                           Pending::Make::Refittable;
+    Pending::NewBlas          made{.blas = at, .parts = parts};
+    const auto                was = drawnByShape.find(std::pair(blas->prop, blas->topology()));
+    std::optional<BlasBefore> before;
+    if(was != drawnByShape.end())
+      before = BlasBefore{.refittable = was->second->refittable, .movedFar = movedFar(was->second->shape, blas->shape)};
+    made.make = blasMakeOf(polish, before);
     if(made.make == Pending::Make::Refit) {
-      made.from   = drawnByShape.find(std::pair(blas->prop, blas->topology()))->second;
+      made.from   = was->second;
       blas->shape = made.from->shape;  // a refit keeps the tree it was built with: what it is held to
     }
-    blas->updatable     = made.make != Pending::Make::Compacted;
-    auto [build, sizes] = buildOf(parts, blas->updatable ? kRefittableBuildFlags : kCompactedBuildFlags);
+    blas->refittable    = made.make != Pending::Make::Compacted;
+    blas->compacted     = made.make == Pending::Make::Compacted || made.make == Pending::Make::Polished;
+    auto [build, sizes] = buildOf(parts, blas->refittable ? kRefittableBuildFlags : kCompactedBuildFlags);
     made.build          = std::move(build);
     switch(made.make) {
       case Pending::Make::Compacted:
+      case Pending::Make::Polished:
         compactedSizes.push_back(sizes.accelerationStructureSize);
         batchScratch += aligned(sizes.buildScratchSize);
         largestScratch = std::max(largestScratch, aligned(sizes.buildScratchSize));
@@ -1154,7 +1347,7 @@ std::string GpuScene::plan(const Device&                   device,
         const uint32_t blas = version.m_blasOf[instance.blas];
         if(blas & kSettleBit)
           continue;
-        std::vector<float> at(16);
+        std::vector<float> at(kMatrixFloats);
         std::memcpy(at.data(), &instance.toWorld, sizeof(glm::mat4));
         out.emplace_back(version.m_blases[blas]->content, std::move(at));
       }
@@ -1237,6 +1430,10 @@ std::string GpuScene::plan(const Device&                   device,
   const uint64_t tableBytes = materials.size() * sizeof(shaderio::GpuMaterial) + layout.entries.size() * sizeof(shaderio::GpuPart);
   need.buffers += tableBytes;
   m_stats.uploadedBytes += tableBytes;
+
+  // What the props hidden drew, of the version drawn's and what they kept before, for when they show again
+  pending.hidden     = hiddenOf(scene, drawn.get(), hidden.get(), this);
+  m_stats.hiddenKept = pending.hidden ? uint32_t(pending.hidden->geometries.size()) : 0;
   return {};
 }
 
@@ -1282,7 +1479,7 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
     addressesOf(made.build, made.parts);
     Blas& blas = *m_blases[made.blas];
     blas.alloc = &alloc;
-    if(made.make != Pending::Make::Compacted)
+    if(made.make == Pending::Make::Refittable || made.make == Pending::Make::Refit)
       if(r = alloc.createAcceleration(blas.accel, made.build.makeCreateInfo()); r != VK_SUCCESS)
         return fail("a BLAS doesn't fit in GPU memory", r);
   }
@@ -1311,10 +1508,13 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
     if(r = vkCreateQueryPool(m_device, &queryInfo, nullptr, &m_settle->queries); r != VK_SUCCESS)
       return fail("the settling strands' queries could not be made", r);
   }
-  if(pending.settleScratch)
-    if(r = alloc.createBuffer(m_settleScratch, m_settle->scratchSize, kScratchUsage, VMA_MEMORY_USAGE_AUTO, {}, pending.scratchAlignment);
+  if(pending.settleScratch) {
+    nvvk::Buffer scratch;
+    if(r = alloc.createBuffer(scratch, m_settle->scratchSize, kScratchUsage, VMA_MEMORY_USAGE_AUTO, {}, pending.scratchAlignment);
        r != VK_SUCCESS)
       return fail("the settle's scratch memory doesn't fit in GPU memory", r);
+    setSettleScratch(scratch);
+  }
 
   // The TLAS's instances, written by the CPU before its first build, and updated by the frames' commands
   // after; the TLAS, and its builds' scratch
@@ -1542,9 +1742,11 @@ std::string GpuScene::build(const Run& run) {
           buildToBuildBarrier(cmd);
         }
       }
-      if(pending.newSettle)
-        for(Settle::SetBlas& blas : m_settle->blases)
+      if(pending.newSettle && !pending.settleByFrame)
+        for(Settle::SetBlas& blas : m_settle->blases) {
           blas.build.cmdBuildAccelerationStructure(cmd, blas.accel.accel, m_settleScratch.address);
+          buildToBuildBarrier(cmd);  // they share the scratch
+        }
       memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
                     VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                     VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
@@ -1574,14 +1776,15 @@ std::string GpuScene::build(const Run& run) {
   m_alloc->destroyBuffer(scratch);
   if(r != VK_SUCCESS)
     return std::format("the scene's build failed on the GPU ({})", string_VkResult(r));
+  if(pending.newSettle)
+    m_settle->built = !pending.settleByFrame;  // not yet drawn: no frame reads it
   std::set<const void*> seen;
   m_stats.accelerationBytes = m_tlas.buffer.bufferSize;
   for(const std::shared_ptr<Blas>& blas : m_blases)
     if(seen.insert(blas.get()).second)
       m_stats.accelerationBytes += blas->accel.buffer.bufferSize;
   if(m_settle)
-    for(const Settle::SetBlas& blas : m_settle->blases)
-      m_stats.accelerationBytes += blas.accel.buffer.bufferSize;
+    m_stats.accelerationBytes += m_settle->blasBytes.load();  // a settle shared is the render thread's to rebuild
   return {};
 }
 
@@ -1589,7 +1792,7 @@ std::string GpuScene::buildCompacted(const Run& run, bool& first) {
   Pending&              pending = *m_pending;
   std::vector<uint32_t> compacted;  // of pending.newBlases
   for(uint32_t i = 0; i < pending.newBlases.size(); ++i)
-    if(pending.newBlases[i].make == Pending::Make::Compacted)
+    if(pending.newBlases[i].make == Pending::Make::Compacted || pending.newBlases[i].make == Pending::Make::Polished)
       compacted.push_back(i);
   if(compacted.empty())
     return {};
@@ -1652,8 +1855,11 @@ void GpuScene::built(double buildMs) {
   m_stats.buildMs = buildMs;
 }
 
+VkDeviceAddress GpuScene::settleBlasAddress(uint32_t set) const {
+  return m_settle->built ? m_settle->blases[set].accel.address : 0;  // an instance of none is inactive
+}
+
 void GpuScene::writeInstances() {
-  constexpr uint32_t                              kSettleBit = 1u << 31;  // m_blasOf's for a settling set's
   std::vector<VkAccelerationStructureInstanceKHR> rows;
   rows.reserve(m_layout.instances.size());
   for(const BlasLayout::Instance& placed : m_layout.instances) {
@@ -1667,8 +1873,7 @@ void GpuScene::writeInstances() {
     instance.mask = settling ? shaderio::kSettlingMask : shaderio::kSettleCollisionMask;
     instance.instanceShaderBindingTableRecordOffset = 0;
     instance.flags                                  = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-    instance.accelerationStructureReference =
-        settling ? m_settle->blases[blas & ~kSettleBit].accel.address : m_blases[blas]->accel.address;
+    instance.accelerationStructureReference = settling ? settleBlasAddress(blas & ~kSettleBit) : m_blases[blas]->accel.address;
     rows.push_back(instance);
   }
   const std::span<const std::byte> bytes = bytesOf(rows);
@@ -1687,15 +1892,14 @@ void GpuScene::recordTlasBuild(VkCommandBuffer cmd) {
     writeInstances();
   } else {
     // a build before may still be reading them: they are written by this frame's commands, in order
-    constexpr uint32_t kSettleBit = 1u << 31;
-    constexpr size_t   kRow       = sizeof(VkAccelerationStructureInstanceKHR);
+    constexpr size_t kRow = sizeof(VkAccelerationStructureInstanceKHR);
     memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     for(size_t i = 0; i < m_layout.instances.size(); ++i) {
       const uint32_t blas = m_blasOf[m_layout.instances[i].blas];
       if(!(blas & kSettleBit))
         continue;  // only a settling set's BLAS moves
-      const VkDeviceAddress address = m_settle->blases[blas & ~kSettleBit].accel.address;
+      const VkDeviceAddress address = settleBlasAddress(blas & ~kSettleBit);
       vkCmdUpdateBuffer(cmd, m_instances.buffer,
                         i * kRow + offsetof(VkAccelerationStructureInstanceKHR, accelerationStructureReference),
                         sizeof(address), &address);
@@ -1772,12 +1976,14 @@ void GpuScene::recordSettleBuild(VkCommandBuffer cmd) {
     m_replaced->alloc = m_alloc;
   }
   // its builds' scratch, let go once it last settled: made again here (Settle dForce hair turned on again)
-  if(!m_settleScratch.buffer)
-    if(m_alloc->createBuffer(m_settleScratch, m_settle->scratchSize, kScratchUsage, VMA_MEMORY_USAGE_AUTO, {}, m_scratchAlignment)
-       != VK_SUCCESS) {
+  if(!m_settleScratch.buffer) {
+    nvvk::Buffer scratch;
+    if(m_alloc->createBuffer(scratch, m_settle->scratchSize, kScratchUsage, VMA_MEMORY_USAGE_AUTO, {}, m_scratchAlignment) != VK_SUCCESS) {
       LOGE("GPU scene: the settle's scratch memory doesn't fit in GPU memory: the hair is drawn as it was\n");
       return;
     }
+    setSettleScratch(scratch);
+  }
   // the ribbons as written, for the builds to read; the last frame's reads of the structures done
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
@@ -1800,6 +2006,7 @@ void GpuScene::recordSettleBuild(VkCommandBuffer cmd) {
   }
   m_settle->compacted = std::ranges::any_of(m_settle->blases, [](const Settle::SetBlas& blas) { return blas.compacted; });
   m_settle->countBlases();
+  m_settle->built = true;
   recordTlasBuild(cmd);
   // what each would compact to, asked once the builds are done; read back by compactSettled
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
@@ -1810,19 +2017,28 @@ void GpuScene::recordSettleBuild(VkCommandBuffer cmd) {
   vkCmdResetQueryPool(cmd, m_settle->queries, 0, uint32_t(built.size()));
   vkCmdWriteAccelerationStructuresPropertiesKHR(cmd, uint32_t(built.size()), built.data(), kCompactedSizeQuery,
                                                 m_settle->queries, 0);
-  m_settle->queried = true;
+  m_settle->queried      = true;
+  m_settle->compactTries = 0;
 }
 
-void GpuScene::compactSettled(VkCommandBuffer cmd) {
+bool GpuScene::compactSettled(VkCommandBuffer cmd) {
   if(!m_settle || !m_settle->settled.load() || !m_alloc)
-    return;
+    return true;
   std::vector<VkDeviceSize> sizes(m_settle->blases.size(), 0);
   // the frame that asked is done, so the answers are in: read without waiting, else tried again next frame
-  if(m_settle->queried
-     && vkGetQueryPoolResults(m_device, m_settle->queries, 0, uint32_t(sizes.size()), sizes.size() * sizeof(VkDeviceSize),
-                              sizes.data(), sizeof(VkDeviceSize), VK_QUERY_RESULT_64_BIT)
-            != VK_SUCCESS)
-    return;
+  // (a few times: then left as built, the scratch let go all the same)
+  if(m_settle->queried) {
+    const VkResult r =
+        vkGetQueryPoolResults(m_device, m_settle->queries, 0, uint32_t(sizes.size()), sizes.size() * sizeof(VkDeviceSize),
+                              sizes.data(), sizeof(VkDeviceSize), VK_QUERY_RESULT_64_BIT);
+    if(r == VK_NOT_READY && ++m_settle->compactTries < kCompactTries)
+      return false;
+    if(r != VK_SUCCESS) {
+      LOGW("GPU scene: the settled hair's compacted sizes couldn't be read (%s): its BLASes are kept as built\n",
+           string_VkResult(r));
+      std::ranges::fill(sizes, 0);
+    }
+  }
   m_settle->queried = false;
   if(!m_replaced) {
     m_replaced        = std::make_shared<Replaced>();
@@ -1858,8 +2074,11 @@ void GpuScene::compactSettled(VkCommandBuffer cmd) {
     recordTlasBuild(cmd);
   }
   // settled: its builds' scratch goes, made again by what settles it anew
-  if(m_settleScratch.buffer)
-    m_replaced->buffers.push_back(std::exchange(m_settleScratch, {}));
+  if(m_settleScratch.buffer) {
+    m_replaced->buffers.push_back(m_settleScratch);
+    setSettleScratch({});
+  }
+  return true;
 }
 
 }  // namespace fv::render

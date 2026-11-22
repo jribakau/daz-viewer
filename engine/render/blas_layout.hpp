@@ -92,6 +92,23 @@ inline constexpr float kRefitFarShare = 0.02f;
 /// another count can't say, and say not
 bool movedFar(const std::vector<glm::vec3>& built, const std::vector<glm::vec3>& now);
 
+/// How a version makes a BLAS it doesn't share with the version drawn
+enum class BlasMake : uint8_t {
+  Compacted,   ///< built and compacted, never to be refitted: what no edit has moved
+  Refittable,  ///< built to be refitted, as built: an edit moved it (a drag's first step), or its tree went far
+  Refit,       ///< refitted from the version drawn's, which was built to be
+  Polished,    ///< built again to be refitted and compacted: a polish of one an edit moved, once the edits stop
+};
+/// What the version drawn has of a BLAS: one of the same prop and topology (GpuScene's)
+struct BlasBefore {
+  bool refittable = false;  ///< built to be refitted, compacted or not
+  bool movedFar   = false;  ///< its vertices have gone far from where it was built (movedFar)
+};
+/// How a version makes a BLAS: a polish's are Polished; else one the version drawn has refittable and not gone
+/// far is refitted, one it has otherwise built to be (a drag's first step, or one polished since: a later
+/// drag's first step refits that), and one it hasn't built compacted
+BlasMake blasMakeOf(bool polish, std::optional<BlasBefore> before);
+
 /// Each instance's geometries' owners, as `layout` lays `scene` out
 HitOwners hitOwners(const BlasLayout& layout, const scene::RenderScene& scene);
 

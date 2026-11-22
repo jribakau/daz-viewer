@@ -94,7 +94,12 @@ TEST(DrawCache, APoseRemakesTheSetsItMovesAndAHiddenPropIsKeptForWhenItShows) {
   hidden.shown                             = false;
   const std::shared_ptr<const Scene> third = fv::doc::withProp(*second, hidden);
   DrawStats                          hiddenStats;
-  EXPECT_EQ(cache.flatten(*third, hiddenStats)->vertices.size(), 3u);
+  const auto                         whileHidden = cache.flatten(*third, hiddenStats);
+  EXPECT_EQ(whileHidden->vertices.size(), 3u);
+  // what it drew said, the same objects, for the GPU to keep what it made of them
+  ASSERT_EQ(whileHidden->hidden.vertices.size(), 3u);
+  for(size_t set = 0; set < 3; ++set)
+    EXPECT_EQ(whileHidden->hidden.vertices[set], drawn->vertices.item(set + 3)) << "set " << set;
   Prop shown  = *third->find(2);
   shown.shown = true;
   DrawStats  shownStats;
@@ -102,6 +107,7 @@ TEST(DrawCache, APoseRemakesTheSetsItMovesAndAHiddenPropIsKeptForWhenItShows) {
   EXPECT_EQ(shownStats.setsMade, 0u);
   for(size_t set = 3; set < 6; ++set)
     EXPECT_EQ(again->vertices.item(set), drawn->vertices.item(set)) << "set " << set;
+  EXPECT_TRUE(again->hidden.vertices.empty());
 }
 
 TEST(DrawCache, ItsMaterialsAreTheDocumentsAndAnEditOfThemRemakesNoGeometry) {

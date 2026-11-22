@@ -94,6 +94,14 @@ bool movedFar(const std::vector<glm::vec3>& built, const std::vector<glm::vec3>&
   return apart / float(built.size()) > glm::length(hi - lo) * kRefitFarShare;
 }
 
+BlasMake blasMakeOf(bool polish, std::optional<BlasBefore> before) {
+  if(polish)
+    return BlasMake::Polished;
+  if(!before)
+    return BlasMake::Compacted;
+  return before->refittable && !before->movedFar ? BlasMake::Refit : BlasMake::Refittable;
+}
+
 HitOwners hitOwners(const BlasLayout& layout, const scene::RenderScene& scene) {
   HitOwners owners;
   owners.first.reserve(layout.instances.size());

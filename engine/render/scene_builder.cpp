@@ -106,6 +106,9 @@ void SceneBuilder::deinit() {
   m_pool     = VK_NULL_HANDLE;
   m_buildCmd = VK_NULL_HANDLE;
   m_textures.reset();  // the scenes drawn hold theirs
+  m_hidden.reset();
+  m_previous.reset();
+  m_previousScene.reset();
   m_nextSlot  = 0;
   m_submitted = 0;
   m_built     = 0;
@@ -129,24 +132,35 @@ std::string SceneBuilder::build(std::shared_ptr<const scene::RenderScene> scene,
     return what;
   };
 
-  // nothing placed (a scene file whose props are none this app draws yet): an empty scene, which the
-  // renderer draws as the empty stage, rather than buffers of no size, which Vulkan refuses
+  // nothing placed (a scene file whose props are none this app draws yet, or every one hidden): an empty
+  // scene, which the renderer draws as the empty stage, rather than buffers of no size, which Vulkan refuses.
+  // What its props hidden drew is kept all the same.
   if(scene->placements.empty() || scene->parts.empty()) {
     into->destroy();
+    m_hidden = GpuScene::keepHidden(*scene, m_previous.get(), m_hidden.get());
     m_previous.reset();
     m_previousScene.reset();
     return {};
   }
-  // on the version built last, sharing what didn't change, where that fits beside the scenes held
+  // on the version built last, sharing what didn't change, where that fits beside the scenes held; else
+  // without what the props hidden kept, which goes first (the old renderer's letGoHidden)
   if(m_previous) {
-    if(std::string error = into->plan(*m_device, *scene, m_previous, m_textures); !error.empty())
+    if(std::string error = into->plan(*m_device, *scene, m_previous, m_textures, false, m_hidden); !error.empty())
       return fail(std::move(error));
     if(makeRoom(*into, {}, framesToCome).empty())
       return make(std::move(scene), into, started);
+    if(m_hidden) {
+      LOGI("Scene build: the update doesn't fit beside the scenes held: what the props hidden kept let go of\n");
+      m_hidden.reset();
+      if(std::string error = into->plan(*m_device, *scene, m_previous, m_textures); !error.empty())
+        return fail(std::move(error));
+      if(makeRoom(*into, {}, framesToCome).empty())
+        return make(std::move(scene), into, started);
+    }
     LOGI("Scene build: the update doesn't fit beside the scenes held: built whole\n");
   }
-  // whole: beside them, or once they are freed
-  if(std::string error = into->plan(*m_device, *scene, nullptr, m_textures); !error.empty())
+  // whole: beside them, or once they are freed (on what the props hidden kept, where nothing was drawn)
+  if(std::string error = into->plan(*m_device, *scene, nullptr, m_textures, false, m_hidden); !error.empty())
     return fail(std::move(error));
   if(std::string error = makeRoom(*into, dropDrawn, framesToCome); !error.empty())
     return fail(std::move(error));
@@ -157,7 +171,7 @@ bool SceneBuilder::polish(const std::shared_ptr<GpuScene>& into, uint64_t frames
   if(!polishable() || !m_previousScene)
     return false;
   const auto started = std::chrono::steady_clock::now();
-  if(!into->plan(*m_device, *m_previousScene, m_previous, m_textures, true).empty()
+  if(!into->plan(*m_device, *m_previousScene, m_previous, m_textures, true, m_hidden).empty()
      || !makeRoom(*into, {}, framesToCome).empty()) {
     into->destroy();
     return false;
@@ -184,6 +198,7 @@ std::string SceneBuilder::make(std::shared_ptr<const scene::RenderScene> scene,
     return fail(std::move(error));
   m_built    = m_submitted;
   m_textures = into->textures();
+  m_hidden   = into->keptHidden();
   into->built(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
   std::erase_if(m_scenes, [](const std::weak_ptr<const GpuScene>& held) { return held.expired(); });
   m_scenes.push_back(into);
@@ -233,6 +248,7 @@ std::string SceneBuilder::makeRoom(const GpuScene& into, const DropDrawn& dropDr
   // with them. Those alone (no scene held, the empty stage drawn) go here, the picture drawn left as it is.
   m_previous.reset();
   m_previousScene.reset();
+  m_hidden.reset();
   if(!into.takesTextures())
     m_textures.reset();
   const auto dropping = std::chrono::steady_clock::now();
@@ -254,22 +270,23 @@ std::string SceneBuilder::makeRoom(const GpuScene& into, const DropDrawn& dropDr
 }
 
 uint64_t SceneBuilder::droppableBytes(const GpuScene& into) {
-  // each piece once, however many of the scenes held share it; their images too, but for those `into`
-  // takes whole
+  // each piece once, however many of the scenes held share it, their images too; but what `into` shares of
+  // them (a set of images it takes whole, or single images, vertex sets and BLASes a prop hidden kept),
+  // which stays: seen first, so not counted
   std::set<const void*> seen;
   uint64_t              bytes = 0;
-  if(into.takesTextures() && m_textures) {
-    uint64_t taken = 0;  // what `into` keeps: seen, so not counted
-    GpuScene::countTextureMemory(*m_textures, seen, taken);
-  }
+  into.markShared(seen);
   std::erase_if(m_scenes, [](const std::weak_ptr<const GpuScene>& held) { return held.expired(); });
   for(const std::weak_ptr<const GpuScene>& held : m_scenes)
     if(const std::shared_ptr<const GpuScene> scene = held.lock())
       scene->countMemory(seen, bytes);
-  // the last build's, kept for the next to take, which no scene held may hold any more (an empty scene
-  // drawn since, a build that took them and failed): makeRoom lets them go with the scenes
+  // the last build's textures, kept for the next to take, which no scene held may hold any more (an empty
+  // scene drawn since, a build that took them and failed), and what the props hidden kept: makeRoom lets
+  // them go with the scenes
   if(m_textures && !into.takesTextures())
     GpuScene::countTextureMemory(*m_textures, seen, bytes);
+  if(m_hidden)
+    GpuScene::countHiddenMemory(*m_hidden, seen, bytes);
   return bytes;
 }
 

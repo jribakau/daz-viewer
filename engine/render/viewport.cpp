@@ -183,7 +183,7 @@ void Viewport::setScene(std::shared_ptr<const scene::RenderScene> scene, const s
       m_renderer.setScene(std::move(gpu), bounds, ready, lastSubmittedFrame());
       m_drawnBounds = bounds;
       m_polishAt.reset();
-      if(polishable && m_builder.besideFrames())
+      if(polishable)
         m_polishAt = std::chrono::steady_clock::now() + kPolishDelay;
       m_buildsOnTheWay.fetch_sub(1);
       done({.stats = stats});
@@ -224,7 +224,7 @@ void Viewport::polishWhenDue() {
     return;
   m_polishAt.reset();
   m_buildsOnTheWay.fetch_add(1);
-  m_buildThread.post([this, bounds = m_drawnBounds] {
+  auto polish = [this, bounds = m_drawnBounds] {
     // an edit sent since goes first, and is polished in its turn
     auto gpu = std::make_shared<GpuScene>();
     if(m_buildsOnTheWay.load() > 1 || !m_builder.polish(gpu, m_imagesToCome.load(std::memory_order_relaxed))) {
@@ -236,7 +236,11 @@ void Viewport::polishWhenDue() {
       m_renderer.setScene(std::move(gpu), bounds, ready, lastSubmittedFrame());
       m_buildsOnTheWay.fetch_sub(1);
     });
-  });
+  };
+  if(m_builder.besideFrames())
+    m_buildThread.post(std::move(polish));
+  else
+    polish();  // a GPU with a single graphics queue builds on the render thread: here, once, as the edits stop
 }
 
 void Viewport::dropScenesHeld() {

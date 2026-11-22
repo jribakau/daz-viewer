@@ -79,6 +79,7 @@ source_group("Shaders/SPIR-V" FILES ${FV_SPIRV_HEADERS})
 # The renderer: the device, the viewport's render thread, scenes on the GPU and the passes
 fv_module(render
   SOURCES
+    render/after_frame.hpp
     render/blas_layout.cpp render/blas_layout.hpp
     render/bloom_pass.cpp render/bloom_pass.hpp
     render/compute_pipeline.cpp render/compute_pipeline.hpp
@@ -116,7 +117,7 @@ fv_module(render
   DEPS fv_core fv_scene nvpro2::nvvk
   PRIVATE_DEPS ngx)
 target_include_directories(fv_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp render/tests/render_settings_test.cpp
+fv_test(render SOURCES render/tests/after_frame_test.cpp render/tests/alpha_draw_test.cpp render/tests/blas_layout_test.cpp render/tests/contribution_roulette_test.cpp render/tests/cutout_cell_test.cpp render/tests/environment_test.cpp render/tests/gpu_scene_test.cpp render/tests/jitter_test.cpp render/tests/render_settings_test.cpp
   render/tests/readback_test.cpp
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp

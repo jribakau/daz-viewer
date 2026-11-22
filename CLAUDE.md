@@ -94,15 +94,23 @@ are shared objects, which the GPU knows a set and its triangles by, and each set
 its scene kept for a polish) and sharing with it by those objects: vertex sets (`Geometry`, a buffer of what moves and
 a `Still` one of texture coordinates and triangles, shared by a set posed again), BLASes (each prop's own and each
 posed set's own: `layOutBlases`), images (each version's texture set over shared images), and settling hair
-(`GpuScene::Settle`, kept settled unless it or what it collides with moved: `Change::settleKept`). A BLAS an edit
-changed is built to be refitted and refitted from then on (`movedFar` builds it again), and a polish
-(`SceneBuilder::polish`, `Viewport::kPolishDelay` after the last edit) builds those again compacted, drawing the same
-picture (`Change::samePicture`: the still goes on). The tables are each version's; its TLAS is built by the first frame
-that draws it (`GpuScene::recordTlasBuild`), so nothing a frame reads is written by the build thread. The memory
-check counts what an update makes (`need`); one that doesn't fit beside the scenes held is built whole, as before.
-Settled hair's BLASes are compacted and its scratch let go (`compactSettled`), made again by what settles it anew.
-`--drag-steps n` drags a dial, a bone, a material value and the figure, each step waiting for the last to be drawn,
-and logs how soon each was drawn (`app/drag_steps.*`).
+(`GpuScene::Settle`, kept settled unless it, its parts' opacity or what it collides with changed: `Change::settleKept`).
+A BLAS an edit changed is built to be refitted and refitted from then on (`movedFar` builds it again, `blasMakeOf`), and a
+polish (`SceneBuilder::polish`, `Viewport::kPolishDelay` after the last edit, on the render thread where the GPU has no
+upload queue) builds those again compacted and still refittable (the old renderer's blasCompactDeforming), so a later
+drag refits from its first step, drawing the same picture (`Change::samePicture`: the still goes on). The tables are each
+version's; its TLAS is built by the first frame that draws it (`GpuScene::recordTlasBuild`), so nothing a frame reads is
+written by the build thread; what the build thread counts of what the render thread moves is atomic
+(`Settle::blasBytes`, `m_settleScratchBytes`). A settle anew shows the hair as styled from its first frame
+(`Renderer::putBackHair`), and a new settle over vertex sets a version before has (whose ribbons the frames write) has
+its BLASes built by that frame, not the build thread (`GpuScene::settleBuilt`). The memory check counts what an
+update makes (`need`) and frees only what it doesn't share (`markShared`); one that doesn't fit beside the scenes held
+lets go of what the props hidden kept, then is built whole. What a hidden prop drew (`RenderScene::hidden`, from the
+draw's kept flatten) is kept by the builder (`GpuScene::Hidden`: vertex sets, BLASes, images), so showing it again
+shares them. Settled hair's BLASes are compacted and its scratch let go once its last frame is done (`compactSettled`,
+`render/after_frame.hpp`, tried again while the sizes aren't in), made again by what settles it anew.
+`--drag-steps n` drags a dial, a bone, the bone again once its polish is due, a material value and the figure, then
+hides and shows it, each step waiting for the last to be drawn, and logs how soon each was drawn (`app/drag_steps.*`).
 
 The Library (`app/library_dock.*`, a dock of its own beside the viewport, View › Library) browses the content library by
 product or by file, by kind and by search, from `library::buildIndex` (`engine/library/*`): each content folder listed a

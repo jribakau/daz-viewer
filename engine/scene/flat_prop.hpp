@@ -19,10 +19,10 @@ struct FlatProp {
   /// What one of its vertex sets was made from: its model's set (the object, shared by the models a figure's
   /// reshapes made while it stayed), the joints of its skin that move it, and where they stood then
   struct Set {
-    std::shared_ptr<const ModelVertices>         from;
+    std::shared_ptr<const ModelVertices>         from;    ///< its model's set, the object
     std::shared_ptr<const std::vector<uint16_t>> joints;  ///< jointsUsed's; none for a set without a skin
     std::vector<glm::mat4>                       stood;   ///< `joints`' matrices, in the space it was posed in
-    bool                                         settles = false;
+    bool settles = false;  ///< its strands settle: posed in the world, and kept only where the prop stood
   };
 
   /// The prop flattened: in its model's own space when it was flattened skinInPlace (placeProp puts it in the
@@ -66,14 +66,16 @@ public:
 private:
   /// A set's vertices under a transform's linear part, its translation added after (a move costs nothing)
   struct Key {
-    const Vertices* set = nullptr;
-    glm::mat3       linear{1.0f};
-    bool            operator<(const Key& other) const;
+    const Vertices* set = nullptr;  ///< the set, by its object
+    glm::mat3       linear{1.0f};   ///< the transform's linear part
+    /// An order of keys, for the map
+    bool operator<(const Key& other) const;
   };
+  /// A set's bounds under a key's transform, and whether the scene asked for them last
   struct Kept {
-    std::weak_ptr<const Vertices> set;  ///< so a set freed since is never taken for another made where it was
-    Bounds                        bounds;
-    bool                          used = false;
+    std::weak_ptr<const Vertices> set;           ///< so a set freed since is never taken for another made where it was
+    Bounds                        bounds;        ///< its vertices' under the key's linear part, untranslated
+    bool                          used = false;  ///< the last scene placed it so: kept for the next
   };
   std::map<Key, Kept> m_kept;
 };

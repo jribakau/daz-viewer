@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/render/after_frame.hpp"
 #include "engine/render/develop_pass.hpp"
 #include "engine/render/environment.hpp"
 #include "engine/render/frame_profiler.hpp"
@@ -168,6 +169,10 @@ private:
   /// settling off, and settles it anew when on. The light changes as it is drawn. Once the frame that
   /// drew it is done, its BLASes are compacted and its scratch let go (GpuScene::compactSettled).
   void recordSettle(VkCommandBuffer cmd);
+  /// Puts the scene's settling hair back as styled, its BLASes built over it, before the frame's first TLAS
+  /// build reads them: where the build left them to the first frame that draws it (GpuScene::settleBuilt),
+  /// or where it shows as it settled while a settle anew waits (kSettleAfter) for the edits to pause
+  void putBackHair(VkCommandBuffer cmd);
   /// What the scene replaced as it was recorded (GpuScene::takeReplaced), freed once this frame is done
   void retireReplaced();
   /// Whether NGX has started (on its thread, since init): said in the log the frame it's known
@@ -214,15 +219,14 @@ private:
   std::optional<VkSemaphoreSubmitInfo> m_sceneWait;
   std::vector<Retired>                 m_retired;
   std::vector<std::shared_ptr<void>>   m_retiring;  // replaced in the frame being recorded, until it is submitted
-  uint64_t                             m_completedFrame = 0;  // the frame timeline's value last known done
-  /// The frame whose settle ended, once submitted: once it is done, the settled hair is compacted
-  std::optional<uint64_t> m_compactAfter;
-  bool                    m_compactArmed = false;  // a settle ended in the frame being recorded
-  scene::Bounds           m_sceneBounds;
-  scene::Stage            m_stage;
-  scene::Framing          m_framing;
-  RenderSettings          m_settings;           ///< as setSettings was given them, within their ranges
-  float                   m_viewAspect = 0.0f;  // this frame's width over height
+  /// The settled hair's compaction, once the frame its settle ended in is done (and again each frame until
+  /// its answers are in)
+  AfterFrame     m_compaction;
+  scene::Bounds  m_sceneBounds;
+  scene::Stage   m_stage;
+  scene::Framing m_framing;
+  RenderSettings m_settings;           ///< as setSettings was given them, within their ranges
+  float          m_viewAspect = 0.0f;  // this frame's width over height
 
   StrandSettlePass m_strandSettle;
   double           m_settledSeconds = 0.0;    ///< how long the scene's strand hair has settled, of kSettleSeconds

@@ -11,8 +11,14 @@ std::shared_ptr<scene::RenderScene> DrawCache::flatten(const doc::Scene& version
     const auto found = m_props.find(prop.id);
     Entry*     last  = found != m_props.end() ? &found->second : nullptr;
     if(!doc::drawn(version, prop)) {
-      if(last && last->model == prop.model)
-        next.emplace(prop.id, std::move(*last));  // hidden: kept as it was, to be shown again
+      if(last && last->model == prop.model) {
+        // hidden: kept as it was, to be shown again, and what it drew said, for the GPU to keep too
+        const scene::RenderScene& flat = last->flat->scene;
+        for(size_t set = 0; set < flat.vertices.size(); ++set)
+          scene->hidden.vertices.push_back(flat.vertices.item(set));
+        scene->hidden.images.insert(scene->hidden.images.end(), flat.images.begin(), flat.images.end());
+        next.emplace(prop.id, std::move(*last));
+      }
       continue;
     }
     const glm::mat4 toWorld = doc::toWorld(version, prop);

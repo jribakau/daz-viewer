@@ -236,6 +236,13 @@ struct RenderScene {
   std::vector<Placement>       placements;
   std::vector<PlacedLight>     lights;
   std::vector<SettlingStrands> settling;  ///< its strand hair that settles, one a vertex set
+  /// What its props hidden drew when last shown, kept for when they are shown again (their flatten's sets
+  /// and images, the same objects): never drawn, but what the GPU keeps of them while they are hidden
+  struct Hidden {
+    std::vector<std::shared_ptr<const Vertices>> vertices;
+    std::vector<std::shared_ptr<const Image>>    images;
+  };
+  Hidden hidden;  ///< its props hidden, kept as they were drawn
 
   /// The placed triangles' bounds in world space
   Bounds bounds() const;

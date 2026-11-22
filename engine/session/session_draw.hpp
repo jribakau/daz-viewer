@@ -34,11 +34,11 @@ private:
   /// A prop's flatten and what it was made of: a prop whose model, pose, materials and hair's settling are
   /// these takes it whole, placed anew (one with settling hair only where it stood: that settles in the world)
   struct Entry {
-    std::shared_ptr<const scene::FlatProp>    flat;
-    std::shared_ptr<const scene::Model>       model;
-    scene::NodePose                           pose;
-    std::shared_ptr<const doc::PropMaterials> materials;  // held, so the set it draws stays the one it names
-    bool                                      settle = false;
+    std::shared_ptr<const scene::FlatProp>    flat;            ///< its last flatten
+    std::shared_ptr<const scene::Model>       model;           ///< the model it was flattened from
+    scene::NodePose                           pose;            ///< the pose it was flattened in
+    std::shared_ptr<const doc::PropMaterials> materials;       ///< held, so the set it draws stays the one it names
+    bool                                      settle = false;  ///< its hair settled (doc::Prop::settleHair)
   };
   std::map<uint32_t, Entry> m_props;  // by prop id
   scene::BoundsCache        m_bounds;

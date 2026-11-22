@@ -54,7 +54,9 @@ public:
   /// Its items themselves, the same object in every copy that hasn't changed them (what a cache keys on,
   /// weakly, so a copy freed since is never taken for another made where it was); none while empty
   std::shared_ptr<const std::vector<T>> shared() const { return m_items; }
+  /// Whether `a` and `b` hold the same items: the same object (shares), else compared item by item
   friend bool operator==(const SharedVector& a, const SharedVector& b) { return a.shares(b) || a.items() == b.items(); }
+  /// Whether `a` holds `b`'s items, compared item by item
   friend bool operator==(const SharedVector& a, const std::vector<T>& b) { return a.items() == b; }
 
   /// Its items, to change: its own copy first, when another shares them

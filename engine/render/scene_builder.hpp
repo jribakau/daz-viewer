@@ -92,8 +92,8 @@ private:
                                  const std::shared_ptr<GpuScene>&          into,
                                  std::chrono::steady_clock::time_point     started);
   /// What freeing the scenes this builder built, which are held still, would give back of the GPU's
-  /// memory, bytes: their own, and their textures and the last build's kept for the next (m_textures)
-  /// but for those `into` takes
+  /// memory, bytes: their own, their textures, the last build's kept for the next (m_textures) and what
+  /// the props hidden kept (m_hidden), but for what `into` shares of them
   uint64_t droppableBytes(const GpuScene& into);
   /// Copies `uploads` into their buffers through the staging ring, a submission a slot
   [[nodiscard]] VkResult upload(std::span<const GpuScene::Upload> uploads);
@@ -114,6 +114,9 @@ private:
   uint64_t                        m_submitted = 0;
   uint64_t                        m_built     = 0;       // the value the last finished build signalled
   std::shared_ptr<const GpuScene::Textures> m_textures;  // the last build's, which the next takes if they hold its images
+  /// What the props hidden kept (GpuScene::Hidden), held here alone once no version draws it: the next build
+  /// shares it where a prop is shown again, and an update that doesn't fit lets it go first
+  std::shared_ptr<const GpuScene::Hidden>    m_hidden;
   std::vector<std::weak_ptr<const GpuScene>> m_scenes;  // the scenes it built, for as long as they are held
   // the version it built last and its scene, which the next is built on (and a polish of it built again):
   // let go with the scenes held when a build needs their room

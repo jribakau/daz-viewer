@@ -169,7 +169,8 @@ private:
   /// those replaced once the frames in flight are done with them
   void dropScenesHeld();
   /// On the render thread: a polish of the version drawn is due (kPolishDelay since it was, no build on its
-  /// way): it is built on the build thread, and drawn in its place if it is still the version drawn
+  /// way): it is built on the build thread (on a GPU without an upload queue, here, as builds are), and
+  /// drawn in its place if it is still the version drawn
   void polishWhenDue();
   /// Stops the drawing for good: logs `why`, keeps it for failure(), and drops what is posted from now on
   void fail(std::string why);

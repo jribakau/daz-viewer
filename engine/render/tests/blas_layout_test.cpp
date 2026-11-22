@@ -241,3 +241,19 @@ TEST(BlasLayout, ABlasIsRefittedUntilItsVerticesHaveMovedFarFromWhereItWasBuilt)
   // another count of samples (another topology) can't say
   EXPECT_FALSE(fv::render::movedFar(built, std::vector<glm::vec3>(3)));
 }
+
+TEST(BlasLayout, ADragRefitsWhatItBuiltOrAPolishCompactedAndAPolishKeepsItRefittable) {
+  using fv::render::BlasBefore;
+  using fv::render::BlasMake;
+  using fv::render::blasMakeOf;
+  // nothing of it drawn: never moved, built compacted
+  EXPECT_EQ(blasMakeOf(false, std::nullopt), BlasMake::Compacted);
+  // drawn compacted and not refittable (it never moved): a drag's first step builds it to be refitted
+  EXPECT_EQ(blasMakeOf(false, BlasBefore{.refittable = false}), BlasMake::Refittable);
+  // drawn refittable, as a drag built it or as a polish compacted it: refitted, even on a later drag's first step
+  EXPECT_EQ(blasMakeOf(false, BlasBefore{.refittable = true}), BlasMake::Refit);
+  // gone far from where it was built: built again
+  EXPECT_EQ(blasMakeOf(false, BlasBefore{.refittable = true, .movedFar = true}), BlasMake::Refittable);
+  // a polish builds it again compacted, refittable still
+  EXPECT_EQ(blasMakeOf(true, BlasBefore{.refittable = true}), BlasMake::Polished);
+}
