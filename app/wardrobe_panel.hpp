@@ -58,6 +58,9 @@ public:
   void setIndex(std::shared_ptr<const library::Index> index);
   /// The figure it shows (doc::Prop::id); 0 for none
   uint32_t figure() const { return m_prop; }
+  /// The content folders as Preferences now has them: the maps' files are found in them again, and a
+  /// map picked outside them is copied into the first of them
+  void setLibraries(std::vector<std::filesystem::path> libraries);
   /// Puts the Library's material preset `file` on figure `figure` as the colour of a piece of its product
   /// (the old Library's colour swatches): on the pieces it wears that it lands on, told off the UI thread
   /// (else `otherwise()` puts it on as any material preset goes on); or, wearing none, the product's one
@@ -146,7 +149,8 @@ private:
   uint32_t                           m_copying      = 0;  // maps being copied into the library
   std::map<std::string, MapFile>     m_mapFiles;          // by library path, once found
   std::set<std::string>              m_mapsAsked;         // those being found
-  std::map<std::string, Landing>     m_landing;           // by figure and row, once asked
+  uint32_t m_librariesSet = 0;               // setLibraries' calls: a map found in folders since left is found again
+  std::map<std::string, Landing> m_landing;  // by figure and row, once asked
 
   QLabel*      m_who      = nullptr;  // whose wardrobe it is, or why none
   QVBoxLayout* m_body     = nullptr;  // the sections, built again with the layout

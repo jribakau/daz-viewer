@@ -478,12 +478,14 @@ void Renderer::releaseRetired(uint64_t completedFrame) {
   m_compaction.completed(completedFrame);
   std::erase_if(m_retired, [&](const Retired& retired) { return retired.lastFrame <= completedFrame; });
   m_selection.poll(completedFrame);
-  // Display › Time's frames' sums: the next frames' colours are against their average
-  if(std::optional<PixelTimeReading> reading = m_pixelTimeSums.poll(completedFrame)) {
-    if(reading->scale() > 0.0f)
-      m_pixelTimeScale = reading->scale();
-    m_pixelTimeReading = std::move(reading);
-  }
+  // Display › Time's frames' sums, once they hold the whole picture (each band of a large one): the next
+  // frames' colours are against their average, every band's against the same
+  if(std::optional<PixelTimeReading> reading = m_pixelTimeSums.poll(completedFrame))
+    if(std::optional<PixelTimeReading> whole = m_pixelTimeSweep.add(*reading, m_bands)) {
+      if(whole->scale() > 0.0f)
+        m_pixelTimeScale = whole->scale();
+      m_pixelTimeReading = std::move(whole);
+    }
 }
 
 void Renderer::recordSelection(VkCommandBuffer cmd) {
@@ -651,13 +653,14 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   } else {
     m_lastFrameDlss = false;
     prepareStill(cmd, extent, light && m_settings.stillDenoiser && rrStarted && startedStillDenoiser(), moving);
-    const uint32_t before = m_samples;
+    const uint32_t before = m_samples, bandBefore = m_band;
     if(m_samples < maxSamples()) {
       const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::StillSamples);
       recordSample(cmd, extent);
     }
-    // a frame that traced nothing, and what drew it: for the log once the viewport rests (idled)
-    if(m_samples == before) {
+    // a frame that traced nothing (not a band of a large picture's sample either), and what drew it: for
+    // the log once the viewport rests (idled)
+    if(m_samples == before && m_band == bandBefore) {
       const Untraced why = m_stillGuided && m_still.denoisedSamples() < m_samples ? Untraced::Denoise :
                            m_handoff                                              ? Untraced::Handoff :
                            moving                                                 ? Untraced::Holding :
@@ -855,7 +858,7 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
   }
   m_timer.end(cmd, traced);
   if(timed)
-    m_pixelTimeSums.end(cmd);
+    m_pixelTimeSums.end(cmd, traced);
 
   if(m_samples == cap && m_band == 0 && traced > 0)
     LOGI(

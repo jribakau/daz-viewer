@@ -47,9 +47,14 @@ struct PixelTimeReading {
   uint64_t          ticks   = 0;  ///< every slot's
   uint64_t          samples = 0;
   std::vector<Slot> taken;  ///< the slots that took a sample, in slot order
+  /// The path tracer's dispatches it sums: each a sample of the picture, or of a band of its rows (a large
+  /// picture's, picture.hpp's bandCount); 0 where it wasn't told
+  uint32_t dispatches = 0;
 
   /// One over the average ticks a pixel's sample took (PathFrame::pixelTimeScale); 0 with nothing summed
   float scale() const { return ticks > 0 ? float(double(samples) / double(ticks)) : 0.0f; }
+  /// Adds `other`'s sums and dispatches to its own, slot by slot
+  void add(const PixelTimeReading& other);
   /// The breakdown: its slots by share, the largest first, the first `top` of them; the rest summed into
   /// one more line (none when nothing is left over), with the props past the slots
   std::vector<PixelTimeShare> shares(size_t top) const;
@@ -57,6 +62,21 @@ struct PixelTimeReading {
 
 /// The sums as a frame leaves them, shaderio::kPixelTimeWords a slot
 PixelTimeReading readPixelTimes(std::span<const uint32_t> sums);
+
+/// Frames' readings summed until they hold the whole picture: a frame of a large picture, traced a band
+/// of rows a dispatch, sums the bands it traced alone, whose average another band's colours would be
+/// against (a seam where they meet) and whose breakdown isn't the picture's
+class PixelTimeSweep {
+public:
+  /// Adds `reading`, of a picture traced in `bands` bands a sample (1: whole)
+  /// @return the readings added since the last it gave, summed, once they hold a dispatch of each band;
+  ///   none until then. A picture traced whole: each one, as it comes.
+  std::optional<PixelTimeReading> add(const PixelTimeReading& reading, uint32_t bands);
+
+private:
+  PixelTimeReading m_sum;
+  uint32_t         m_bands = 1;
+};
 
 /// Display › Time's sums on the GPU: a small ring of host-visible buffers, one a frame in flight, each
 /// cleared by the frame it goes with and read once the frame timeline says that frame is done, never
@@ -81,11 +101,13 @@ public:
   /// The sums this frame's samples add to, cleared in `cmd` first: their address, 0 when there is no free
   /// buffer (or none could be made)
   VkDeviceAddress begin(VkCommandBuffer cmd);
-  /// After the frame's samples: their sums seen by the host once the frame is done
-  void end(VkCommandBuffer cmd);
+  /// After the frame's samples, `dispatches` of the path tracer: their sums seen by the host once the
+  /// frame is done
+  void end(VkCommandBuffer cmd, uint32_t dispatches);
   /// The frame begun is submitted, done when the frame timeline reaches `signal`
   void submitted(uint64_t signal);
-  /// The newest reading of the frames done by `completed` on the frame timeline; none new
+  /// The readings of the frames done by `completed` on the frame timeline since the last poll, summed;
+  /// none new
   std::optional<PixelTimeReading> poll(uint64_t completed);
 
 private:
@@ -94,7 +116,8 @@ private:
 
   struct Entry {
     nvvk::Buffer buffer;
-    uint64_t     signal = kFree;  ///< the frame's it went with; kNotSubmitted while it is recorded
+    uint64_t     signal     = kFree;  ///< the frame's it went with; kNotSubmitted while it is recorded
+    uint32_t     dispatches = 0;      ///< the frame's (end's)
   };
   nvvk::ResourceAllocator* m_alloc = nullptr;
   std::array<Entry, kRing> m_ring;

@@ -374,6 +374,7 @@ void MainWindow::libraryChanged() {
   m_session->setContentLibrary(contentLibrary(), contentCache());
   m_library->setLibrary(contentLibrary(), contentCache());
   m_materialPanel->setLibraries(contentLibrary());
+  m_wardrobePanel->setLibraries(contentLibrary());
 }
 
 void MainWindow::buildEditMenu(QMenu* menu) {

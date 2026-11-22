@@ -79,8 +79,12 @@ std::expected<PoseFile, std::string> readPoseFile(AssetStore& store, const std::
     std::ranges::stable_sort(curve.keys, {}, &scene::CurveKey::time);
     if(curve.keys.back().time != curve.keys.front().time)
       out.animated = true;
-    // another node's (a worn item's dial, its visibility) isn't read over time yet
+    // another node's: a worn item's dial (its visibility's keys aren't numbers), not its bones
     const auto target = presetTarget(textOf(animation, "url"));
+    if(target && !target->node.empty() && !target->modifier.empty() && target->property == kDialValue && target->bone.empty()) {
+      out.nodeDials.push_back({.node = target->node, .modifier = target->modifier, .curve = std::move(curve)});
+      continue;
+    }
     if(!target || !target->node.empty()) {
       ++out.unread;
       continue;
@@ -117,13 +121,23 @@ std::vector<std::pair<std::string, float>> FigureClip::dialsAt(float time) const
 FigureClip clipOnFigure(AssetStore& store, const PoseFile& read, std::string_view file, const EditableFigure& figure) {
   FigureClip     out{.skipped = read.unread, .animated = read.animated};
   const PoseRig& rig = figure.poseRig();
-  for(const auto& [modifier, curve] : read.dials) {
-    const std::string name = figure.nameOf(modifier);
-    if(name.empty()) {
+  const auto     put = [&](const std::string& name, const scene::Curve& curve) {
+    if(name.empty())
       out.skipped += moves(curve, 0.0f) ? 1 : 0;
-      continue;
-    }
-    out.dials.emplace_back(name, curve);
+    else
+      out.dials.emplace_back(name, curve);
+  };
+  for(const auto& [modifier, curve] : read.dials) {
+    std::string name = figure.nameOf(modifier);
+    for(size_t i = 0; i < figure.items().size() && name.empty(); ++i)
+      name = figure.nameOf(std::format("{}@{}", modifier, figure.items()[i].key));
+    put(name, curve);
+  }
+  for(const PoseFile::NodeDial& dial : read.nodeDials) {
+    const auto item = std::ranges::find_if(figure.items(), [&](const EditableFigure::Item& worn) {
+      return worn.node == dial.node || worn.label == dial.node;
+    });
+    put(item == figure.items().end() ? std::string() : figure.nameOf(std::format("{}@{}", dial.modifier, item->key)), dial.curve);
   }
   // the bones it names, each once: most of them the figure's, it was made for this figure
   std::vector<std::string> named;

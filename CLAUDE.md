@@ -394,7 +394,19 @@ at a time in every View › Display mode (Time's variant too), sent as HDR where
 outline or gizmo (`recordSelection` isn't recorded); its sequences and the turntable re-send the view through `showView`,
 so a camera looked through, locked or not, stays where it is. File › New also leaves the timeline at rest and the
 subdivision to the preference (the document has no file). The animation's and the wardrobe's scene-file fields go into the
-same `figure` record (`figure.animation`, `figure.worn`), each written over what it read. A smoke run's log is written line
+same `figure` record (`figure.animation`, `figure.worn`), each written over what it read. While the timeline plays the
+panels read the document ten times a second, but the view through a camera and the markers follow every frame
+(`documentShown`). A keyed prop put in another, grouped, ungrouped or left by a parent removed keeps where its keys stood
+it: each placement key is made in the new parent's space at its own time (`moveInto`, `worldAt`). A wear gives a prop a
+new `EditableFigure` of the same body, so a DAZ animation or a pose preset read while one lands goes on the figure the
+prop has then (`putAnimation`, `animationRead`), and a pose preset over time shows or hides the items it names and sets
+their dials as its still form does (`PoseFile::nodeDials`, `clipOnFigure`'s `<dial>@<item>`, `detail::itemsShown`). An
+item put on is read at the size its figure's images were (`wearItems` takes its `MaterialSource`'s, as it takes the
+figure's subdivision). A pick of the scene the GPU still draws after a wear renumbered the parts is read as the same part
+of the figure now (`m_onGpu`, `detail::samePart`). Preferences' content folders reach the Wardrobe tab too
+(`WardrobePanel::setLibraries`). Display › Time's scale and legend over a picture traced in bands are the whole
+picture's (`PixelTimeSweep` sums the frames' readings until they hold every band), and the pacing log counts a frame
+that traced a band as traced. A smoke run's log is written line
 by line, and a crash says in it where it happened and on which thread (`app/crash_log.*`: each frame a module and an
 offset, which the linker's `build/bin/Release/figure_viewer.map` names).
 

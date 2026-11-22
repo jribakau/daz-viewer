@@ -147,7 +147,8 @@ public:
   /// What keeps the mode set from being drawn as it says, as the last frame recorded found it: Time's
   /// pipeline being made or failed, Samples' map not drawn and why
   DisplayNote displayNote() const { return m_displayNote; }
-  /// Display › Time's newest reading, once: the breakdown of a frame's time by what its pixels met; none new
+  /// Display › Time's newest reading, once: the breakdown of the picture's time by what its pixels met (a
+  /// large one's over the frames that traced each band of it); none new
   std::optional<PixelTimeReading> takePixelTimes() { return std::exchange(m_pixelTimeReading, std::nullopt); }
   /// Writes the picture for an HDR display as `output` says from the next frame on; none: SDR alone
   void setHdrOutput(std::optional<HdrOutput> output);
@@ -363,8 +364,9 @@ private:
   bool                     m_timeFailed  = false;  ///< it came back with an error: asked for again, it is tried again
   DisplayNote              m_displayNote = DisplayNote::None;  ///< displayNote()'s, the last frame's
   PixelTimeSums            m_pixelTimeSums;                    ///< Time's sums, read back
-  float                    m_pixelTimeScale = 0.0f;            ///< from the newest reading (PathFrame::pixelTimeScale)
-  std::optional<PixelTimeReading> m_pixelTimeReading;          ///< the newest, until taken
+  PixelTimeSweep           m_pixelTimeSweep;           ///< its frames' readings, until they hold the whole picture
+  float                    m_pixelTimeScale = 0.0f;    ///< from the newest whole reading (PathFrame::pixelTimeScale)
+  std::optional<PixelTimeReading> m_pixelTimeReading;  ///< the newest whole one, until taken
   // HDR display output
   HdrPass                  m_hdr;
   std::optional<HdrOutput> m_hdrOutput;         ///< as setHdrOutput was given it

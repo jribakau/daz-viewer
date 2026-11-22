@@ -16,6 +16,7 @@
 #include <deque>
 #include <fstream>
 #include <mutex>
+#include <thread>
 
 using fv::session::Display;
 using fv::session::Session;
@@ -25,44 +26,61 @@ namespace {
 
 using namespace std::chrono_literals;
 
-// What the loader and the display hand back for the UI thread, run when the test says
+// What the loader and the display hand back for the UI thread, run when the test says, each with the
+// thread that handed it back
 class UiQueue {
 public:
   Session::ToUi poster() {
     return [this](std::function<void()> job) {
       std::lock_guard lock(m_mutex);
-      m_jobs.push_back(std::move(job));
+      m_jobs.push_back({std::this_thread::get_id(), std::move(job)});
       m_posted.notify_all();
     };
   }
   bool runNext(std::chrono::milliseconds timeout = 10s) {
+    return runFirst([](std::thread::id) { return true; }, timeout);
+  }
+  /// Runs the first job handed back by a thread `from` takes, the others left where they are
+  bool runFirst(const std::function<bool(std::thread::id)>& from, std::chrono::milliseconds timeout = 10s) {
     std::function<void()> job;
     {
       std::unique_lock lock(m_mutex);
-      if(!m_posted.wait_for(lock, timeout, [this] { return !m_jobs.empty(); }))
+      const auto       first = [&] { return std::ranges::find_if(m_jobs, [&](const Job& j) { return from(j.from); }); };
+      if(!m_posted.wait_for(lock, timeout, [&] { return first() != m_jobs.end(); }))
         return false;
-      job = std::move(m_jobs.front());
-      m_jobs.pop_front();
+      const auto at = first();
+      m_lastFrom    = at->from;
+      job           = std::move(at->run);
+      m_jobs.erase(at);
     }
     job();
     return true;
   }
+  /// The thread that handed back the job run last
+  std::thread::id lastFrom() const { return m_lastFrom; }
 
 private:
-  std::mutex                        m_mutex;
-  std::condition_variable           m_posted;
-  std::deque<std::function<void()>> m_jobs;
+  struct Job {
+    std::thread::id       from;
+    std::function<void()> run;
+  };
+  std::mutex              m_mutex;
+  std::condition_variable m_posted;
+  std::deque<Job>         m_jobs;
+  std::thread::id         m_lastFrom;
 };
 
-// The viewport, as the session sees it: the scenes it builds at once
+// The viewport, as the session sees it: the scenes it builds at once, and the picks asked of it
 struct FakeDisplay : Display {
   struct Asked {
     std::shared_ptr<const fv::scene::RenderScene> scene;
     std::function<void(Built)>                    done;
   };
-  std::vector<Asked> scenes;
-  void               setStage(const fv::scene::Stage&) override {}
-  void               setFraming(const fv::scene::Framing&) override {}
+  std::vector<Asked>                     scenes;
+  std::vector<std::function<void(Pick)>> picks;
+  void pick(glm::vec2, std::function<void(Pick)> done) override { picks.push_back(std::move(done)); }
+  void setStage(const fv::scene::Stage&) override {}
+  void setFraming(const fv::scene::Framing&) override {}
   void setScene(std::shared_ptr<const fv::scene::RenderScene> scene, const fv::scene::Bounds&, std::function<void(Built)> done) override {
     scenes.push_back({std::move(scene), std::move(done)});
   }
@@ -126,6 +144,13 @@ std::filesystem::path writeLibrary() {
   put("People/Poses/Shirt Remove.duf", R"({"asset_info": {"type": "preset_pose"}, "scene": {"animations": [
     {"url": "name://@selection/Shirt:?extra/studio_node_channels/channels/Visible/value", "keys": [[0, false]]},
     {"url": "name://Shirt#body_bs_LoosenNeck:?value", "keys": [[0, 0.5]]}]}})");
+  // the same over a second, the arm bending as the neck loosens; and an animation of the arm
+  put("People/Poses/Shirt Remove Over Time.duf", R"({"asset_info": {"type": "preset_pose"}, "scene": {"animations": [
+    {"url": "name://@selection/arm:?rotation/z/value", "keys": [[0, 0], [1, 30]]},
+    {"url": "name://@selection/Shirt:?extra/studio_node_channels/channels/Visible/value", "keys": [[0, false]]},
+    {"url": "name://Shirt#body_bs_LoosenNeck:?value", "keys": [[0, 0], [1, 0.5]]}]}})");
+  put("Animations/Wave.duf", R"({"asset_info": {"type": "preset_pose"}, "scene": {"animations": [
+    {"url": "name://@selection/arm:?rotation/z/value", "keys": [[0, 0], [1, 60], [2, 30]]}]}})");
   return library;
 }
 
@@ -184,6 +209,18 @@ std::vector<std::string> takeNotices(Session& session) {
   for(Session::Notice& notice : session.takeNotices())
     texts.push_back(std::move(notice.text));
   return texts;
+}
+
+// Runs what the session hands back but what thread `held` does, the display building each scene it is
+// asked for, until figure `id`'s wear has landed
+void landWear(Session& session, FakeDisplay& display, UiQueue& ui, uint32_t id, std::thread::id held) {
+  for(int jobs = 0; jobs < 200 && session.dressing(id); ++jobs) {
+    for(FakeDisplay::Asked& asked : display.scenes)
+      if(asked.done)
+        std::exchange(asked.done, nullptr)({.triangles = asked.scene->placedTriangleCount()});
+    ASSERT_TRUE(ui.runFirst([held](std::thread::id from) { return from != held; }));
+  }
+  ASSERT_FALSE(session.dressing(id));
 }
 }  // namespace
 
@@ -550,6 +587,163 @@ TEST(SessionWardrobe, AWearAfterAFilesPresetWasTakenOffDoesntBringItBack) {
   settle(session, display, ui);
   EXPECT_TRUE(session.takeErrors().empty());
   EXPECT_EQ(skinOf(), glm::vec3(1));
+}
+
+TEST(SessionWardrobe, AFilesAnimationReadAsSomethingGoesOnIsReadOntoTheFigureWearingIt) {
+  const std::filesystem::path library = writeLibrary();
+  const std::filesystem::path path    = folder() / "waving.fvscene";
+  {
+    FakeDisplay    display;
+    UiQueue        ui;
+    Session        session(display, ui.poster());
+    const uint32_t id = addFigure(session, display, ui, library);
+    session.applyPosePreset(id, "Animations/Wave.duf");
+    settle(session, display, ui);
+    ASSERT_TRUE(propOf(session, id).animation && propOf(session, id).animation->figure);
+    ASSERT_TRUE(session.save(path).empty());
+  }
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.setViewSize(800, 600);
+  session.open(path);
+  ASSERT_TRUE(ui.runNext());  // read on the loader: the figure, and its animation asked of the loader
+  const std::thread::id loader = ui.lastFrom();
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  const uint32_t id = session.document().scene->props[0].id;
+  ASSERT_TRUE(session.readingAnimation(id));
+  // a shirt put on lands before the animation's read does: the figure is another, of the same body
+  session.putOn(id, "People/Clothing/Shirt.duf");
+  landWear(session, display, ui, id, loader);
+  ASSERT_EQ(propOf(session, id).figure->items().size(), 1u);
+  EXPECT_FALSE(propOf(session, id).animation->figure->clip);
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  const fv::doc::Prop& prop = propOf(session, id);
+  ASSERT_TRUE(prop.animation && prop.animation->figure);
+  EXPECT_TRUE(prop.animation->figure->clip);
+  EXPECT_FALSE(session.readingAnimation(id));
+  // and the version from before the shirt too
+  session.undo();
+  settle(session, display, ui);
+  EXPECT_TRUE(propOf(session, id).figure->items().empty());
+  EXPECT_TRUE(propOf(session, id).animation->figure->clip);
+}
+
+TEST(SessionWardrobe, AnAnimationAndAPosePresetReadAsSomethingGoesOnGoOnTheFigureWearingIt) {
+  const std::filesystem::path library = writeLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.setViewSize(800, 600);
+  session.addDazAsset("People/Fig.duf", "character");
+  ASSERT_TRUE(ui.runNext());  // read on the loader
+  const std::thread::id loader = ui.lastFrom();
+  settle(session, display, ui);
+  const uint32_t id = session.document().scene->props[0].id;
+  // imported, then a shirt put on that lands first: it plays on the figure wearing the shirt
+  session.openAnimation(id, "Animations/Wave.duf");
+  session.putOn(id, "People/Clothing/Shirt.duf");
+  landWear(session, display, ui, id, loader);
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  ASSERT_TRUE(propOf(session, id).animation && propOf(session, id).animation->figure);
+  EXPECT_TRUE(propOf(session, id).animation->figure->clip);
+  EXPECT_EQ(propOf(session, id).figure->items().size(), 1u);
+  EXPECT_EQ(session.history().undoLabel(), "Put Wave on Fig");
+  // a pose preset over time, the jacket landing first: held, the shirt hidden, its neck loosened
+  session.applyPosePreset(id, "People/Poses/Shirt Remove Over Time.duf");
+  session.putOn(id, "People/Clothing/Jacket.duf");
+  landWear(session, display, ui, id, loader);
+  takeNotices(session);
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  const fv::doc::Prop& prop = propOf(session, id);
+  EXPECT_EQ(prop.figure->items().size(), 2u);
+  ASSERT_TRUE(prop.animation && prop.animation->figure && prop.animation->figure->clip);
+  EXPECT_EQ(prop.animation->figure->name, "Shirt Remove Over Time");
+  EXPECT_EQ(prop.hiddenItems, std::vector<std::string>{"w1"});
+  EXPECT_EQ(prop.shaping->dials.at("body_bs_LoosenNeck@w1"), 0.5f);
+}
+
+TEST(SessionWardrobe, APosePresetOverTimeHidesWhatItHidesAndSetsWhatItsWornItemsDialsAre) {
+  const std::filesystem::path library = writeLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  session.putOn(id, "People/Clothing/Shirt.duf");
+  settle(session, display, ui);
+  takeNotices(session);
+  // held at its end, as an animation of the figure, the shirt's visibility and its dial with it
+  session.applyPosePreset(id, "People/Poses/Shirt Remove Over Time.duf");
+  settle(session, display, ui);
+  EXPECT_TRUE(session.takeErrors().empty());
+  const fv::doc::Prop& held = propOf(session, id);
+  ASSERT_TRUE(held.animation && held.animation->figure && held.animation->figure->clip);
+  EXPECT_EQ(held.hiddenItems, std::vector<std::string>{"w1"});
+  EXPECT_EQ(held.shaping->dials.at("body_bs_LoosenNeck@w1"), 0.5f);
+  EXPECT_EQ(drawnMaterials(display), (std::vector<std::string>{"Skin"}));
+  const std::vector<std::string> notices = takeNotices(session);
+  ASSERT_EQ(notices.size(), 1u);
+  EXPECT_EQ(notices[0].find("skipped"), std::string::npos) << notices[0];
+  EXPECT_NE(notices[0].find("at its last frame"), std::string::npos) << notices[0];
+  // one step: undone, the shirt shows again
+  EXPECT_EQ(session.history().undoLabel(), "Put Shirt Remove Over Time on Fig");
+  session.undo();
+  settle(session, display, ui);
+  EXPECT_TRUE(propOf(session, id).hiddenItems.empty());
+  EXPECT_FALSE(propOf(session, id).shaping->dials.contains("body_bs_LoosenNeck@w1"));
+}
+
+TEST(SessionWardrobe, APickOfTheSceneDrawnBeforeATakeOffLandedIsOfTheSamePartNow) {
+  const std::filesystem::path library = writeLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  const uint32_t              id = addFigure(session, display, ui, library);
+  session.putOn(id, "People/Clothing/Shirt.duf");
+  settle(session, display, ui);
+  session.putOn(id, "People/Clothing/Jacket.duf");
+  settle(session, display, ui);
+  const auto* jacket = itemFrom(propOf(session, id), "Jacket");
+  ASSERT_TRUE(jacket && !jacket->parts.empty());
+  const uint32_t drawnPart = jacket->parts.front();
+  const uint32_t shirtPart = itemFrom(propOf(session, id), "Shirt")->parts.front();
+  // the shirt taken off: the document's parts numbered anew, the scene drawn still the one before it
+  session.takeOffItems(id, {"w1"});
+  for(int jobs = 0; jobs < 200 && session.dressing(id); ++jobs)
+    ASSERT_TRUE(ui.runNext());
+  ASSERT_FALSE(session.dressing(id));
+  const uint32_t nowPart = itemFrom(propOf(session, id), "Jacket")->parts.front();
+  ASSERT_NE(nowPart, drawnPart);
+  const auto pickPart = [&](uint32_t part) {
+    const uint32_t picks = session.pickCount();
+    display.picks.clear();
+    session.pickAt({0.5f, 0.5f});
+    ASSERT_EQ(display.picks.size(), 1u);
+    display.picks[0]({.hit = true, .prop = id, .part = part});
+    for(int jobs = 0; jobs < 20 && session.pickCount() == picks; ++jobs)
+      ASSERT_TRUE(ui.runNext());
+  };
+  // the jacket clicked as drawn: the jacket's part now; the body's stays the body's
+  pickPart(drawnPart);
+  EXPECT_EQ(session.selected(), id);
+  EXPECT_EQ(session.selectedPart(), std::optional(nowPart));
+  const fv::doc::Prop& now = propOf(session, id);
+  EXPECT_EQ(now.model->materials[now.model->parts[*session.selectedPart()].material].name, "Cloth");
+  pickPart(0);
+  EXPECT_EQ(session.selectedPart(), std::optional(0u));
+  // the shirt clicked as drawn: gone, the figure picked without a part
+  pickPart(shirtPart);
+  EXPECT_EQ(session.selected(), id);
+  EXPECT_FALSE(session.selectedPart());
+  // once the scene without it is drawn, a pick is of the parts as they are
+  settle(session, display, ui);
+  pickPart(nowPart);
+  EXPECT_EQ(session.selectedPart(), std::optional(nowPart));
 }
 
 // With FV_DAZ_LIBRARY naming a content folder: Leyla 9 with a hair put on, hidden, shown again by an undo,

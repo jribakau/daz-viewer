@@ -5,6 +5,7 @@
 #include "engine/io/scene_file.hpp"
 #include "engine/session/session_props.hpp"
 
+#include <glm/gtc/quaternion.hpp>
 #include <gtest/gtest.h>
 #include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
 
@@ -651,4 +652,67 @@ TEST(SessionProps, TheFramedAndAimedAtAreWhatDrawsAndWhatHoldsIt) {
   openAndDraw(session, display, ui, writeRig());
   const std::set<uint32_t> drawn = session.propsDrawn();
   EXPECT_EQ(drawn, (std::set<uint32_t>{idOf(session, "Rig"), idOf(session, "Tri")}));
+}
+
+TEST(SessionProps, AKeyedPropPutInAnotherOrGroupedOrLeftByItsParentKeepsWhereItsKeysStandIt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t rig = idOf(session, "Rig"), lamp = idOf(session, "Lamp");
+  // the rig keyed from 1 m along x to 3 m over a second; the lamp from above the world's middle to 2 m
+  // along x
+  const auto keyTo = [&](uint32_t id, glm::vec3 at) {
+    fv::scene::Transform placed = session.document().scene->find(id)->placement;
+    placed.translation          = at;
+    session.setPlacement(id, placed);
+  };
+  session.seek(0.0f);
+  session.setKey(rig);
+  session.setKey(lamp);
+  session.seek(1.0f);
+  keyTo(rig, glm::vec3(3, 0, 0));
+  keyTo(lamp, glm::vec3(2, 3, 0));
+  ASSERT_EQ(session.document().scene->find(lamp)->animation->keys.placement.size(), 2u);
+  const auto expectLamp = [&](const char* step) {
+    for(const auto& [time, world] :
+        {std::pair{0.0f, glm::vec3(0, 3, 0)}, std::pair{0.5f, glm::vec3(1, 3, 0)}, std::pair{1.0f, glm::vec3(2, 3, 0)}}) {
+      session.seek(time);
+      EXPECT_NEAR(glm::distance(worldPlace(session, lamp), world), 0.0f, 1e-4f) << step << " at " << time;
+    }
+  };
+  expectLamp("in the world");
+  // put in the rig, which moves, at a time that is neither key's
+  session.seek(0.25f);
+  session.setParent({lamp}, rig);
+  ASSERT_EQ(session.document().scene->find(lamp)->parent, rig);
+  expectLamp("in the rig");
+  // out to the world again; grouped, then ungrouped
+  session.setParent({lamp}, fv::doc::kNoParent);
+  expectLamp("out of the rig");
+  const uint32_t own = session.addGroup({lamp});
+  ASSERT_EQ(session.document().scene->find(lamp)->parent, own);
+  expectLamp("grouped");
+  session.ungroup(own);
+  ASSERT_EQ(session.document().scene->find(lamp)->parent, fv::doc::kNoParent);
+  expectLamp("ungrouped");
+  // into a group standing aside and turned, by way of the rig
+  const uint32_t       group = session.addGroup({});
+  fv::scene::Transform aside = session.document().scene->find(group)->placement;
+  aside.translation += glm::vec3(0.5f, 1, -2);
+  aside.setRotation(glm::angleAxis(0.7f, glm::vec3(0, 1, 0)));
+  session.setPlacement(group, aside);
+  session.setParent({lamp}, rig);
+  session.setParent({lamp}, group);
+  ASSERT_EQ(session.document().scene->find(lamp)->parent, group);
+  expectLamp("in a group aside");
+  // put in the rig that is then removed: in the world where its keys stood it
+  session.setParent({lamp}, rig);
+  session.removeProps({rig});
+  ASSERT_EQ(session.document().scene->find(lamp)->parent, fv::doc::kNoParent);
+  expectLamp("its rig removed");
+  // undone: back in the rig, its keys as they were there
+  session.undo();
+  ASSERT_EQ(session.document().scene->find(lamp)->parent, rig);
+  expectLamp("the removal undone");
 }

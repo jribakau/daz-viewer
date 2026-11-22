@@ -111,18 +111,24 @@ const BoneCurve* find(const std::vector<BoneCurve>& curves, std::string_view bon
 }
 }  // namespace
 
-TEST(DazPoseFile, ItsKeysComeInTimeOrderAHeldOneHoldsAndAnotherNodesIsCounted) {
+TEST(DazPoseFile, ItsKeysComeInTimeOrderAHeldOneHoldsAndAnotherNodesBoneIsCounted) {
   write("Animations/Wave.duf", R"({"asset_info": {"type": "preset_pose"}, "scene": {"animations": [
     {"url": "name://@selection/arm:?rotation/z/value", "keys": [[1, 90], [0, 0, ["constant"]], [2, 0]]},
     {"url": "name://@selection:?translation/y/value", "keys": [[0, 5]]},
     {"url": "name://@selection#Smile:?value", "keys": [[0, 0], [2, 1]]},
     {"url": "name://@selection/arm:?extra/studio_node_channels/channels/Visible/value", "keys": [[0, false]]},
-    {"url": "name://Hair#Longer:?value", "keys": [[0, 1]]}]}})");
+    {"url": "name://Hair#Longer:?value", "keys": [[0, 1]]},
+    {"url": "name://Hair/strand:?rotation/x/value", "keys": [[0, 5]]}]}})");
   AssetStore store(Library({library()}));
   const auto read = fv::daz::readPoseFile(store, "Animations/Wave.duf");
   ASSERT_TRUE(read) << read.error();
   EXPECT_TRUE(read->animated);
-  EXPECT_EQ(read->unread, 1u);  // the hair's dial; the visibility isn't a number's
+  EXPECT_EQ(read->unread, 1u);  // the hair's bone; the visibility isn't a number's
+  // the hair's dial, by its node's name
+  ASSERT_EQ(read->nodeDials.size(), 1u);
+  EXPECT_EQ(read->nodeDials[0].node, "Hair");
+  EXPECT_EQ(read->nodeDials[0].modifier, "Longer");
+  EXPECT_FLOAT_EQ(read->nodeDials[0].curve.at(0.0f), 1.0f);
   ASSERT_EQ(read->bones.size(), 2u);
   const fv::scene::Curve& arm = read->bones[0].curve;
   ASSERT_EQ(arm.keys.size(), 3u);

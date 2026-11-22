@@ -78,7 +78,8 @@ struct Redressed {
 /// figure's (".<k>" after it for the k-th past the first); their meshes skinned to its bones (the bones
 /// they bring of their own added to its rig), their materials as they came with the presets the
 /// figure's script puts on them (a brow's, a character's add-on's), their images decoded beside the
-/// rest but for those the figure holds already, a SubD garment subdivided as the figure's body is, a
+/// rest but for those the figure holds already (at the size the figure's were read at, its
+/// MaterialSource's, whatever `options` says), a SubD garment subdivided as the figure's body is, a
 /// strand hair drawn as ribbons; then fitted to its shape and pose (`wearer.values`) as a reshape fits
 /// what it wears, by their own copies of its dials where they have them. What the figure wore of the
 /// same garment (an item of the same node definitions) is taken off first, as the old app took it off.

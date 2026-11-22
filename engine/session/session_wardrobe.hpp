@@ -9,9 +9,11 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fv::daz {
+class EditableFigure;
 struct LoadedAsset;
 }  // namespace fv::daz
 
@@ -48,5 +50,20 @@ void moveMaterials(scene::MaterialChoices&                  choices,
                    std::span<const std::string>             before,
                    std::span<const std::string>             after,
                    std::span<const std::string>             takenOff);
+
+/// Part `part` of `drawn`'s model (a prop as a version the display draws has it: what a pick met) as
+/// the same part of `now`'s, the prop as the document has it: of a figure that wears other things since,
+/// the same place among the same item's parts, or among the body's; itself where its figure is the same
+/// @return none for a part of an item taken off since
+std::optional<uint32_t> samePart(const doc::Prop& drawn, const doc::Prop& now, uint32_t part);
+
+/// `hidden` (the keys of `figure`'s worn items it doesn't draw, Prop::hiddenItems) with each of `shown`
+/// (a pose preset's nodes it shows or hides, by name or label: a geograft's Apply and Remove) that is an
+/// item it wears shown or hidden, in order
+/// @param matched counts those it wears; none: not counted
+std::vector<std::string> itemsShown(const daz::EditableFigure&                    figure,
+                                    std::vector<std::string>                      hidden,
+                                    std::span<const std::pair<std::string, bool>> shown,
+                                    size_t*                                       matched = nullptr);
 
 }  // namespace fv::session::detail

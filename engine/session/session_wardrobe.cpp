@@ -208,6 +208,57 @@ void moveMaterials(scene::MaterialChoices&                  choices,
   std::erase_if(choices.colors, [&](const auto& color) { return std::ranges::contains(takenOff, color.first); });
 }
 
+std::optional<uint32_t> samePart(const doc::Prop& drawn, const doc::Prop& now, uint32_t part) {
+  if(drawn.figure == now.figure || !drawn.figure || !now.figure || !drawn.model || !now.model)
+    return part;
+  // an item's: the same place among the parts of the item of its key
+  for(const daz::EditableFigure::Item& item : drawn.figure->items())
+    if(const auto at = std::ranges::find(item.parts, part); at != item.parts.end()) {
+      const std::optional<uint32_t> there = now.figure->itemOf(item.key);
+      const size_t                  place = size_t(at - item.parts.begin());
+      if(!there || place >= now.figure->items()[*there].parts.size())
+        return std::nullopt;  // taken off
+      return now.figure->items()[*there].parts[place];
+    }
+  // the body's: the same place among the parts of no item
+  const auto bodyParts = [](const daz::EditableFigure& figure, size_t parts) {
+    std::vector<uint8_t> worn(parts, 0);
+    for(const daz::EditableFigure::Item& item : figure.items())
+      for(const uint32_t p : item.parts)
+        if(p < parts)
+          worn[p] = 1;
+    std::vector<uint32_t> out;
+    for(uint32_t p = 0; p < parts; ++p)
+      if(!worn[p])
+        out.push_back(p);
+    return out;
+  };
+  const std::vector<uint32_t> before = bodyParts(*drawn.figure, drawn.model->parts.size());
+  const std::vector<uint32_t> after  = bodyParts(*now.figure, now.model->parts.size());
+  const auto                  at     = std::ranges::find(before, part);
+  const size_t                place  = size_t(at - before.begin());
+  return at != before.end() && place < after.size() ? std::optional(after[place]) : std::nullopt;
+}
+
+std::vector<std::string> itemsShown(const daz::EditableFigure&                    figure,
+                                    std::vector<std::string>                      hidden,
+                                    std::span<const std::pair<std::string, bool>> shown,
+                                    size_t*                                       matched) {
+  for(const auto& [node, show] : shown) {
+    const auto item = std::ranges::find_if(figure.items(), [&](const daz::EditableFigure::Item& worn) {
+      return worn.node == node || worn.label == node;
+    });
+    if(item == figure.items().end())
+      continue;
+    std::erase(hidden, item->key);
+    if(!show)
+      hidden.push_back(item->key);
+    if(matched)
+      ++*matched;
+  }
+  return hidden;
+}
+
 }  // namespace detail
 
 void Session::putOn(uint32_t id, const std::string& file, std::string colour, std::vector<std::string> iray) {

@@ -14,6 +14,7 @@
 #include <deque>
 #include <fstream>
 #include <mutex>
+#include <thread>
 
 using fv::session::Display;
 using fv::session::Session;
@@ -355,4 +356,40 @@ TEST(SessionCameras, AViewsDragThroughACameraKeepsUpWithThePointer) {
   shot.session.undo();
   EXPECT_FALSE(shot.session.history().canUndo());  // the whole drag, one step
   EXPECT_LT(ms, 0.1);
+}
+
+TEST(SessionCameras, TheViewThroughAKeyedCameraAndAKeyedLampsMarkerFollowEveryFramePlayed) {
+  Shot           shot;
+  const uint32_t wide = shot.wide;
+  uint32_t       lamp = 0;
+  for(const fv::doc::Prop& prop : shot.session.document().scene->props)
+    if(prop.light)
+      lamp = prop.id;
+  ASSERT_NE(lamp, 0u);
+  // each keyed where it stands at 0, and 2 m along x at 1 s (auto-key)
+  shot.session.seek(0.0f);
+  shot.session.setKey(wide);
+  shot.session.setKey(lamp);
+  shot.session.seek(1.0f);
+  for(const uint32_t id : {wide, lamp}) {
+    fv::scene::Transform moved = shot.prop(id).placement;
+    moved.translation.x += 2.0f;
+    shot.session.setPlacement(id, moved);
+  }
+  ASSERT_EQ(shot.prop(wide).animation->keys.placement.size(), 2u);
+  shot.session.seek(0.0f);
+  shot.session.play();
+  // frames well inside the panels' tenth of a second: the view and the marker are where each frame has them
+  for(int frame = 0; frame < 4; ++frame) {
+    std::this_thread::sleep_for(15ms);
+    shot.session.tickAnimation();
+    ASSERT_TRUE(shot.session.playback().playing);
+    EXPECT_GT(shot.at(wide).x, 0.0f);
+    EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, shot.at(wide)), 0.0f, 1e-4f) << "frame " << frame;
+    ASSERT_FALSE(shot.display.markers.empty());
+    ASSERT_EQ(shot.display.markers.back().size(), 1u);  // the camera looked through has none
+    EXPECT_NEAR(glm::distance(glm::vec3(shot.display.markers.back()[0].toWorld[3]), shot.at(lamp)), 0.0f, 1e-4f)
+        << "frame " << frame;
+  }
+  shot.session.pause();
 }

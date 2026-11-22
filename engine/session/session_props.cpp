@@ -124,13 +124,35 @@ std::vector<uint32_t> outermost(const doc::Scene& scene, const std::vector<uint3
   return out;
 }
 
-// `prop` standing in `parent` (of `scene`) where it stands in the world
+// Where prop `id` (of `scene`) stands in the world at `time` (seconds): each prop it stands in, and it,
+// where its placement keys put it then, else where it stands; the world's own for none
+glm::mat4 worldAt(const doc::Scene& scene, uint32_t id, float time) {
+  glm::mat4        world(1.0f);
+  const doc::Prop* at = id == doc::kNoParent ? nullptr : scene.find(id);
+  // no chain of parents is longer than the props: one that is has looped
+  for(size_t depth = 0; at && depth <= scene.props.size(); ++depth) {
+    const bool keyed = at->animation && !at->animation->keys.placement.empty();
+    world            = (keyed ? doc::placementAt(at->animation->keys.placement, time) : at->placement).matrix() * world;
+    at               = at->parent == doc::kNoParent ? nullptr : scene.find(at->parent);
+  }
+  return world;
+}
+
+// `prop` standing in `parent` (of `scene`) where it stands in the world, now and at each of its placement
+// keys: each key, of where it stood in the parent it had, made where that put it in the world then
 void moveInto(const doc::Scene& scene, doc::Prop& prop, uint32_t parent) {
   const glm::mat4  world  = doc::toWorld(scene, prop);
   scene::Transform placed = transformOf(glm::inverse(worldOf(scene, parent)) * world);
   // a placement's angles as typed, where they still say its turn
   if(std::abs(glm::dot(placed.rotation, prop.placement.rotation)) >= 1.0f - kSameTurn && prop.parent == parent)
     placed.eulerDeg = prop.placement.eulerDeg;
+  if(prop.parent != parent && prop.animation && !prop.animation->keys.placement.empty()) {
+    doc::Animation animation = *prop.animation;
+    for(doc::PlacementKey& key : animation.keys.placement)
+      key.placement = transformOf(glm::inverse(worldAt(scene, parent, key.time)) * worldAt(scene, prop.parent, key.time)
+                                  * key.placement.matrix());
+    prop.animation = std::make_shared<const doc::Animation>(std::move(animation));
+  }
   prop.placement = placed;
   prop.parent    = parent;
 }
@@ -458,16 +480,12 @@ void Session::setParent(std::vector<uint32_t> ids, uint32_t parent) {
   }
   if(moving.empty())
     return;
-  // each where it stands in the world as the scene was: its new parent doesn't move (it isn't among
-  // them, and what it stands in keeps its place in the world)
+  // each where it stands in the world as the scene was, its keys too: its new parent doesn't move (it
+  // isn't among them, and what it stands in keeps its place in the world)
   auto scene = std::make_shared<doc::Scene>(before);
   for(doc::Prop& prop : scene->props)
-    if(std::ranges::contains(moving, prop.id)) {
-      const glm::mat4  world  = doc::toWorld(before, prop);
-      scene::Transform placed = transformOf(glm::inverse(worldOf(before, parent)) * world);
-      prop.placement          = placed;
-      prop.parent             = parent;
-    }
+    if(std::ranges::contains(moving, prop.id))
+      moveInto(before, prop, parent);
   const doc::Prop* into = before.find(parent);
   edit(std::move(scene), into ? std::format("Put {} in {}", namesOf(before, moving), into->name) :
                                 std::format("Take {} out to the world", namesOf(before, moving)));

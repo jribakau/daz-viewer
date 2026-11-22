@@ -3,7 +3,9 @@
 #include "engine/daz/wardrobe.hpp"
 
 #include "engine/daz/figure.hpp"
+#include "engine/daz/pose_clip.hpp"
 #include "engine/daz/restyle.hpp"
+#include "engine/io/image_write.hpp"
 
 #include <gtest/gtest.h>
 
@@ -316,6 +318,30 @@ TEST(DazWardrobe, AnItemsOwnDialsAreListedAndMoveIt) {
   EXPECT_EQ(off->figure->itemDials()[0].name, "Style@w2.1");
 }
 
+TEST(DazWardrobe, AnAnimationsDialsOfWhatTheFigureWearsAreTheItemsOwn) {
+  writeCharacter();
+  // the fringe's style by the figure's own url, the shirt's neck by its node's label, and a dial of
+  // something it doesn't wear
+  write("data/Sway.duf", R"({"asset_info": {"type": "preset_pose"}, "scene": {"animations": [
+    {"url": "name://@selection#Style:?value", "keys": [[0, 0], [1, 1]]},
+    {"url": "name://Test Shirt#body_bs_LoosenNeck:?value", "keys": [[0, 0], [1, 0.5]]},
+    {"url": "name://Scarf#Flutter:?value", "keys": [[0, 1]]}]}})");
+  AssetStore store(Library({library()}));
+  const auto loaded =
+      loadAsset(store, {.asset = "data/character.duf", .worn = {{.asset = "data/shirt.duf"}, {.asset = "data/hair.duf"}}});
+  ASSERT_TRUE(loaded) << loaded.error();
+  const auto read = fv::daz::readPoseFile(store, "data/Sway.duf");
+  ASSERT_TRUE(read) << read.error();
+  EXPECT_EQ(read->unread, 0u);
+  const fv::daz::FigureClip clip = fv::daz::clipOnFigure(store, *read, "data/Sway.duf", *loaded->figure);
+  ASSERT_EQ(clip.dials.size(), 2u);
+  EXPECT_EQ(clip.dials[0].first, "Style@w2.1");
+  EXPECT_EQ(clip.dials[1].first, "body_bs_LoosenNeck@w1");
+  EXPECT_FLOAT_EQ(clip.dialsAt(1.0f)[1].second, 0.5f);
+  EXPECT_EQ(clip.skipped, 1u);  // the scarf's
+  EXPECT_TRUE(clip.animated);
+}
+
 TEST(DazWardrobe, AnItemsColourIsAChoiceLaidOverItAsItCame) {
   writeCharacter();
   AssetStore store(Library({library()}));
@@ -425,6 +451,35 @@ TEST(DazWardrobe, AnItemTakenOffTakesTheImagesOnlyItReadWithIt) {
   ASSERT_NE(left, off->model.materials.end());
   EXPECT_EQ(left->baseColorTexture.image, std::optional<uint32_t>(0));
   EXPECT_TRUE(off->model.firstProblem().empty());
+}
+
+TEST(DazWardrobe, AnItemPutOnHasItsImagesAtTheSizeTheFiguresWereReadAt) {
+  writeCharacter();
+  // a shirt printed with a 32-pixel image
+  fv::io::Rgb8Image print{.width = 32, .height = 32};
+  print.pixels.assign(size_t(32) * 32 * 3, 200);
+  const auto encoded = fv::io::encodeImage(print, fv::io::ImageFileFormat::Png);
+  ASSERT_TRUE(encoded.ok()) << encoded.error;
+  std::filesystem::create_directories(library() / "Runtime/Textures");
+  ASSERT_TRUE(fv::io::writeImageFile(library() / "Runtime/Textures/print.png", encoded.bytes).empty());
+  write("data/printed shirt.duf", R"({"scene": {"nodes": [
+    {"id": "Shirt", "label": "Printed Shirt", "url": "/data/shirt/shirt.dsf#Shirt", "geometries": [{"id": "Shirt-1", "url": "/data/shirt/shirt.dsf#shirt"}]}],
+    "materials": [{"id": "Cloth", "geometry": "#Shirt-1", "groups": ["Cloth"],
+      "diffuse": {"channel": {"id": "diffuse", "name": "Diffuse Color", "value": [1, 1, 1], "image_file": "/Runtime/Textures/print.png"}}}]}})");
+  AssetStore store(Library({library()}));
+  // the figure read at 8 pixels or at the default: what it puts on is read at its size, whatever the
+  // wear's options say
+  for(const uint32_t size : {8u, 2048u}) {
+    const auto loaded = loadAsset(store, {.asset = "data/character.duf"}, {.maxTextureSize = size});
+    ASSERT_TRUE(loaded) << loaded.error();
+    EXPECT_EQ(loaded->materials->maxTextureSize(), size);
+    const auto put = fv::daz::wearItems(store, wearerOf(*loaded), std::vector<std::string>{"data/printed shirt.duf"},
+                                        {.maxTextureSize = 16});
+    ASSERT_TRUE(put) << put.error();
+    ASSERT_EQ(put->model.images.size(), 1u);
+    EXPECT_EQ(put->model.images[0]->width, std::min(size, 32u));
+    EXPECT_EQ(put->materials->maxTextureSize(), size);
+  }
 }
 
 TEST(DazWardrobe, AnItemsOwnBonesPoseGoesWithIt) {

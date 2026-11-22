@@ -29,8 +29,15 @@ struct BoneCurve {
 struct PoseFile {
   std::vector<BoneCurve>                            bones;  ///< its bones' channels, by what its urls name
   std::vector<std::pair<std::string, scene::Curve>> dials;  ///< by modifier id
-  size_t unread   = 0;      ///< channels of a url not read or of another node's (a worn item's dial)
-  bool   animated = false;  ///< a channel has keys at two times or more
+  /// A dial of another node's (a worn item's: a hair's style, "name://<node>#<modifier>:?value")
+  struct NodeDial {
+    std::string  node;      ///< the node's name or label, as the url names it
+    std::string  modifier;  ///< the dial's modifier id
+    scene::Curve curve;
+  };
+  std::vector<NodeDial> nodeDials;
+  size_t                unread   = 0;  ///< channels of a url not read, or of another node's but a dial's (its bones')
+  bool                  animated = false;  ///< a channel has keys at two times or more
 };
 
 /// Reads the pose preset at library path `file`: its channels of numbers (not a node's visibility)
@@ -38,7 +45,9 @@ struct PoseFile {
 std::expected<PoseFile, std::string> readPoseFile(AssetStore& store, const std::string& file);
 
 /// A pose preset's keys on a figure: its bones' channels the figure poses (by the bone's id), and its
-/// dials (by the name a scene file gives each), as the old app's loadPoseClip resolved them; a file made
+/// dials (by the name a scene file gives each; one the figure hasn't, the first worn item's own of that
+/// name: a hair's style; another node's, the dial of the worn item of that node's name or label), as the
+/// old app's loadPoseClip resolved them and applyPosePreset its worn items' dials; a file made
 /// for another Genesis retargeted from the skeleton of the figure it was made for (retarget.hpp)
 struct FigureClip {
   std::vector<BoneCurve>                            bones;  ///< the figure's bones' channels, each by the bone's id

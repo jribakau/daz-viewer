@@ -832,6 +832,16 @@ void WardrobePanel::set(std::vector<session::Session::MaterialValue> values, con
   m_message->setVisible(!error.empty());
 }
 
+void WardrobePanel::setLibraries(std::vector<std::filesystem::path> libraries) {
+  if(libraries == m_libraries)
+    return;
+  m_libraries = std::move(libraries);
+  ++m_librariesSet;
+  m_mapFiles.clear();  // each found again in these, as its row shows it
+  m_layout.clear();
+  refresh();
+}
+
 const WardrobePanel::MapFile* WardrobePanel::mapFile(const std::string& path) {
   if(const auto found = m_mapFiles.find(path); found != m_mapFiles.end())
     return &found->second;
@@ -839,7 +849,7 @@ const WardrobePanel::MapFile* WardrobePanel::mapFile(const std::string& path) {
   const std::string_view rel = std::string_view(path).substr(std::min(path.find_first_not_of("/\\"), path.size()));
   if(rel.empty() || rel.find(':') != std::string_view::npos || !m_mapsAsked.insert(path).second)
     return nullptr;
-  m_worker.post([this, path, rel = std::string(rel), roots = m_libraries] {
+  m_worker.post([this, path, rel = std::string(rel), roots = m_libraries, set = m_librariesSet] {
     MapFile found;
     for(const std::filesystem::path& root : roots) {
       const std::filesystem::path file = root / std::u8string(rel.begin(), rel.end());
@@ -853,9 +863,11 @@ const WardrobePanel::MapFile* WardrobePanel::mapFile(const std::string& path) {
     }
     QMetaObject::invokeMethod(
         this,
-        [this, path, found = std::move(found)]() mutable {
+        [this, path, found = std::move(found), set]() mutable {
           m_mapsAsked.erase(path);
-          m_mapFiles.insert_or_assign(path, std::move(found));
+          // found in the folders before Preferences changed them: looked for again as the rows show it
+          if(set == m_librariesSet)
+            m_mapFiles.insert_or_assign(path, std::move(found));
           for(const auto& show : m_refresh)
             show();
         },

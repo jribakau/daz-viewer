@@ -320,8 +320,9 @@ public:
   /// How DAZ assets are read (the app's Preferences)
   struct Loading {
     /// The widest a texture is kept, pixels (daz::LoadOptions::maxTextureSize): a larger one keeps its
-    /// levels from this size down. 2048: a figure's maps at a quarter of their 4096's memory, and a figure
-    /// filling a 1080p view shows no difference.
+    /// levels from this size down (what is put on a figure later, at the size the figure was read at).
+    /// 2048: a figure's maps at a quarter of their 4096's memory, and a figure filling a 1080p view shows
+    /// no difference.
     uint32_t maxTextureSize = 2048;
     /// How many times a SubD geometry (a figure, most clothes) is subdivided where the scene file doesn't
     /// say: in a document no scene file levels (an asset added to a new one, a file that doesn't name it).
@@ -812,7 +813,8 @@ private:
   /// so its DAZ animations are put at the time too; else each figure stays as its version poses it.
   void showAnimation(bool moved = false);
   /// What shows the document told it changed: at once, but at most ten times a second while the timeline
-  /// plays (a frame's figure reshaped, a frame shown)
+  /// plays (a frame's figure reshaped, a frame shown); the view through a camera and the markers follow
+  /// every frame all the same
   void documentShown();
   /// Puts `change`'s version (none: the same) in place of every version it changes, each once: the
   /// document's, the saved one and the history's, as for what is no undo step (a figure's DAZ animation
@@ -823,9 +825,9 @@ private:
   /// hidden one once shown), on the loader; one an open of another stopped is read again
   void readAnimations();
   /// Figure `id`'s DAZ animation `wanted` read as `clip` (none when it couldn't be: `problem` says why),
-  /// in a content folder of its own `library` (empty: the library's): into every version that has it
+  /// in a content folder of its own `library` (empty: the library's): into every version that has it,
+  /// whatever it wears there (a wear since it was asked for)
   void animationRead(uint32_t                                           id,
-                     const std::shared_ptr<const daz::EditableFigure>&  figure,
                      const std::shared_ptr<const doc::FigureAnimation>& wanted,
                      std::shared_ptr<const daz::FigureClip>             clip,
                      const std::filesystem::path&                       library,
@@ -833,27 +835,30 @@ private:
   /// `after`, an edit's version of `before`, with what the edit changed of a prop with keys keyed at the
   /// time shown (setAutoKey)
   std::shared_ptr<const doc::Scene> autoKeyed(const doc::Scene& before, std::shared_ptr<const doc::Scene> after) const;
-  /// A DAZ animation read for figure `id` (`figure` as it was asked for), named `name` from library path
-  /// `file` (in `library`, a content folder of its own; empty: the library's): its figure's animation, an
-  /// undo step, shown at its start playing, or held at its end (`play` false: a pose preset's)
-  void putAnimation(uint32_t                                   id,
-                    std::shared_ptr<const daz::EditableFigure> figure,
-                    std::string                                name,
-                    std::string                                file,
-                    std::filesystem::path                      library,
-                    std::shared_ptr<const daz::FigureClip>     clip,
-                    bool                                       play,
-                    uint64_t                                   asked);
+  /// A DAZ animation read for figure `id`, named `name` from library path `file` (in `library`, a content
+  /// folder of its own; empty: the library's): its figure's animation, an undo step, shown at its start
+  /// playing, or held at its end (`play` false: a pose preset's), the worn items of `shown` (a pose
+  /// preset's, by node) shown or hidden in the same step. It goes on whatever the figure wears now (a
+  /// wear landed since it was read).
+  void putAnimation(uint32_t                                      id,
+                    std::string                                   name,
+                    std::string                                   file,
+                    std::filesystem::path                         library,
+                    std::shared_ptr<const daz::FigureClip>        clip,
+                    bool                                          play,
+                    uint64_t                                      asked,
+                    std::span<const std::pair<std::string, bool>> shown = {});
   /// A pose preset read with its keys as `clip`: held as figure `id`'s animation when they run over time,
-  /// its last frame put on when it was made for another Genesis (retargeted)
+  /// its last frame put on when it was made for another Genesis (retargeted); with either, the worn
+  /// items of `shown` (by node) shown or hidden
   /// @return whether it was taken so, or is left to applyPreset
-  bool takePresetClip(uint32_t                                   id,
-                      std::shared_ptr<const daz::EditableFigure> figure,
-                      const std::string&                         name,
-                      const std::string&                         file,
-                      const std::filesystem::path&               library,
-                      std::shared_ptr<const daz::FigureClip>     clip,
-                      uint64_t                                   asked);
+  bool takePresetClip(uint32_t                                         id,
+                      const std::string&                               name,
+                      const std::string&                               file,
+                      const std::filesystem::path&                     library,
+                      std::shared_ptr<const daz::FigureClip>           clip,
+                      uint64_t                                         asked,
+                      const std::vector<std::pair<std::string, bool>>& shown);
   /// An opened document's timeline, as its file (none for a glTF) keeps it, shown, each figure as the file
   /// poses it (its DAZ animation's own time); its figures' DAZ animations are read once their figures are
   /// (readAnimations)
@@ -912,6 +917,7 @@ private:
   uint32_t                              m_picks = 0;            // pickCount's
   std::shared_ptr<const doc::Scene>     m_drawing;              // the version on its way to the display, until drawn
   std::shared_ptr<const doc::Scene>     m_sent;                 // the version last sent to the display, drawn or failed
+  std::shared_ptr<const doc::Scene>     m_onGpu;                // the version the display draws, which a pick meets
   std::chrono::steady_clock::time_point m_versionSince;         // when the document's version was made
   // how often the document went to a version not edited from the one before (an undo, a redo, an
   // open): a draw or a reshape asked for before one isn't on the way to the document's version

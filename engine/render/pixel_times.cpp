@@ -9,6 +9,7 @@
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace fv::render {
 
@@ -42,6 +43,41 @@ PixelTimeReading readPixelTimes(std::span<const uint32_t> sums) {
     out.taken.push_back(slot);
   }
   return out;
+}
+
+void PixelTimeReading::add(const PixelTimeReading& other) {
+  std::vector<Slot> both;
+  both.reserve(taken.size() + other.taken.size());
+  // both in slot order: merged, a slot of both summed
+  size_t a = 0, b = 0;
+  while(a < taken.size() || b < other.taken.size()) {
+    if(b == other.taken.size() || (a < taken.size() && taken[a].slot < other.taken[b].slot))
+      both.push_back(taken[a++]);
+    else if(a == taken.size() || other.taken[b].slot < taken[a].slot)
+      both.push_back(other.taken[b++]);
+    else {
+      both.push_back({.slot    = taken[a].slot,
+                      .ticks   = taken[a].ticks + other.taken[b].ticks,
+                      .samples = taken[a].samples + other.taken[b].samples});
+      ++a, ++b;
+    }
+  }
+  taken = std::move(both);
+  ticks += other.ticks;
+  samples += other.samples;
+  dispatches += other.dispatches;
+}
+
+std::optional<PixelTimeReading> PixelTimeSweep::add(const PixelTimeReading& reading, uint32_t bands) {
+  bands = std::max(bands, 1u);
+  if(bands != m_bands) {
+    m_sum   = {};  // of a picture of another size
+    m_bands = bands;
+  }
+  m_sum.add(reading);
+  if(m_sum.dispatches < bands)
+    return std::nullopt;
+  return std::exchange(m_sum, {});
 }
 
 std::vector<PixelTimeShare> PixelTimeReading::shares(size_t top) const {
@@ -103,16 +139,18 @@ VkDeviceAddress PixelTimeSums::begin(VkCommandBuffer cmd) {
     vkCmdFillBuffer(cmd, entry.buffer.buffer, 0, kSumsBytes, 0);
     nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    entry.signal = kNotSubmitted;
-    m_recording  = int(i);
+    entry.signal     = kNotSubmitted;
+    entry.dispatches = 0;
+    m_recording      = int(i);
     return entry.buffer.address;
   }
   return 0;
 }
 
-void PixelTimeSums::end(VkCommandBuffer cmd) {
+void PixelTimeSums::end(VkCommandBuffer cmd, uint32_t dispatches) {
   if(m_recording < 0)
     return;
+  m_ring[size_t(m_recording)].dispatches = dispatches;
   nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
 }
@@ -124,26 +162,23 @@ void PixelTimeSums::submitted(uint64_t signal) {
 }
 
 std::optional<PixelTimeReading> PixelTimeSums::poll(uint64_t completed) {
-  // the newest done, and every one done freed
-  int newest = -1;
-  for(size_t i = 0; i < m_ring.size(); ++i) {
-    const Entry& entry = m_ring[i];
+  // every one done, summed (a large picture's frames each sum other bands of it), and freed
+  std::optional<PixelTimeReading> reading;
+  for(Entry& entry : m_ring) {
     if(entry.signal == kFree || entry.signal == kNotSubmitted || entry.signal > completed)
       continue;
-    if(newest < 0 || entry.signal > m_ring[size_t(newest)].signal)
-      newest = int(i);
+    entry.signal = kFree;
+    vmaInvalidateAllocation(*m_alloc, entry.buffer.allocation, 0, VK_WHOLE_SIZE);
+    const auto* sums = reinterpret_cast<const uint32_t*>(entry.buffer.mapping);
+    if(!sums)
+      continue;
+    PixelTimeReading frame = readPixelTimes(std::span(sums, size_t(kSumsBytes / sizeof(uint32_t))));
+    frame.dispatches       = entry.dispatches;
+    if(!reading)
+      reading = std::move(frame);
+    else
+      reading->add(frame);
   }
-  if(newest < 0)
-    return std::nullopt;
-  Entry& entry = m_ring[size_t(newest)];
-  vmaInvalidateAllocation(*m_alloc, entry.buffer.allocation, 0, VK_WHOLE_SIZE);
-  const auto*                     sums = reinterpret_cast<const uint32_t*>(entry.buffer.mapping);
-  std::optional<PixelTimeReading> reading;
-  if(sums)
-    reading = readPixelTimes(std::span(sums, size_t(kSumsBytes / sizeof(uint32_t))));
-  for(Entry& done : m_ring)
-    if(done.signal != kFree && done.signal != kNotSubmitted && done.signal <= completed)
-      done.signal = kFree;
   return reading;
 }
 

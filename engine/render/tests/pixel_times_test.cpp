@@ -61,3 +61,59 @@ TEST(PixelTimes, TheBreakdownListsTheDearestFirstAndSumsTheRest) {
   EXPECT_EQ(reading.shares(10).back().kind, PixelTimeKind::Rest);
   EXPECT_EQ(reading.shares(10).size(), 5u);
 }
+
+TEST(PixelTimes, ReadingsAddSlotBySlot) {
+  std::vector<uint32_t> first, second;
+  put(first, io::kPixelTimeSky, 100, 10);
+  put(first, io::kPixelTimeProp + 1, 300, 30);
+  put(second, io::kPixelTimeGround, 50, 5);
+  put(second, io::kPixelTimeProp + 1, 100, 10);
+  PixelTimeReading sum  = readPixelTimes(first);
+  sum.dispatches        = 2;
+  PixelTimeReading more = readPixelTimes(second);
+  more.dispatches       = 1;
+  sum.add(more);
+  ASSERT_EQ(sum.taken.size(), 3u);  // in slot order, the prop's summed
+  EXPECT_EQ(sum.taken[0].slot, io::kPixelTimeSky);
+  EXPECT_EQ(sum.taken[1].slot, io::kPixelTimeGround);
+  EXPECT_EQ(sum.taken[2].slot, io::kPixelTimeProp + 1);
+  EXPECT_EQ(sum.taken[2].samples, 40u);
+  EXPECT_EQ(sum.taken[2].ticks, 400u << io::kPixelTimeUnitShift);
+  EXPECT_EQ(sum.samples, 55u);
+  EXPECT_EQ(sum.ticks, 550u << io::kPixelTimeUnitShift);
+  EXPECT_EQ(sum.dispatches, 3u);
+}
+
+// A large picture traced a band of rows a dispatch: its colours are against the whole picture's average,
+// not a band's, nor the breakdown one band's
+TEST(PixelTimes, ALargePicturesBandsAreSummedUntilTheyHoldTheWholePicture) {
+  // three bands: the sky's cheap, the figure's dear
+  const auto band = [](uint32_t slot, uint64_t units, uint32_t samples, uint32_t dispatches) {
+    std::vector<uint32_t> sums;
+    put(sums, slot, units, samples);
+    PixelTimeReading reading = readPixelTimes(sums);
+    reading.dispatches       = dispatches;
+    return reading;
+  };
+  PixelTimeSweep sweep;
+  EXPECT_FALSE(sweep.add(band(io::kPixelTimeSky, 100, 100, 1), 3));
+  EXPECT_FALSE(sweep.add(band(io::kPixelTimeProp + 1, 1000, 100, 1), 3));
+  const std::optional<PixelTimeReading> whole = sweep.add(band(io::kPixelTimeGround, 400, 100, 1), 3);
+  ASSERT_TRUE(whole);
+  EXPECT_EQ(whole->samples, 300u);
+  EXPECT_EQ(whole->taken.size(), 3u);
+  EXPECT_FLOAT_EQ(whole->scale(), float(300.0 / double(1500u << io::kPixelTimeUnitShift)));
+  // a frame that traces more than the bands left gives the whole at once; then it starts over
+  EXPECT_FALSE(sweep.add(band(io::kPixelTimeSky, 100, 100, 2), 3));
+  EXPECT_TRUE(sweep.add(band(io::kPixelTimeSky, 100, 100, 2), 3));
+  EXPECT_FALSE(sweep.add(band(io::kPixelTimeSky, 100, 100, 1), 3));
+  // another size: what was summed of the one before is dropped
+  EXPECT_FALSE(sweep.add(band(io::kPixelTimeSky, 100, 100, 1), 2));
+  const std::optional<PixelTimeReading> other = sweep.add(band(io::kPixelTimeSky, 100, 100, 1), 2);
+  ASSERT_TRUE(other);
+  EXPECT_EQ(other->samples, 200u);
+  // a picture traced whole: every frame's reading as it comes
+  const std::optional<PixelTimeReading> frame = sweep.add(band(io::kPixelTimeSky, 100, 100, 1), 1);
+  ASSERT_TRUE(frame);
+  EXPECT_EQ(frame->samples, 100u);
+}

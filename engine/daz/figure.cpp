@@ -1844,8 +1844,12 @@ std::expected<Redressed, std::string> wearItems(AssetStore&                  sto
   uint32_t filesRead = 1;
   for(const Surface& surface : source.base())
     filesRead = std::max(filesRead, surface.item + 1);
+  // subdivided as the figure's body is, its images kept at the size the figure's are (the images it
+  // holds, and those a restyle decodes for it, are of that size)
   LoadOptions wearing = options;
   wearing.subdivision = figure.subdivision();
+  if(source.maxTextureSize() > 0)
+    wearing.maxTextureSize = source.maxTextureSize();
   Builder builder(store, wearing);
   builder.wearOn(figure, *wearer.model, filesRead);
   std::vector<std::string> files;

@@ -9,6 +9,7 @@
 #include "engine/io/scene_animation.hpp"
 #include "engine/io/scene_file.hpp"
 #include "engine/session/session.hpp"
+#include "engine/session/session_wardrobe.hpp"
 
 #include <nvutils/logger.hpp>
 
@@ -270,8 +271,13 @@ void Session::animationChanged() {
 
 void Session::documentShown() {
   const auto now = Clock::now();
-  if(m_playback.playing && now - m_toldPlaying < kPlayingRefresh)
+  if(m_playback.playing && now - m_toldPlaying < kPlayingRefresh) {
+    // what is drawn of it keeps up with each frame: the view through a camera that moves, the markers
+    // of the cameras and lights that do; the panels read it ten times a second
+    followViewCamera();
+    updateMarkers();
     return;
+  }
   m_toldPlaying = now;
   documentChanged();
 }
@@ -593,7 +599,7 @@ void Session::openAnimation(uint32_t id, const std::string& file, const std::fil
     if(read)
       clip = std::make_shared<const daz::FigureClip>(daz::clipOnFigure(*store, *read, file, *figure));
     core::throwIfStopped(stop);
-    toUiUnlessStopped(stop, [this, id, figure, name, file, library, clip, asked, error = read ? std::string() : read.error()] {
+    toUiUnlessStopped(stop, [this, id, name, file, library, clip, asked, error = read ? std::string() : read.error()] {
       --m_importsUnderWay;
       updateLoading();
       if(!clip) {
@@ -601,24 +607,27 @@ void Session::openAnimation(uint32_t id, const std::string& file, const std::fil
         m_errors.push_back(error);
         return;
       }
-      putAnimation(id, figure, name, file, library, clip, true, asked);
+      putAnimation(id, name, file, library, clip, true, asked);
     });
   });
 }
 
-void Session::putAnimation(uint32_t                                   id,
-                           std::shared_ptr<const daz::EditableFigure> figure,
-                           std::string                                name,
-                           std::string                                file,
-                           std::filesystem::path                      library,
-                           std::shared_ptr<const daz::FigureClip>     clip,
-                           bool                                       play,
-                           uint64_t                                   asked) {
+void Session::putAnimation(uint32_t                                      id,
+                           std::string                                   name,
+                           std::string                                   file,
+                           std::filesystem::path                         library,
+                           std::shared_ptr<const daz::FigureClip>        clip,
+                           bool                                          play,
+                           uint64_t                                      asked,
+                           std::span<const std::pair<std::string, bool>> shown) {
+  // on the figure the prop has now: one a wear or a take-off gave it since is of the same body, whose
+  // bones and dials the clip names as they were (a DAZ animation plays on through a wear so)
   const doc::Prop* prop = m_doc.scene->find(id);
-  if(!prop || prop->figure != figure || !prop->shaping) {
+  if(!prop || !prop->figure || !prop->shaping) {
     m_errors.push_back(std::format("{}: its figure has left the scene", name));
     return;
   }
+  const daz::EditableFigure& figure = *prop->figure;
   if(clip->bones.empty() && clip->dials.empty()) {
     std::string said = std::format("{}: nothing in this animation matches {}.", name, prop->name);
     m_notices.push_back({.about = Notice::About::Animation, .text = said});
@@ -639,13 +648,14 @@ void Session::putAnimation(uint32_t                                   id,
   // Rest pose and taking it off put back
   auto values = std::make_shared<daz::ShapeValues>(*prop->shaping);
   if(prop->animation && prop->animation->figure)
-    putBack(*values, *figure, *prop->animation->figure);
-  recordBefore(*animation, *values, *figure, *clip);
-  putClipAt(*values, *figure, *clip, animation->time);
+    putBack(*values, figure, *prop->animation->figure);
+  recordBefore(*animation, *values, figure, *clip);
+  putClipAt(*values, figure, *clip, animation->time);
   doc::Prop next = *prop;
   next.animation = withFigure(prop->animation ? *prop->animation : doc::Animation{}, std::move(animation));
   if(!(*values == *prop->shaping))
     next.shaping = std::move(values);
+  next.hiddenItems = detail::itemsShown(figure, prop->hiddenItems, shown);  // a geograft's Apply or Remove
   // the figure alone: the timeline, and what else it moves, stay where they stand (each figure's DAZ
   // animation has its own time, as the old app's), so the edit keys nothing of another prop
   editLanded(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, prop->name), asked, ownStep);
@@ -681,35 +691,38 @@ void Session::putAnimation(uint32_t                                   id,
   animationChanged();
 }
 
-bool Session::takePresetClip(uint32_t                                   id,
-                             std::shared_ptr<const daz::EditableFigure> figure,
-                             const std::string&                         name,
-                             const std::string&                         file,
-                             const std::filesystem::path&               library,
-                             std::shared_ptr<const daz::FigureClip>     clip,
-                             uint64_t                                   asked) {
+bool Session::takePresetClip(uint32_t                                         id,
+                             const std::string&                               name,
+                             const std::string&                               file,
+                             const std::filesystem::path&                     library,
+                             std::shared_ptr<const daz::FigureClip>           clip,
+                             uint64_t                                         asked,
+                             const std::vector<std::pair<std::string, bool>>& shown) {
   if(!clip)
     return false;
   // its keys run over time: held as the figure's animation, at its end, which is the pose the file sets
   if(clip->animated) {
-    putAnimation(id, std::move(figure), name, file, library, std::move(clip), false, asked);
+    putAnimation(id, name, file, library, std::move(clip), false, asked, shown);
     return true;
   }
-  // a still pose made for another Genesis: its last frame, retargeted, and not held
+  // a still pose made for another Genesis: its last frame, retargeted, and not held; on the figure the
+  // prop has now, as putAnimation puts it
   const doc::Prop* prop = m_doc.scene->find(id);
-  if(!prop || prop->figure != figure || !prop->shaping)
+  if(!prop || !prop->figure || !prop->shaping)
     return false;
   auto values = std::make_shared<daz::ShapeValues>(*prop->shaping);
-  putClipAt(*values, *figure, *clip, clip->duration);
+  putClipAt(*values, *prop->figure, *clip, clip->duration);
+  std::vector<std::string> hidden = detail::itemsShown(*prop->figure, prop->hiddenItems, shown);
   std::string said = std::format("Applied {} to {}, fitted from the {} it was made for", name, prop->name, clip->madeFor);
   if(clip->skipped > 0)
     said += std::format(". {} of its controls aren't on this figure and were skipped.", clip->skipped);
   LOGI("Session: %s\n", said.c_str());
   m_notices.push_back({.about = Notice::About::PosePreset, .text = std::move(said)});
-  if(*values == *prop->shaping)
+  if(*values == *prop->shaping && hidden == prop->hiddenItems)
     return true;
-  doc::Prop next = *prop;
-  next.shaping   = std::move(values);
+  doc::Prop next   = *prop;
+  next.shaping     = std::move(values);
+  next.hiddenItems = std::move(hidden);
   editLanded(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, prop->name), asked, ownStep);
   return true;
 }
@@ -828,15 +841,13 @@ void Session::readAnimations() {
         problem = std::format("{}'s animation {}: {}", who, wanted->name, e.what());
       }
       core::throwIfStopped(stop);
-      toUiUnlessStopped(stop, [this, id, figure, wanted, clip, library, problem] {
-        animationRead(id, figure, wanted, clip, library, problem);
-      });
+      toUiUnlessStopped(stop,
+                        [this, id, wanted, clip, library, problem] { animationRead(id, wanted, clip, library, problem); });
     });
   }
 }
 
 void Session::animationRead(uint32_t                                           id,
-                            const std::shared_ptr<const daz::EditableFigure>&  figure,
                             const std::shared_ptr<const doc::FigureAnimation>& wanted,
                             std::shared_ptr<const daz::FigureClip>             clip,
                             const std::filesystem::path&                       library,
@@ -861,13 +872,15 @@ void Session::animationRead(uint32_t                                           i
   read->time     = std::clamp(wanted->time, 0.0f, clip->duration);
   if(!library.empty())
     read->library = library;
-  if(const doc::Prop* prop = m_doc.scene->find(id); prop && prop->figure == figure && prop->shaping)
-    recordBefore(*read, *prop->shaping, *figure, *clip);
+  // on the figure the prop has now: a wear or a take-off since it was asked for gives it another of the
+  // same body, whose bones and dials the clip names as they were
+  if(const doc::Prop* prop = m_doc.scene->find(id); prop && prop->figure && prop->shaping)
+    recordBefore(*read, *prop->shaping, *prop->figure, *clip);
   // into every version that has it, the one saved too: what the file opened as, saved as it is
   const std::shared_ptr<const doc::FigureAnimation> made = read;
   const bool changed = patchEvery([&](const std::shared_ptr<const doc::Scene>& version) -> std::shared_ptr<const doc::Scene> {
     const doc::Prop* prop = version->find(id);
-    if(!prop || prop->figure != figure || !prop->animation || prop->animation->figure != wanted)
+    if(!prop || !prop->figure || !prop->animation || prop->animation->figure != wanted)
       return nullptr;
     doc::Prop next = *prop;
     next.animation = withFigure(*prop->animation, made);

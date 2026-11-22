@@ -448,8 +448,12 @@ void Session::pickAt(glm::vec2 at) {
       if(met && m_posing && pickBone(pick))
         return;
       ++m_picks;
-      const bool again = (met ? pick.prop : 0) == m_selected && (met ? std::optional(pick.part) : std::nullopt) == m_selectedPart;
-      select(met ? pick.prop : 0, met ? std::optional(pick.node) : std::nullopt, met ? std::optional(pick.part) : std::nullopt);
+      // a part of the scene drawn, which a wear landed since may have numbered otherwise: the same now
+      std::optional<uint32_t> part = met ? std::optional(pick.part) : std::nullopt;
+      if(const doc::Prop* drawn = met && m_onGpu ? m_onGpu->find(pick.prop) : nullptr)
+        part = detail::samePart(*drawn, *m_doc.scene->find(pick.prop), pick.part);
+      const bool again = (met ? pick.prop : 0) == m_selected && part == m_selectedPart;
+      select(met ? pick.prop : 0, met ? std::optional(pick.node) : std::nullopt, part);
       if(again)
         documentChanged();  // what was selected, met again: what shows it looks again
     });
@@ -567,6 +571,7 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
           std::format("{}: {}. The scene shown was let go to make room for it: the stage is empty", name, built.error));
       m_info  = {.loadingName = m_info.loadingName, .loading = m_info.loading, .importMs = m_info.importMs};
       m_drawn = emptyStage();
+      m_onGpu.reset();
     }
     pause();      // playing, the next frame would fail as this one did
     drawScene();  // a version made since may fare better
@@ -592,6 +597,7 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
   m_info.drawnMs   = drawnMs;
   ++m_info.drawn;
   m_drawn = bounds.empty() ? emptyStage() : bounds;  // a scene of nothing drawn frames as none
+  m_onGpu = version;
   // an opened scene is framed once it is drawn, not a version from before it, nor each edit after
   if(version == m_doc.scene && std::exchange(m_frameOnDraw, false))
     frameScene();
@@ -1191,11 +1197,10 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
     // a pose's keys over time, or made for another Genesis: what goes on of it is read as keys (animation)
     std::shared_ptr<const daz::FigureClip> clip = pose && preset ? detail::presetClip(*store, file, *figure) : nullptr;
     core::throwIfStopped(stop);
-    toUiUnlessStopped(stop, [this, id, name, file, library, readFor = figure, clip, kind, about, asked,
-                             preset = std::move(preset)]() mutable {
+    toUiUnlessStopped(stop, [this, id, name, file, library, clip, kind, about, asked, preset = std::move(preset)]() mutable {
       --m_importsUnderWay;
       updateLoading();
-      if(takePresetClip(id, readFor, name, file, library, clip, asked))
+      if(takePresetClip(id, name, file, library, clip, asked, preset ? preset->shown : decltype(preset->shown){}))
         return;
       const doc::Prop* prop = m_doc.scene->find(id);
       if(!preset || !prop || !prop->figure || !prop->shaping) {
@@ -1253,14 +1258,7 @@ void Session::applyPreset(uint32_t id, const std::string& file, bool pose, const
           else
             setDial(out, dial, nodeDial.value);
         }
-        for(const auto& [node, shown] : preset->shown)
-          if(const auto item = itemNamed(node)) {
-            const std::string& key = figure->items()[*item].key;
-            std::erase(out.hidden, key);
-            if(!shown)
-              out.hidden.push_back(key);
-            ++out.matched;
-          }
+        out.hidden                   = detail::itemsShown(*figure, std::move(out.hidden), preset->shown, &out.matched);
         const daz::PoseApplied posed = daz::applyPose(*out.values, figure->poseRig(), preset->pose);
         out.matched += posed.applied;
         out.missed += posed.skipped;
