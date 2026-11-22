@@ -52,11 +52,19 @@ SettleTables settleTables(const scene::RenderScene& scene, std::span<const size_
                         .normals   = uint32_t(normalOffset[settling.vertices]),
                         .pieces    = strands.pieces,
                         .first     = pointBase});
-    for(size_t i = 0; i < strands.strandCount(); ++i)
+    // and the share of them drawn while it moves
+    const auto  strandBase = uint32_t(out.strands.size());
+    const float share      = liveShare(strands);
+    const auto  liveFirst  = uint32_t(out.live.size());
+    for(size_t i = 0; i < strands.strandCount(); ++i) {
       out.strands.push_back({.first  = pointBase + strands.start[i],
                              .count  = strands.start[i + 1] - strands.start[i],
                              .set    = setIndex,
                              .middle = uint32_t(strands.points.size() + strands.start[i] - i)});
+      if(scene::lodPlace(i) < share)
+        out.live.push_back(strandBase + uint32_t(i));
+    }
+    out.setLive.push_back({.first = liveFirst, .count = uint32_t(out.live.size()) - liveFirst, .share = share});
     for(size_t c = 0; c < strands.points.size(); ++c) {
       out.pointCage.push_back(cageBase + strands.points[c]);
       out.halfWidth.push_back(strands.halfWidth[c]);
@@ -65,6 +73,34 @@ SettleTables settleTables(const scene::RenderScene& scene, std::span<const size_
     out.drawnVertices += strands.drawnCount();
   }
   return out;
+}
+
+float liveShare(const scene::Strands& strands) {
+  // two triangles a piece of a segment (Strands::appendTriangles)
+  const size_t triangles = strands.segmentCount() * 2 * strands.pieces;
+  if(triangles <= kLiveTriangles)
+    return 1.0f;
+  return std::max(float(double(kLiveTriangles) / double(triangles)), kLeastLiveShare);
+}
+
+uint32_t liveTriangles(const scene::Strands& strands, std::span<const uint32_t> indices, float share) {
+  const size_t count = indices.size() / 3;
+  size_t       at    = 0;
+  while(at < count) {
+    // a strand's triangles start at its root's first edge vertex (2 c of point c: appendTriangles)
+    const uint32_t vertex = indices[at * 3];
+    if(vertex % 2 != 0)
+      break;
+    const auto root = std::ranges::lower_bound(strands.start, vertex / 2);
+    if(root == strands.start.end() || *root != vertex / 2 || root + 1 == strands.start.end())
+      break;
+    const auto   strand = size_t(root - strands.start.begin());
+    const size_t its    = size_t(root[1] - root[0] - 1) * 2 * strands.pieces;
+    if(scene::lodPlace(strand) >= share || at + its > count)
+      break;
+    at += its;
+  }
+  return uint32_t(at);
 }
 
 }  // namespace fv::render

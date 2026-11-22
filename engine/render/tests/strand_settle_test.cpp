@@ -143,7 +143,7 @@ TEST(StrandSettle, ItsRibbonsAreDrawnAsTheCpuDrawsThem) {
   std::vector<float> positions(tables.drawnVertices * 3), normals(tables.drawnVertices * 3);
   for(const shaderio::GpuRibbonStrand& strand : tables.strands)
     shaderio::expandRibbon(strand, tables.sets[strand.set], tables.cage.data(), tables.pointCage.data(),
-                           tables.halfWidth.data(), tables.shift.data(), positions.data(), normals.data());
+                           tables.halfWidth.data(), tables.shift.data(), positions.data(), normals.data(), 1.0f);
   for(size_t v = 0; v < tables.drawnVertices; ++v)
     for(int k = 0; k < 3; ++k) {
       EXPECT_NEAR(positions[v * 3 + k], scene.vertices[0].positions[v][k], 1e-6f) << "vertex " << v;
@@ -234,4 +234,82 @@ TEST(StrandSettle, ALongFineStrandStaysWholeLevelOrHanging) {
     else
       EXPECT_GT(after.back().y, drawn.back().y - 0.06f);  // its waves kept
   }
+}
+
+TEST(StrandSettle, ItsLiveHairIsAShareOfItsStrandsAtTheHeadOfItsTriangles) {
+  // 200 strands of three points side by side, each a guide, their segments in two pieces
+  constexpr uint32_t     kStrands = 200;
+  auto                   strands  = std::make_shared<Strands>();
+  std::vector<glm::vec3> cage;
+  strands->start = {0};
+  for(uint32_t i = 0; i < kStrands; ++i) {
+    for(uint32_t c = 0; c < 3; ++c) {
+      strands->points.push_back(uint32_t(cage.size()));
+      strands->along.push_back(float(c) / 2.0f);
+      strands->halfWidth.push_back(0.001f);
+      cage.emplace_back(0.01f * float(i), 1.6f - 0.02f * float(c), 0.0f);
+    }
+    strands->start.push_back(uint32_t(strands->points.size()));
+  }
+  strands->dynamics = {Strands::Dynamics{}};
+  strands->dynamicsOf.assign(kStrands, 0);
+  // a part's triangles as the DAZ import appends them: its strands in the order of their level of detail
+  std::vector<size_t> order(kStrands);
+  for(size_t i = 0; i < kStrands; ++i)
+    order[i] = i;
+  fv::scene::sortByLod(order);
+  std::vector<uint32_t> sorted, unsorted;
+  for(const size_t i : order)
+    strands->appendTriangles(i, sorted);
+  for(size_t i = 0; i < kStrands; ++i)
+    strands->appendTriangles(i, unsorted);
+  constexpr uint32_t kStrandTriangles = 2 * 2 * 2;  // two segments, two pieces each, two triangles a piece
+
+  // a quarter of it: the strands below a quarter, whose triangles lead
+  uint32_t below = 0;
+  for(size_t i = 0; i < kStrands; ++i)
+    below += fv::scene::lodPlace(i) < 0.25f ? 1 : 0;
+  ASSERT_GT(below, 0u);
+  ASSERT_LT(below, kStrands);
+  EXPECT_EQ(fv::render::liveTriangles(*strands, sorted, 0.25f), below * kStrandTriangles);
+  for(uint32_t t = 0; t < below * kStrandTriangles; ++t) {
+    // its strand, by its first vertex: a point's edge (three points a strand), or a segment's middle (two)
+    const uint32_t drawn  = sorted[t * 3] / 2;
+    const uint32_t strand = drawn < 3 * kStrands ? drawn / 3 : (drawn - 3 * kStrands) / 2;
+    EXPECT_LT(fv::scene::lodPlace(strand), 0.25f) << "triangle " << t;
+  }
+  // all of it is every triangle; triangles in the strands' own order give only what leads them
+  EXPECT_EQ(fv::render::liveTriangles(*strands, sorted, 1.0f), kStrands * kStrandTriangles);
+  uint32_t leading = 0;
+  while(leading < kStrands && fv::scene::lodPlace(leading) < 0.25f)
+    ++leading;
+  EXPECT_EQ(fv::render::liveTriangles(*strands, unsorted, 0.25f), leading * kStrandTriangles);
+  // triangles that aren't a strand's whole are none of it
+  EXPECT_EQ(fv::render::liveTriangles(*strands, std::vector<uint32_t>{1, 2, 3}, 1.0f), 0u);
+
+  // a hair this small is drawn whole while it moves: every strand is live
+  EXPECT_EQ(fv::render::liveShare(*strands), 1.0f);
+  const SettleTables tables = settleTables(sceneOf(strands, cage), std::vector<size_t>{0}, std::vector<size_t>{0});
+  ASSERT_EQ(tables.setLive.size(), 1u);
+  EXPECT_EQ(tables.setLive[0].count, kStrands);
+  EXPECT_EQ(tables.live.size(), size_t(kStrands));
+  // one of more triangles than a frame draws is a share of them, as many as it draws
+  Strands large;
+  large.points.assign(4 * fv::render::kLiveTriangles, 0);
+  large.start       = {0, uint32_t(large.points.size())};
+  const float share = fv::render::liveShare(large);
+  EXPECT_NEAR(share * float(large.segmentCount() * 2 * large.pieces), float(fv::render::kLiveTriangles), 4.0f);
+
+  // drawn wider, a ribbon's edges stand that much further apart about the same middle
+  std::vector<float> narrow(tables.drawnVertices * 3), wide(tables.drawnVertices * 3), normals(tables.drawnVertices * 3);
+  const shaderio::GpuRibbonStrand& strand = tables.strands[0];
+  shaderio::expandRibbon(strand, tables.sets[strand.set], tables.cage.data(), tables.pointCage.data(),
+                         tables.halfWidth.data(), tables.shift.data(), narrow.data(), normals.data(), 1.0f);
+  shaderio::expandRibbon(strand, tables.sets[strand.set], tables.cage.data(), tables.pointCage.data(),
+                         tables.halfWidth.data(), tables.shift.data(), wide.data(), normals.data(), 8.0f);
+  const auto vertex = [](const std::vector<float>& from, size_t v) {
+    return glm::vec3(from[v * 3], from[v * 3 + 1], from[v * 3 + 2]);
+  };
+  EXPECT_NEAR(glm::distance(vertex(wide, 0), vertex(wide, 1)), 8.0f * glm::distance(vertex(narrow, 0), vertex(narrow, 1)), 1e-6f);
+  EXPECT_NEAR(glm::distance((vertex(wide, 0) + vertex(wide, 1)) * 0.5f, (vertex(narrow, 0) + vertex(narrow, 1)) * 0.5f), 0.0f, 1e-6f);
 }

@@ -56,6 +56,9 @@ constexpr VkBuildAccelerationStructureFlagsKHR kRefittableBuildFlags =
 // The settled hair's BLASes, built again where they are once settled, then compacted
 constexpr VkBuildAccelerationStructureFlagsKHR kSettleBuildFlags =
     VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+// A settling set's live BLAS, built anew every frame its hair moves over the share of its strands drawn
+// then: quick to build, as it is traced a frame only
+constexpr VkBuildAccelerationStructureFlagsKHR kLiveBuildFlags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
 // The BLAS bytes, as built, of a batch of the compacted BLASes: built together, then copied into their
 // compacted size and freed before the next batch is built. The build holds this much (and one BLAS
 // more) past what the BLASes keep, and a submission's GPU time stays short of a driver timeout; smaller
@@ -165,7 +168,7 @@ VkImageCreateInfo imageInfoOf(const scene::Image& image) {
 
 // The settling strands' tables: their buffers, in this order, and the bytes of each (a table of none
 // still takes a few: Vulkan refuses a buffer of no size)
-constexpr size_t                  kSettleTables    = 14;
+constexpr size_t                  kSettleTables    = 15;
 constexpr size_t                  kLeastTableBytes = 4;
 std::array<size_t, kSettleTables> settleTableBytes(const SettleTables& settle) {
   const size_t points = settle.position.size() * sizeof(glm::vec4), cage = settle.cage.size() * sizeof(glm::vec4);
@@ -182,7 +185,8 @@ std::array<size_t, kSettleTables> settleTableBytes(const SettleTables& settle) {
                                              settle.sets.size() * sizeof(shaderio::GpuRibbonSet),
                                              settle.pointCage.size() * sizeof(uint32_t),
                                              settle.halfWidth.size() * sizeof(float),
-                                             settle.shift.size() * sizeof(glm::vec2)};
+                                             settle.shift.size() * sizeof(glm::vec2),
+                                             settle.live.size() * sizeof(uint32_t)};
   for(size_t& b : bytes)
     b = std::max(b, kLeastTableBytes);
   return bytes;
@@ -494,16 +498,18 @@ struct GpuScene::Settle {
   ~Settle() {
     if(!alloc)
       return;
-    for(SetBlas& blas : blases)
+    for(SetBlas& blas : blases) {
       alloc->destroyAcceleration(blas.accel);
+      alloc->destroyAcceleration(blas.liveAccel);
+    }
     for(nvvk::Buffer* buffer : tables())
       alloc->destroyBuffer(*buffer);
     if(queries)
       vkDestroyQueryPool(device, queries, nullptr);
   }
   std::array<nvvk::Buffer*, kSettleTables> tables() {
-    return {&chains, &dynamics, &position,      &previous,   &initial,   &rest,      &cageOf,
-            &cage,   &restCage, &ribbonStrands, &ribbonSets, &pointCage, &halfWidth, &shift};
+    return {&chains,   &dynamics,      &position,   &previous,  &initial,   &rest,  &cageOf, &cage,
+            &restCage, &ribbonStrands, &ribbonSets, &pointCage, &halfWidth, &shift, &live};
   }
   /// A settling set's BLAS, built again where it is once settled, and its build
   struct SetBlas {
@@ -511,6 +517,11 @@ struct GpuScene::Settle {
     nvvk::AccelerationStructureBuildData build{.asType = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR};
     VkDeviceSize                         builtSize = 0;      // as built: what a build into it needs
     bool                                 compacted = false;  // smaller than that: a build goes into another
+    // its live hair's: over the head of each part's triangles (render::liveTriangles), built again every
+    // frame the hair moves; none where its share has no triangles
+    nvvk::AccelerationStructure          liveAccel;
+    nvvk::AccelerationStructureBuildData liveBuild{.asType = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR};
+    bool                                 hasLive = false;
   };
 
   nvvk::ResourceAllocator* alloc  = nullptr;
@@ -521,7 +532,8 @@ struct GpuScene::Settle {
   std::vector<std::shared_ptr<const scene::Strands>> strands;
   std::vector<std::vector<GpuScene::Blas::Part>>     contents;
   nvvk::Buffer chains, dynamics, position, previous, initial, rest, cageOf, cage, restCage, ribbonStrands, ribbonSets,
-      pointCage, halfWidth, shift;
+      pointCage, halfWidth, shift, live;
+  std::vector<SettleTables::Live>            setLive;  // each set's live strands, of `live`, and their share of it
   uint32_t                                   chainCount = 0;
   std::vector<std::pair<uint32_t, uint32_t>> setStrands;        // each set's first strand and how many
   std::vector<SetBlas>                       blases;            // one a set
@@ -533,6 +545,8 @@ struct GpuScene::Settle {
   // ribbons as styled rather than as it settled (drawnStyled)
   bool built       = false;
   bool drawnStyled = true;
+  // the render thread's: the TLAS's rows stand on the sets' live BLASes (its hair is moving), not their own
+  bool drawnLive = false;
   // the render thread's word, which the build thread reads: settled (or put back) as far as it goes; its
   // BLASes compacted (a build into them needs others of their full size); their bytes
   std::atomic<bool>     settled{false};
@@ -542,7 +556,7 @@ struct GpuScene::Settle {
   void countBlases() {
     uint64_t bytes = 0;
     for(const SetBlas& blas : blases)
-      bytes += blas.accel.buffer.bufferSize;
+      bytes += blas.accel.buffer.bufferSize + blas.liveAccel.buffer.bufferSize;
     blasBytes = bytes;
   }
 };
@@ -1128,9 +1142,12 @@ std::string GpuScene::plan(const Device&                   device,
             .list     = pending.listOf[p],
             .opaque   = stopsEveryRay(scene.materials[scene.parts[p].material], scene, slots)};
   };
-  const auto buildOf = [&](const std::vector<uint32_t>& parts, VkBuildAccelerationStructureFlagsKHR flags) {
+  // `counts`: each part's triangles built over, from its first (a live hair's share); none: all of them
+  const auto buildOf = [&](const std::vector<uint32_t>& parts, VkBuildAccelerationStructureFlagsKHR flags,
+                           const std::vector<uint32_t>* counts = nullptr) {
     nvvk::AccelerationStructureBuildData build{.asType = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR};
-    for(const uint32_t p : parts) {
+    for(size_t g = 0; g < parts.size(); ++g) {
+      const uint32_t   p    = parts[g];
       const Blas::Part part = partOf(p);
       // a part a ray may go through gives the ray queries its hits to test (path_trace.slang's alpha
       // tests), each once: a test drawn twice would keep it twice as often
@@ -1146,7 +1163,7 @@ std::string GpuScene::plan(const Device&                   device,
           .maxVertex    = part.geometry->vertexCount - 1,
           .indexType    = VK_INDEX_TYPE_UINT32,
       };
-      build.addGeometry(geometry, {.primitiveCount = uint32_t(scene.parts[p].triangleCount())});
+      build.addGeometry(geometry, {.primitiveCount = counts ? (*counts)[g] : uint32_t(scene.parts[p].triangleCount())});
     }
     const VkAccelerationStructureBuildSizesInfoKHR sizes = build.finalizeGeometry(dev, flags);
     return std::pair(std::move(build), sizes);
@@ -1206,6 +1223,7 @@ std::string GpuScene::plan(const Device&                   device,
           first += count;
         }
         m_settle->blases.resize(scene.settling.size());
+        m_settle->setLive = tables.setLive;
         pending.settleParts.resize(scene.settling.size());
         pending.newSettle = true;
         pending.settle    = std::move(tables);
@@ -1226,6 +1244,19 @@ std::string GpuScene::plan(const Device&                   device,
         pending.settleParts[settleOf[b]] = layout.blases[b].parts;
         m_settle->scratchSize            = std::max(m_settle->scratchSize, sizes.buildScratchSize);
         need.blases += sizes.accelerationStructureSize;
+        // its live hair's, over the head of each part's triangles: the share of its strands drawn as it moves
+        const SettleTables::Live& live    = m_settle->setLive[size_t(settleOf[b])];
+        const scene::Strands&     strands = *scene.settling[size_t(settleOf[b])].strands;
+        std::vector<uint32_t>     counts;
+        for(const uint32_t p : layout.blases[b].parts)
+          counts.push_back(live.count > 0 ? liveTriangles(strands, scene.parts[p].indices.items(), live.share) : 0);
+        if(std::ranges::any_of(counts, [](uint32_t count) { return count > 0; })) {
+          auto [liveBuild, liveSizes] = buildOf(layout.blases[b].parts, kLiveBuildFlags, &counts);
+          blas.liveBuild              = std::move(liveBuild);
+          blas.hasLive                = true;
+          m_settle->scratchSize       = std::max(m_settle->scratchSize, liveSizes.buildScratchSize);
+          need.blases += liveSizes.accelerationStructureSize;
+        }
       }
 
   // The BLASes: each layout BLAS's content its parts' triangles, as a ray stops at them or not. The version
@@ -1500,6 +1531,11 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
       addressesOf(blas.build, pending.settleParts[s]);
       if(r = alloc.createAcceleration(blas.accel, blas.build.makeCreateInfo()); r != VK_SUCCESS)
         return fail("a BLAS doesn't fit in GPU memory", r);
+      if(blas.hasLive) {
+        addressesOf(blas.liveBuild, pending.settleParts[s]);
+        if(r = alloc.createAcceleration(blas.liveAccel, blas.liveBuild.makeCreateInfo()); r != VK_SUCCESS)
+          return fail("a BLAS doesn't fit in GPU memory", r);
+      }
     }
     m_settle->countBlases();
     const VkQueryPoolCreateInfo queryInfo{.sType      = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
@@ -1671,6 +1707,8 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
     uploads.push_back({m_settle->pointCage.buffer, 0, bytesOf(settle.pointCage)});
     uploads.push_back({m_settle->halfWidth.buffer, 0, bytesOf(settle.halfWidth)});
     uploads.push_back({m_settle->shift.buffer, 0, bytesOf(settle.shift)});
+    if(!settle.live.empty())
+      uploads.push_back({m_settle->live.buffer, 0, bytesOf(settle.live)});
   }
   uploads.push_back({m_parts.buffer, 0, bytesOf(parts)});
   uploads.push_back({m_materials.buffer, 0, bytesOf(pending.materials)});
@@ -1857,7 +1895,10 @@ void GpuScene::built(double buildMs) {
 }
 
 VkDeviceAddress GpuScene::settleBlasAddress(uint32_t set) const {
-  return m_settle->built ? m_settle->blases[set].accel.address : 0;  // an instance of none is inactive
+  const Settle::SetBlas& blas = m_settle->blases[set];
+  if(m_settle->drawnLive && blas.hasLive)
+    return blas.liveAccel.address;                  // its hair is moving: the share of it drawn this frame
+  return m_settle->built ? blas.accel.address : 0;  // an instance of none is inactive
 }
 
 void GpuScene::writeInstances() {
@@ -1948,8 +1989,62 @@ shaderio::RibbonPush GpuScene::ribbonPush(uint32_t set) const {
           .shift       = m_settle->shift.address,
           .positions   = geometry.positions(),
           .normals     = geometry.normals(),
+          .live        = m_settle->live.address,
           .strandCount = m_settle->setStrands[set].second,
-          .firstStrand = m_settle->setStrands[set].first};
+          .firstStrand = m_settle->setStrands[set].first,
+          .widen       = 1.0f,
+          .byLive      = 0};
+}
+
+bool GpuScene::settlesLive() const {
+  return m_settle && std::ranges::any_of(m_settle->blases, [](const Settle::SetBlas& blas) { return blas.hasLive; });
+}
+
+bool GpuScene::drawnLive() const {
+  return m_settle && m_settle->drawnLive;
+}
+
+shaderio::RibbonPush GpuScene::liveRibbonPush(uint32_t set) const {
+  shaderio::RibbonPush      push = ribbonPush(set);
+  const SettleTables::Live& live = m_settle->setLive[set];
+  // a set with no live BLAS draws none: its own stays as it was drawn last
+  push.strandCount = m_settle->blases[set].hasLive ? live.count : 0;
+  push.firstStrand = live.first;
+  push.widen       = 1.0f / live.share;  // as wide as the strands each stands for
+  push.byLive      = 1;
+  return push;
+}
+
+bool GpuScene::ensureSettleScratch() {
+  if(m_settleScratch.buffer)
+    return true;
+  nvvk::Buffer scratch;
+  if(m_alloc->createBuffer(scratch, m_settle->scratchSize, kScratchUsage, VMA_MEMORY_USAGE_AUTO, {}, m_scratchAlignment) != VK_SUCCESS)
+    return false;
+  setSettleScratch(scratch);
+  return true;
+}
+
+void GpuScene::recordLiveBuild(VkCommandBuffer cmd) {
+  if(!m_settle || !m_alloc || !settlesLive())
+    return;
+  if(!ensureSettleScratch()) {
+    LOGE("GPU scene: the settle's scratch memory doesn't fit in GPU memory: the hair is drawn as it was\n");
+    return;
+  }
+  // the live ribbons as written, for the builds to read; the last frame's reads of the structures done
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
+                VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR
+                    | VK_ACCESS_2_SHADER_READ_BIT);
+  for(Settle::SetBlas& blas : m_settle->blases)
+    if(blas.hasLive) {
+      blas.liveBuild.cmdBuildAccelerationStructure(cmd, blas.liveAccel.accel, m_settleScratch.address);
+      buildToBuildBarrier(cmd);  // they share the scratch
+    }
+  m_settle->drawnLive = true;
+  recordTlasBuild(cmd);
 }
 
 void GpuScene::recordSettleReset(VkCommandBuffer cmd) {
@@ -1977,13 +2072,9 @@ void GpuScene::recordSettleBuild(VkCommandBuffer cmd) {
     m_replaced->alloc = m_alloc;
   }
   // its builds' scratch, let go once it last settled: made again here (Settle dForce hair turned on again)
-  if(!m_settleScratch.buffer) {
-    nvvk::Buffer scratch;
-    if(m_alloc->createBuffer(scratch, m_settle->scratchSize, kScratchUsage, VMA_MEMORY_USAGE_AUTO, {}, m_scratchAlignment) != VK_SUCCESS) {
-      LOGE("GPU scene: the settle's scratch memory doesn't fit in GPU memory: the hair is drawn as it was\n");
-      return;
-    }
-    setSettleScratch(scratch);
+  if(!ensureSettleScratch()) {
+    LOGE("GPU scene: the settle's scratch memory doesn't fit in GPU memory: the hair is drawn as it was\n");
+    return;
   }
   // the ribbons as written, for the builds to read; the last frame's reads of the structures done
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -2007,7 +2098,8 @@ void GpuScene::recordSettleBuild(VkCommandBuffer cmd) {
   }
   m_settle->compacted = std::ranges::any_of(m_settle->blases, [](const Settle::SetBlas& blas) { return blas.compacted; });
   m_settle->countBlases();
-  m_settle->built = true;
+  m_settle->built     = true;
+  m_settle->drawnLive = false;  // the hair whole again: the TLAS's rows back on the sets' own BLASes
   recordTlasBuild(cmd);
   // what each would compact to, asked once the builds are done; read back by compactSettled
   memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,

@@ -128,6 +128,11 @@ constexpr float kLeastWireExposure = 1e-6f;
 // fell, its BLASes refitted each frame, 7TEST's frames took ten times the settle's own GPU time.
 constexpr double   kSettleSeconds     = 4.0;
 constexpr uint32_t kSettleStepsAFrame = 64;
+// Hair drawn as it settles (RenderSettings::liveHair) takes the steps of the time since the last frame, so
+// it falls at the pace it would: this many at most, a fifteenth of a second's; a slower frame's hair falls
+// slower than it would rather than take the frame longer still. And the gap a first frame is taken to have.
+constexpr uint32_t kLiveStepsAFrame = 16;
+constexpr double   kLiveFirstGap    = 1.0 / 60.0;
 // How long after a scene that settles its hair anew is drawn its settle starts, unless another comes
 // first: a drag's edits come faster (a dial's, a bone's, a figure moved), and each would settle its hair
 // again, the next edit's build waiting for the GPU behind a second of the settle's frames (7TEST's two
@@ -577,8 +582,12 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
     m_viewAspect = float(extent.width) / float(extent.height);
   // the gap since the last frame, which the still's samples a frame are paced by
   const auto began = std::chrono::steady_clock::now();
-  if(m_lastFrameBegan != std::chrono::steady_clock::time_point{})
-    m_pace.frameBegan(std::chrono::duration<double, std::milli>(began - m_lastFrameBegan).count());
+  m_frameGap       = kLiveFirstGap;
+  if(m_lastFrameBegan != std::chrono::steady_clock::time_point{}) {
+    const double gapMs = std::chrono::duration<double, std::milli>(began - m_lastFrameBegan).count();
+    m_pace.frameBegan(gapMs);
+    m_frameGap = gapMs / 1000.0;
+  }
   m_lastFrameBegan = began;
   if(m_settings.keepDrawing && !m_stillOnly)
     lightChanged(false);  // as though the view moved this frame: the moving view's frames, to time them
@@ -760,7 +769,7 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
   ++m_settleFrames;
   const float ground = m_stage.surroundings.ground.mode != scene::Ground::Mode::Off ? m_sceneBounds.min.y : shaderio::kNoGround;
   if(!on) {
-    m_strandSettle.record(cmd, *m_scene, 0, 0.0f, ground, true, true);
+    m_strandSettle.record(cmd, *m_scene, 0, 0.0f, ground, true, StrandSettlePass::Draw::Full);
     m_settleDone = true;
     m_scene->setSettled(true);
     m_scene->setDrawnStyled(true);
@@ -769,14 +778,22 @@ void Renderer::recordSettle(VkCommandBuffer cmd) {
     return;
   }
   // this frame's steps, its ground the stage's, from as drawn on the first (a scene just built is);
-  // drawn on the last, its BLASes built anew
+  // drawn on the last, its BLASes built anew. Drawn as it settles (its live hair), a frame takes the steps
+  // of the time since the last and draws a share of its strands each frame until then.
+  const bool   live = m_settings.liveHair && m_scene->settlesLive();
   const double left = kSettleSeconds - m_settledSeconds;
-  const auto steps = uint32_t(std::clamp(std::ceil(left / double(shaderio::kSettleStep)), 1.0, double(kSettleStepsAFrame)));
+  const double paced = std::clamp(std::round(m_frameGap / double(shaderio::kSettleStep)), 1.0, double(kLiveStepsAFrame));
+  const auto steps =
+      uint32_t(std::clamp(std::ceil(left / double(shaderio::kSettleStep)), 1.0, live ? paced : double(kSettleStepsAFrame)));
   m_settledSeconds += double(steps) * double(shaderio::kSettleStep);
   m_settleDone = m_settledSeconds >= kSettleSeconds - kSettleEndSlack;
   if(fresh)
     m_scene->setSettled(false);  // the next scene built on it makes room for its builds
-  m_strandSettle.record(cmd, *m_scene, steps, shaderio::kSettleStep, ground, fresh, m_settleDone);
+  using Draw      = StrandSettlePass::Draw;
+  const Draw draw = m_settleDone ? Draw::Full : live ? Draw::Live : Draw::None;
+  m_strandSettle.record(cmd, *m_scene, steps, shaderio::kSettleStep, ground, fresh, draw);
+  if(draw == Draw::Live)
+    m_scene->setDrawnStyled(false);  // its vertices hold the live hair's ribbons now, not the styled ones
   // the view as drawn is about to change: the moving view's frames, not samples of a still it drops
   lightChanged(false);
   if(m_settleDone) {
@@ -793,7 +810,7 @@ void Renderer::putBackHair(VkCommandBuffer cmd) {
   const bool anew = !m_settleDone && m_settledSeconds == 0.0;
   if(m_scene->settleBuilt() && !(anew && !m_scene->drawnStyled()))
     return;
-  m_strandSettle.record(cmd, *m_scene, 0, 0.0f, shaderio::kNoGround, true, true);
+  m_strandSettle.record(cmd, *m_scene, 0, 0.0f, shaderio::kNoGround, true, StrandSettlePass::Draw::Full);
   m_scene->setDrawnStyled(true);
   lightChanged(false);  // as the settle's last frame draws it
 }

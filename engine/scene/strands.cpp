@@ -20,7 +20,26 @@ double biasOf(double t, double b) {
 double gainOf(double t, double g) {
   return t < kEvenBlend ? biasOf(2.0 * t, 1.0 - g) / 2.0 : 1.0 - biasOf(2.0 - 2.0 * t, 1.0 - g) / 2.0;
 }
+
+// lodPlace's hash (SplitMix64's finalizer: Steele, Lea and Flood 2014), and the bits of it a place
+// is made of: as many as a float holds exactly, so no place rounds up to 1
+constexpr uint64_t kLodIncrement = 0x9E3779B97F4A7C15ull;
+constexpr uint64_t kLodMixA      = 0xBF58476D1CE4E5B9ull;
+constexpr uint64_t kLodMixB      = 0x94D049BB133111EBull;
+constexpr int      kLodBits      = 24;
 }  // namespace
+
+float lodPlace(size_t strand) {
+  uint64_t x = (uint64_t(strand) + 1) * kLodIncrement;
+  x          = (x ^ (x >> 30)) * kLodMixA;
+  x          = (x ^ (x >> 27)) * kLodMixB;
+  x ^= x >> 31;
+  return float(x >> (64 - kLodBits)) / float(uint64_t(1) << kLodBits);
+}
+
+void sortByLod(std::vector<size_t>& strands) {
+  std::ranges::stable_sort(strands, {}, [](size_t strand) { return lodPlace(strand); });
+}
 
 float biasGain(float t, float bias, float gain) {
   return float(gainOf(biasOf(std::clamp(double(t), 0.0, 1.0), bias), gain));

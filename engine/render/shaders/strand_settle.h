@@ -159,8 +159,13 @@ struct RibbonPush {
   FV_SETTLE_ADDRESS(float)
   positions;                         ///< the set's vertex set's, three floats a vertex (GpuRibbonSet::positions in it)
   FV_SETTLE_ADDRESS(float) normals;  ///< and its normals, three floats a vertex
-  uint32_t strandCount;              ///< the strands this dispatch draws: one set's
-  uint32_t firstStrand;              ///< the first of them, of `strands`
+  /// the strands drawn while the hair moves (a share of each set's, its live hair): each its place in
+  /// `strands`, one set's after another's; read where `byLive` is set
+  FV_SETTLE_ADDRESS(uint32_t) live;
+  uint32_t strandCount;  ///< the strands this dispatch draws: one set's, or its live share
+  uint32_t firstStrand;  ///< the first of them, of `strands`; of `live` where byLive is set
+  float    widen;        ///< their widths' scale: 1 for the hair whole, more for a share drawn for it all
+  uint32_t byLive;       ///< 1: it draws `live`'s strands (from firstStrand of them on), not `strands`' own
 };
 
 /// What a strand point met on its way from its parent: where it is kept (its collision offset off the
@@ -345,7 +350,8 @@ inline void ribbonPlace(float* positions, float* normals, uint32_t position, uin
 }
 
 /// Draws a strand's ribbon over the cage as it stands, as scene::expandStrands draws it: each point's
-/// edges and normal, then each segment's middle where its set draws segments in two pieces
+/// edges and normal, then each segment's middle where its set draws segments in two pieces; its widths
+/// times `widen` (1: as expandStrands draws it)
 inline void expandRibbon(GpuRibbonStrand          strand,
                          GpuRibbonSet             set,
                          FV_SETTLE_READ float4*   cage,
@@ -353,7 +359,8 @@ inline void expandRibbon(GpuRibbonStrand          strand,
                          FV_SETTLE_READ float*    halfWidth,
                          FV_SETTLE_READ float2*   shift,
                          float*                   positions,
-                         float*                   normals) {
+                         float*                   normals,
+                         float                    widen) {
   const float3 centre = float3(set.centre.x, set.centre.y, set.centre.z);
   float3       kept   = float3(0.0f);
   bool         have   = false;
@@ -374,14 +381,14 @@ inline void expandRibbon(GpuRibbonStrand          strand,
     at                  = at + s * shift[c].x + n * shift[c].y;
     // its points' pairs come first in its set, in their order; its segments' middles after them all
     const uint32_t drawn = 2 * (c - set.first);
-    ribbonPlace(positions, normals, set.positions + drawn, set.normals + drawn, at, s, n, halfWidth[c]);
+    ribbonPlace(positions, normals, set.positions + drawn, set.normals + drawn, at, s, n, halfWidth[c] * widen);
     if(set.pieces > 1 && j > 0) {
       const float3 mid      = (lastAt + at) * 0.5f;
       float3       ms       = lastS + s;
       ms                    = length(ms) > 0.0f ? normalize(ms) : lastS;
       const uint32_t middle = 2 * (strand.middle + j - 1);
       ribbonPlace(positions, normals, set.positions + middle, set.normals + middle, mid, ms,
-                  ribbonNormal(ms, at - lastAt, mid - centre), (halfWidth[c - 1] + halfWidth[c]) * 0.5f);
+                  ribbonNormal(ms, at - lastAt, mid - centre), (halfWidth[c - 1] + halfWidth[c]) * 0.5f * widen);
     }
     lastAt = at;
     lastS  = s;

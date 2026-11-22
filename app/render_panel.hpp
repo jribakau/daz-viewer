@@ -25,6 +25,9 @@ public:
   const render::RenderSettings& settings() const { return m_settings; }
   /// The defaults from now on, kept nowhere: an unattended run's numbers don't hang on what was last chosen
   void useDefaults();
+  /// Hair is drawn as it settles (RenderSettings::liveHair) from now on, kept nowhere, nor is what the
+  /// panel is set to after it: a run's (--live-hair), so an experiment is never saved unasked
+  void showLiveHairForRun();
 
 private:
   /// One of a setting's choices: its value, its name in the saved settings, and its label

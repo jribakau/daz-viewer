@@ -88,6 +88,16 @@ struct Strands {
 /// gainOf): 0.5 for either leaves `t` as it is
 [[nodiscard]] float biasGain(float t, float bias, float gain);
 
+/// Where strand `strand` of a hair comes in its level of detail, 0 up to 1: a share of a hair's strands
+/// drawn for them all (the renderer's live hair, render/strand_settle.hpp) is those whose place is
+/// below the share, so any share is spread evenly over the hair, and a larger one holds every smaller
+/// one's strands. A hash of its number: the same for a strand wherever it is asked.
+[[nodiscard]] float lodPlace(size_t strand);
+
+/// `strands` (strand numbers of one hair) in the order of their level of detail, lowest place first,
+/// those of a place in their own order: triangles appended in it have any share's at their head
+void sortByLod(std::vector<size_t>& strands);
+
 /// The middle of `strands`' roots on the posed `cage`, which their ribbons face away from
 [[nodiscard]] glm::vec3 rootsMiddle(const Strands& strands, std::span<const glm::vec3> cage);
 

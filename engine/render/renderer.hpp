@@ -299,10 +299,11 @@ private:
   GpuTimer                              m_timer;           ///< the path tracer's bands of samples, a stretch a frame
   StillPace                             m_pace;            ///< how many of them a frame traces
   std::chrono::steady_clock::time_point m_lastFrameBegan;  ///< record()'s last call, which the pace's gaps are from
-  uint32_t       m_mostFrameSamples = 0;                   ///< the most this still's frames have traced, for the log
-  DevelopPass    m_develop;
-  nvvk::Image    m_light;   ///< the scene's light, linear: the mean of m_samples samples, developed into the picture
-  nvvk::Image    m_output;  ///< the frame's picture, sRGB-encoded, blitted to the swapchain
+  double      m_frameGap = 0.0;  ///< the time between the last two frames' starts, seconds: a live hair's steps a frame
+  uint32_t    m_mostFrameSamples = 0;  ///< the most this still's frames have traced, for the log
+  DevelopPass m_develop;
+  nvvk::Image m_light;   ///< the scene's light, linear: the mean of m_samples samples, developed into the picture
+  nvvk::Image m_output;  ///< the frame's picture, sRGB-encoded, blitted to the swapchain
   EnvironmentMap m_environment;                 ///< the studio's image, which lights the scene and the background reads
   std::shared_ptr<EnvironmentMap> m_image;      ///< the image loaded last (Source::Image's); none before one is
   nvvk::Buffer                    m_frameData;  ///< this frame's PathFrame, written before each dispatch

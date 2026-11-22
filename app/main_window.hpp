@@ -86,6 +86,8 @@ public:
   ViewportOverlays& overlays() { return *m_overlays; }
   /// View › Display: how the viewport draws the scene, and its legend
   DisplayMenu& displayMenu() { return *m_displayMenu; }
+  /// The Render tab: how the renderer draws
+  RenderPanel& renderPanel() { return *m_renderPanel; }
   /// Once the scene opened is drawn, exports it whole to `path` (File › Export glTF): an unattended
   /// run's (--export-glb); the log says what came of it
   void exportWhenDrawn(const QString& path);

@@ -175,3 +175,27 @@ TEST(Strands, BiasAndGainOfAHalfLeaveABlendAsItIsAndKeepItsEnds) {
   // outside [0, 1] it is taken at its end
   EXPECT_NEAR(fv::scene::biasGain(2.0f, 0.8f, 0.3f), 1.0f, 1e-6f);
 }
+
+TEST(Strands, AStrandsLevelOfDetailPlaceSpreadsAnyShareOverTheHair) {
+  // a place is the strand's own, in [0, 1)
+  for(const size_t strand : {size_t(0), size_t(1), size_t(77), size_t(100000)}) {
+    EXPECT_EQ(fv::scene::lodPlace(strand), fv::scene::lodPlace(strand));
+    EXPECT_GE(fv::scene::lodPlace(strand), 0.0f);
+    EXPECT_LT(fv::scene::lodPlace(strand), 1.0f);
+  }
+  // a share of the strands is below it, in every stretch of them: an eighth, within a third of that
+  constexpr size_t kStretch = 4000;
+  for(const size_t first : {size_t(0), size_t(50000)}) {
+    size_t below = 0;
+    for(size_t strand = first; strand < first + kStretch; ++strand)
+      below += fv::scene::lodPlace(strand) < 0.125f ? 1 : 0;
+    EXPECT_NEAR(double(below), kStretch / 8.0, kStretch / 24.0) << "from strand " << first;
+  }
+  // sorted by it, the lowest places lead, and the strands of a share are the head of the order
+  std::vector<size_t> order(100);
+  for(size_t i = 0; i < order.size(); ++i)
+    order[i] = i;
+  fv::scene::sortByLod(order);
+  for(size_t i = 0; i + 1 < order.size(); ++i)
+    EXPECT_LE(fv::scene::lodPlace(order[i]), fv::scene::lodPlace(order[i + 1]));
+}

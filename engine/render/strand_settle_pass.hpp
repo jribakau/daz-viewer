@@ -5,6 +5,7 @@
 
 #include <vulkan/vulkan_core.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -16,9 +17,17 @@ class GpuScene;
 /// Settles a scene's strand hair on the GPU over a few frames (shaders/strand_settle.h): a frame's
 /// small steps of its settling strands, colliding with the scene through its TLAS (strand_settle.slang);
 /// then, once, their ribbons drawn again into the scene's vertices (strand_ribbons.slang) and their
-/// BLASes built anew, the TLAS over them, before the frame's path tracer reads them.
+/// BLASes built anew, the TLAS over them, before the frame's path tracer reads them. Drawn as it moves
+/// (Draw::Live), every frame draws a share of its strands, wider, and builds BLASes of that share alone.
 class StrandSettlePass {
 public:
+  /// What a frame draws of the settling hair, after its steps
+  enum class Draw {
+    None,  ///< nothing: its steps alone, out of sight
+    Live,  ///< its live hair (GpuScene::settlesLive): a share of its strands, and their own BLASes built anew
+    Full,  ///< every strand, and the sets' own BLASes built anew
+  };
+
   StrandSettlePass()                                   = default;
   StrandSettlePass(const StrandSettlePass&)            = delete;
   StrandSettlePass& operator=(const StrandSettlePass&) = delete;
@@ -39,15 +48,21 @@ public:
   std::string times() const;
 
   /// Records `steps` small steps of `scene`'s settling strands, each `step` seconds, over its ground at
-  /// `ground` (shaderio::kNoGround for none); with `draw`, then their ribbons and the acceleration
-  /// structures built over them. With `reset`, the strands are first put back as drawn. `scene` must
-  /// settle (GpuScene::settles).
-  void record(VkCommandBuffer cmd, GpuScene& scene, uint32_t steps, float step, float ground, bool reset, bool draw);
+  /// `ground` (shaderio::kNoGround for none); then what `draw` says of their ribbons, and the
+  /// acceleration structures built over them. With `reset`, the strands are first put back as drawn.
+  /// `scene` must settle (GpuScene::settles).
+  void record(VkCommandBuffer cmd, GpuScene& scene, uint32_t steps, float step, float ground, bool reset, Draw draw);
 
 private:
   ComputePipeline m_settle;
   ComputePipeline m_ribbons;
   GpuTimer        m_stepTimer, m_ribbonTimer, m_buildTimer;
+  GpuTimer m_liveRibbonTimer, m_liveBuildTimer;  ///< a live frame's ribbons, and its BLASes' and the TLAS's builds
+
+  /// Every timer, for a pass over them all
+  auto timers() {
+    return std::array{&m_stepTimer, &m_ribbonTimer, &m_buildTimer, &m_liveRibbonTimer, &m_liveBuildTimer};
+  }
 };
 
 }  // namespace fv::render

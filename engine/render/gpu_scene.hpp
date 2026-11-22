@@ -260,6 +260,20 @@ public:
   uint32_t ribbonSets() const;
   /// What the ribbons' pass reads for settling set `set`, drawn into its own vertex set's buffer
   shaderio::RibbonPush ribbonPush(uint32_t set) const;
+  /// Whether its settling hair can be drawn while it moves (its live hair): a share of each set's strands,
+  /// each as wide as those it stands for, drawn again every frame into the set's vertices and a BLAS of
+  /// their own built over them (render::liveShare; the head of each part's triangles, so a hit reads the
+  /// part's own tables). Not where no set's triangles are in the order of their level of detail.
+  bool settlesLive() const;
+  /// Whether the TLAS stands on the live hair's BLASes now (recordLiveBuild), not the sets' own
+  /// (recordSettleBuild): shared with the versions that share the hair; the render thread's
+  bool drawnLive() const;
+  /// What the ribbons' pass reads to draw settling set `set`'s live hair: none of its strands where it has
+  /// no live BLAS
+  shaderio::RibbonPush liveRibbonPush(uint32_t set) const;
+  /// Records the live hair's BLASes built anew over the ribbons the frame drew (liveRibbonPush), and the
+  /// TLAS over them in the sets' own BLASes' place, until recordSettleBuild puts those back
+  void recordLiveBuild(VkCommandBuffer cmd);
   /// Records the settling strands put back as drawn: their points, still, and their cage. The ribbons
   /// are then drawn again and the BLASes built (recordSettleBuild) by the caller.
   void recordSettleReset(VkCommandBuffer cmd);
@@ -306,6 +320,9 @@ private:
                                                 const GpuScene*           made);
   /// Its settle's scratch is `scratch` now (none: let go), its bytes said for the build thread to count
   void setSettleScratch(nvvk::Buffer scratch);
+  /// Makes its settle's scratch where it was let go (once it last settled); the render thread's
+  /// @return false where it doesn't fit in GPU memory
+  bool ensureSettleScratch();
   /// Builds the new BLASes that never build again through `run` in batches, each compacted before the
   /// next is built; `first` says whether the first commands run are its, and then the uploads' copies
   /// must be waited for first

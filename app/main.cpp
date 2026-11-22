@@ -10,6 +10,7 @@
 #include "app/main_window.hpp"
 #include "app/model_exporter.hpp"
 #include "app/preferences.hpp"
+#include "app/render_panel.hpp"
 #include "app/turntable.hpp"
 #include "app/viewport_overlays.hpp"
 #include "engine/render/device.hpp"
@@ -116,6 +117,9 @@ int main(int argc, char* argv[]) {
                                  "Show the performance stats for the run (View > Performance stats, with the function "
                                  "times), and say in the log what they came to as the window closes.");
   const QCommandLineOption grid("grid", "Draw the ground grid for the run (View > Grid), not kept in the settings.");
+  const QCommandLineOption liveHair("live-hair",
+                                    "Draw dForce hair as it settles for the run (the Render tab's Show hair settling), not kept "
+                                    "in the settings; the log says what its frames took once it has settled.");
   const QCommandLineOption readout("readout",
                                    "Once the scene opened is drawn, read the pixel under <u,v> (fractions of the view from its "
                                    "top left corner) as View > Pixel readout does, and say in the log what its card says.",
@@ -170,7 +174,7 @@ int main(int argc, char* argv[]) {
   parser.addOptions({validation, smoke,   sceneFile,   saveImage,      timeEdit, pickAt,    addDaz,
                      library,    dial,    pose,        materialPreset, wear,     exportGlb, stats,
                      grid,       readout, turntable,   dragSteps,      display,  cameras,   play,
-                     animation,  frames,  renderImage, renderSize});
+                     animation,  frames,  renderImage, renderSize,     liveHair});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -214,6 +218,8 @@ int main(int argc, char* argv[]) {
       window.show();
     if(const QString error = window.startViewport(); !error.isEmpty())
       return stopWith(error, &window);
+    if(parser.isSet(liveHair))
+      window.renderPanel().showLiveHairForRun();  // before the scene opens: its hair's first settle is drawn so
     if(parser.isSet(play))
       window.animationPanel().playForRun();  // before the scene opens: it plays as it does
     for(const QString& file : parser.values(sceneFile))

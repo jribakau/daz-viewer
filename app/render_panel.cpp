@@ -140,6 +140,11 @@ RenderPanel::RenderPanel(std::function<void(const RenderSettings&)> onChange, QW
                "then the still refines it. Off, it is drawn as it was styled. A change settles it again, or puts "
                "it back."),
             &RenderSettings::settleHair);
+  addSwitch(scene, "liveHair", tr("Show hair settling (experimental)"),
+            tr("Draws the hair as it falls into place: a share of its strands, each wider to stand for the rest, "
+               "drawn and traced anew every frame, then the hair whole once it has settled. Off, it settles out of "
+               "sight over a few frames, shown as styled meanwhile. Takes effect from the next settle."),
+            &RenderSettings::liveHair, [this] { return m_settings.settleHair; });
 
   QFormLayout* display = group(tr("Display"), "display");
   addSwitch(display, "vsync", tr("Vsync"),
@@ -206,6 +211,14 @@ void RenderPanel::useDefaults() {
   m_keep     = false;
   m_settings = {};
   refresh();
+}
+
+void RenderPanel::showLiveHairForRun() {
+  m_keep              = false;
+  m_settings.liveHair = true;
+  refresh();
+  if(m_onChange)
+    m_onChange(m_settings);
 }
 
 void RenderPanel::addNits(QFormLayout*   form,

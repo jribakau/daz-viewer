@@ -23,11 +23,11 @@ static_assert(sizeof(shaderio::GpuSettleDynamics) == 32);
 static_assert(sizeof(shaderio::SettlePush) == 80);
 static_assert(sizeof(shaderio::GpuRibbonStrand) == 16);
 static_assert(sizeof(shaderio::GpuRibbonSet) == 32);
-static_assert(sizeof(shaderio::RibbonPush) == 72);
+static_assert(sizeof(shaderio::RibbonPush) == 88);
 }  // namespace
 
 std::string StrandSettlePass::init(Device& gpu) {
-  for(GpuTimer* timer : {&m_stepTimer, &m_ribbonTimer, &m_buildTimer})
+  for(GpuTimer* timer : timers())
     if(std::string error = timer->init(gpu); !error.empty())
       return error;
   const VkDevice                     device = gpu.context().getDevice();
@@ -42,27 +42,31 @@ std::string StrandSettlePass::init(Device& gpu) {
 void StrandSettlePass::deinit() {
   m_settle.deinit();
   m_ribbons.deinit();
-  for(GpuTimer* timer : {&m_stepTimer, &m_ribbonTimer, &m_buildTimer})
+  for(GpuTimer* timer : timers())
     timer->deinit();
 }
 
 void StrandSettlePass::poll() {
-  for(GpuTimer* timer : {&m_stepTimer, &m_ribbonTimer, &m_buildTimer})
+  for(GpuTimer* timer : timers())
     timer->poll();
 }
 
 void StrandSettlePass::resetTimes() {
-  for(GpuTimer* timer : {&m_stepTimer, &m_ribbonTimer, &m_buildTimer})
+  for(GpuTimer* timer : timers())
     timer->resetTotal();
 }
 
 std::string StrandSettlePass::times() const {
-  const auto mean = [](const GpuTimer& t) { return t.count() > 0 ? t.totalMs() / t.count() : 0.0; };
-  return std::format("{:.2f} ms its steps a frame, {:.2f} ms its ribbons, {:.2f} ms its BLASes' build",
-                     mean(m_stepTimer), mean(m_ribbonTimer), mean(m_buildTimer));
+  const auto  mean = [](const GpuTimer& t) { return t.count() > 0 ? t.totalMs() / t.count() : 0.0; };
+  std::string out  = std::format("{:.2f} ms its steps a frame, {:.2f} ms its ribbons, {:.2f} ms its BLASes' build",
+                                 mean(m_stepTimer), mean(m_ribbonTimer), mean(m_buildTimer));
+  if(m_liveBuildTimer.count() > 0)
+    out += std::format("; drawn as it moved over {} frames, {:.2f} ms a frame its live ribbons and {:.2f} ms their BLASes' build",
+                       m_liveBuildTimer.count(), mean(m_liveRibbonTimer), mean(m_liveBuildTimer));
+  return out;
 }
 
-void StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t steps, float step, float ground, bool reset, bool draw) {
+void StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t steps, float step, float ground, bool reset, Draw draw) {
   if(reset)
     scene.recordSettleReset(cmd);
   // the last frame's reads of the points, the cage and the vertices done before they are written
@@ -89,8 +93,23 @@ void StrandSettlePass::record(VkCommandBuffer cmd, GpuScene& scene, uint32_t ste
     nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
   }
-  if(!draw)
+  if(draw == Draw::None)
     return;
+  if(draw == Draw::Live) {
+    // each settling set's live hair: a share of its strands into its own vertex set's buffer, wider, and
+    // the BLASes of that share alone built over them
+    m_liveRibbonTimer.begin(cmd);
+    for(uint32_t set = 0; set < scene.ribbonSets(); ++set) {
+      const shaderio::RibbonPush ribbons = scene.liveRibbonPush(set);
+      if(ribbons.strandCount > 0)
+        m_ribbons.dispatch(cmd, {}, &ribbons, {ribbons.strandCount, 1}, kGroupSize);
+    }
+    m_liveRibbonTimer.end(cmd);
+    m_liveBuildTimer.begin(cmd);
+    scene.recordLiveBuild(cmd);
+    m_liveBuildTimer.end(cmd);
+    return;
+  }
   // each settling set's ribbons into its own vertex set's buffer
   m_ribbonTimer.begin(cmd);
   for(uint32_t set = 0; set < scene.ribbonSets(); ++set) {

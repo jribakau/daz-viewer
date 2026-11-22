@@ -838,11 +838,19 @@ public:
           materialOf.push_back(g);
         }
       }
+      // each group's strands' triangles in the order of their level of detail (scene::lodPlace), so a
+      // share of the hair is the head of each part's triangles: what the renderer draws while it moves
       for(size_t g = 0; g < s.partOf.size(); ++g)
-        if(s.partOf[g])
+        if(s.partOf[g]) {
+          std::vector<size_t> ordered;
           for(size_t l = 0; l < strands->strandCount(); ++l)
             if(materialOf[l] == g)
-              strands->appendTriangles(l, out.model.parts[*s.partOf[g]].indices.edit());
+              ordered.push_back(l);
+          scene::sortByLod(ordered);
+          std::vector<uint32_t>& triangles = out.model.parts[*s.partOf[g]].indices.edit();
+          for(const size_t l : ordered)
+            strands->appendTriangles(l, triangles);
+        }
       // how each strand settles: its group's dForce settings, where its node is simulated
       std::vector<uint32_t> dynamicsAt(s.hair.size(), scene::Strands::kStill);
       for(size_t g = 0; g < s.hair.size(); ++g)
