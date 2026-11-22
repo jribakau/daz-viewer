@@ -21,11 +21,13 @@ fv_module(scene
   SOURCES
     scene/camera.cpp scene/camera.hpp
     scene/color.cpp scene/color.hpp
+    scene/gizmo.cpp scene/gizmo.hpp
     scene/surroundings.cpp scene/surroundings.hpp
     scene/look.hpp
     scene/math.hpp
     scene/model.cpp scene/model.hpp
     scene/scene.cpp scene/scene.hpp
+    scene/shared_vector.hpp
     scene/stage.hpp
     scene/strands.cpp scene/strands.hpp
     scene/subdivision.cpp scene/subdivision.hpp
@@ -34,7 +36,7 @@ fv_module(scene
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
-  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
+  SOURCES scene/tests/camera_test.cpp scene/tests/color_test.cpp scene/tests/gizmo_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
   DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
@@ -44,6 +46,7 @@ fv_module(io
     io/gltf_import.cpp io/gltf_import.hpp
     io/image_decode.cpp io/image_decode.hpp
     io/image_write.cpp io/image_write.hpp
+    io/pose_names.hpp
     io/scene_file.cpp io/scene_file.hpp
     io/tiff.cpp io/tiff.hpp
   DEPS fv_scene
@@ -53,10 +56,10 @@ fv_test(io SOURCES io/tests/gltf_import_test.cpp io/tests/image_decode_test.cpp 
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/shaders/local_exposure.slang
-  render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang
+  render/shaders/gizmo.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang
   render/shaders/selection.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
 set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/camera_ray.h render/shaders/contribution_roulette.h render/shaders/cutout_cell.h
-  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
+  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/gizmo.h render/shaders/local_exposure.h render/shaders/selection.h render/shaders/shader_io.h
   render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/woven_opacity.h)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
@@ -75,6 +78,7 @@ fv_module(render
     render/develop_pass.cpp render/develop_pass.hpp
     render/device.cpp render/device.hpp
     render/environment.cpp render/environment.hpp
+    render/gizmo_pass.cpp render/gizmo_pass.hpp
     render/gpu_scene.cpp render/gpu_scene.hpp
     render/gpu_timer.cpp render/gpu_timer.hpp
     render/jitter.hpp
@@ -107,34 +111,39 @@ fv_test(render SOURCES render/tests/alpha_draw_test.cpp render/tests/blas_layout
   render/tests/still_keep_test.cpp render/tests/still_pace_test.cpp render/tests/still_schedule_test.cpp render/tests/studio_test.cpp render/tests/test_pattern_test.cpp
   render/tests/woven_opacity_test.cpp render/tests/develop_test.cpp render/tests/aperture_test.cpp render/tests/scene_lights_test.cpp
   render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp render/tests/bloom_test.cpp render/tests/local_exposure_test.cpp
-  render/tests/selection_test.cpp render/tests/memory_budget_test.cpp
+  render/tests/selection_test.cpp render/tests/memory_budget_test.cpp render/tests/gizmo_test.cpp
   DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones
 # inflated by nvpro_core2's zlib-ng), and what they hold as the scene's models
 fv_module(daz
   SOURCES
+    daz/body_sliders.cpp daz/body_sliders.hpp
     daz/dhdm.cpp daz/dhdm.hpp
     daz/disk_cache.cpp daz/disk_cache.hpp
     daz/dson.cpp daz/dson.hpp
+    daz/editable.cpp daz/editable.hpp
     daz/follow.cpp daz/follow.hpp
     daz/figure.cpp daz/figure.hpp
     daz/formula.cpp daz/formula.hpp
+    daz/kept.hpp
     daz/layered.cpp daz/layered.hpp
     daz/library.cpp daz/library.hpp
     daz/light.cpp daz/light.hpp
     daz/material.cpp daz/material.hpp
     daz/mesh.cpp daz/mesh.hpp
     daz/morph.cpp daz/morph.hpp
+    daz/pose.cpp daz/pose.hpp
     daz/preset.cpp daz/preset.hpp
     daz/rig.cpp daz/rig.hpp
+    daz/shape_preset.cpp daz/shape_preset.hpp
     daz/subdivide.cpp daz/subdivide.hpp
   DEPS fastgltf::simdjson fv_scene
   PRIVATE_DEPS fv_core fv_io zlibstatic)
 fv_test(daz
   SOURCES daz/tests/dson_test.cpp daz/tests/disk_cache_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
-    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp
+    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp daz/tests/editable_test.cpp daz/tests/shape_preset_test.cpp daz/tests/pose_test.cpp
   DEPS fv_daz fv_io zlibstatic)
 
 # The content library as the Library browses it: its products (DAZ's install manifests) and the files a
@@ -160,8 +169,10 @@ fv_test(doc SOURCES doc/tests/document_test.cpp doc/tests/history_test.cpp DEPS 
 # its tests stand in for the display.
 fv_module(session
   SOURCES
+    session/gizmo_options.hpp
     session/orbit_camera.cpp session/orbit_camera.hpp
-    session/session.cpp session/session.hpp
+    session/pose_gizmo.cpp session/pose_gizmo.hpp
+    session/session.cpp session/session.hpp session/session_pose.cpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp DEPS fv_session fv_io)
+fv_test(session SOURCES session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp DEPS fv_session fv_io fv_daz)

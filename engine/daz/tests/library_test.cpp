@@ -48,6 +48,30 @@ TEST(DazLibrary, AFileIsFoundInTheFirstFolderThatHasItAndNeverOutsideThem) {
   EXPECT_FALSE(library.find((second / "data" / "x.dsf").string()));
 }
 
+// A file on disk is placed in the library's folder that holds it, else in a content folder of its own
+// above it (one with a data folder: another library, as the old app's libraryFor found it)
+TEST(DazLibrary, AFileOnDiskIsPlacedInTheFolderOfLibraryThatHoldsIt) {
+  const std::filesystem::path ours = folder("ours"), theirs = folder("theirs"), loose = folder("loose");
+  write(ours, "People/Genesis 9/Poses/Wave.duf", "{}");
+  write(theirs, "data/x.dsf", "{}");
+  write(theirs, "People/Genesis 9/Poses/Product/Sit.duf", "{}");
+  write(loose, "Sit.duf", "{}");
+  const Library library({ours});
+  EXPECT_EQ(library.placeOf(ours / "People" / "Genesis 9" / "Poses" / "Wave.duf"),
+            (fv::daz::LibraryPlace{.root = ours, .path = "People/Genesis 9/Poses/Wave.duf", .ours = true}));
+  const auto place = library.placeOf(theirs / "People" / "Genesis 9" / "Poses" / "Product" / "Sit.duf");
+  ASSERT_TRUE(place);
+  EXPECT_EQ(place->path, "People/Genesis 9/Poses/Product/Sit.duf");
+  EXPECT_FALSE(place->ours);
+  EXPECT_TRUE(std::filesystem::equivalent(place->root, theirs));
+  // nothing above it holds a data folder: none (unless one of the temporary folder's parents does)
+  bool above = false;
+  for(std::filesystem::path up = loose; !up.empty() && up != up.root_path(); up = up.parent_path())
+    above = above || std::filesystem::is_directory(up / "data");
+  if(!above)
+    EXPECT_FALSE(library.placeOf(loose / "Sit.duf"));
+}
+
 TEST(DazLibrary, AFileIsParsedOnceAndAReferenceFindsItsEntry) {
   const std::filesystem::path root = folder("store");
   write(root, "data/Figure/figure.dsf", R"({"node_library": [{"id": "hip", "type": "bone"}]})");

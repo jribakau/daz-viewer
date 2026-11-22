@@ -43,6 +43,7 @@ Sidebar::Sidebar(QMainWindow* window)
   row->addWidget(m_edge);
   row->addWidget(m_rail);
   setWidget(content);
+  connect(this, &QDockWidget::visibilityChanged, this, [this](bool) { showChoice(); });  // hidden: no tab shows
 }
 
 void Sidebar::addTab(const QString& id, const QString& label, const QString& tip, QWidget* panel) {
@@ -79,6 +80,15 @@ void Sidebar::restore() {
   showChoice();
 }
 
+void Sidebar::showTab(const QString& id) {
+  const qsizetype tab = m_ids.indexOf(id);
+  if(tab < 0)
+    return;
+  m_pages->setCurrentIndex(int(tab));
+  setFolded(false);
+  showChoice();
+}
+
 void Sidebar::choose(int tab) {
   if(tab == m_pages->currentIndex() && !m_folded)
     setFolded(true);
@@ -110,6 +120,12 @@ void Sidebar::setFolded(bool folded) {
 void Sidebar::showChoice() {
   for(size_t i = 0; i < m_buttons.size(); ++i)
     m_buttons[i]->setChecked(!m_folded && int(i) == m_pages->currentIndex());
+  const QString shown = m_folded || !isVisible() ? QString() : m_ids.value(m_pages->currentIndex());
+  if(shown != m_toldTab) {
+    m_toldTab = shown;
+    if(m_tabListener)
+      m_tabListener(shown);
+  }
 }
 
 }  // namespace fv::app

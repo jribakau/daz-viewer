@@ -32,16 +32,32 @@ std::string decodeUri(std::string_view text);
 /// schemes, which aren't library files.
 std::optional<AssetRef> parseRef(std::string_view uri, std::string_view currentFile);
 
+/// Where a file of a DAZ content library lies: the content folder it is in, and its library path there
+struct LibraryPlace {
+  std::filesystem::path root;  ///< the content folder
+  std::string           path;  ///< its library path in it (UTF-8, forward slashes)
+  bool                  ours                                  = false;  ///< `root` is one of the library's own folders
+  bool                  operator==(const LibraryPlace&) const = default;
+};
+
 /// A DAZ content library: folders searched in order for a library path ("data/DAZ 3D/…"), as DAZ
 /// Studio searches its content directories
 class Library {
 public:
+  /// How many folders above a file not in the library placeOf looks for a content folder of its own
+  /// (the old app's libraryFor): a preset lies a few deep (People/Genesis 9/Poses/<product>/x.duf)
+  static constexpr int kMostFoldersUp = 8;
+
   explicit Library(std::vector<std::filesystem::path> roots)
       : m_roots(std::move(roots)) {}
   const std::vector<std::filesystem::path>& roots() const { return m_roots; }
   /// The file at library path `file` (UTF-8, forward slashes) in the first folder that has it; none
   /// when none does, and for a path that would leave the folders (absolute, or climbing with "..")
   std::optional<std::filesystem::path> find(std::string_view file) const;
+  /// Where the file at `file` (a path on disk) lies: in the first of the library's folders that holds
+  /// it, else in the nearest folder above it, up to kMostFoldersUp, that has a `data` folder (another
+  /// content library, not set up as one of these: the old app's libraryFor); none for neither
+  std::optional<LibraryPlace> placeOf(const std::filesystem::path& file) const;
 
 private:
   std::vector<std::filesystem::path> m_roots;

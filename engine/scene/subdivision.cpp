@@ -25,20 +25,6 @@ std::string Subdivision::firstProblem() const {
         return std::format("its level {} reads vertex {} of the {} before it", k + 1, column, parents);
     parents = level.rows();
   }
-  if(detail.size() > levels.size())
-    return std::format("it has detail for {} levels but makes {}", detail.size(), levels.size());
-  for(size_t k = 0; k < detail.size(); ++k) {
-    const Detail& d = detail[k];
-    if(d.frame.size() != d.vertex.size() || d.offset.size() != d.vertex.size())
-      return std::format("its level {}'s detail doesn't have a frame and an offset a vertex", k + 1);
-    for(size_t i = 0; i < d.vertex.size(); ++i)
-      if(d.vertex[i] >= levels[k].rows() || d.frame[i] >= frames.size())
-        return std::format("its level {}'s detail moves vertex {} in frame {}, which it hasn't", k + 1, d.vertex[i], d.frame[i]);
-  }
-  for(const Frame& frame : frames)
-    for(const uint32_t v : frame)
-      if(v >= cageCount)
-        return std::format("a frame of its is made from cage vertex {} of {}", v, cageCount);
   const size_t finest = finestCount();
   for(const glm::uvec4& quad : quads)
     for(glm::length_t c = 0; c < 4; ++c)
@@ -52,19 +38,39 @@ std::string Subdivision::firstProblem() const {
   return {};
 }
 
-glm::mat3 frameOf(std::span<const glm::vec3> cage, const Subdivision::Frame& frame) {
+std::string SubdivisionDetail::firstProblem(const Subdivision& subdivision) const {
+  if(levels.size() > subdivision.levels.size())
+    return std::format("it has detail for {} levels but makes {}", levels.size(), subdivision.levels.size());
+  for(size_t k = 0; k < levels.size(); ++k) {
+    const Level& d = levels[k];
+    if(d.frame.size() != d.vertex.size() || d.offset.size() != d.vertex.size())
+      return std::format("its level {}'s detail doesn't have a frame and an offset a vertex", k + 1);
+    for(size_t i = 0; i < d.vertex.size(); ++i)
+      if(d.vertex[i] >= subdivision.levels[k].rows() || d.frame[i] >= frames.size())
+        return std::format("its level {}'s detail moves vertex {} in frame {}, which it hasn't", k + 1, d.vertex[i], d.frame[i]);
+  }
+  for(const Frame& frame : frames)
+    for(const uint32_t v : frame)
+      if(v >= subdivision.cageCount)
+        return std::format("a frame of its is made from cage vertex {} of {}", v, subdivision.cageCount);
+  return {};
+}
+
+glm::mat3 frameOf(std::span<const glm::vec3> cage, const SubdivisionDetail::Frame& frame) {
   const glm::vec3 n = unitOr0(glm::cross(cage[frame[1]] - cage[frame[0]], cage[frame[2]] - cage[frame[0]]));
   const glm::vec3 x = unitOr0(cage[frame[4]] - cage[frame[3]]);
   const glm::vec3 y = unitOr0(glm::cross(n, x));
   return glm::mat3(x, n, -y);
 }
 
-Vertices refine(const Subdivision& subdivision, std::span<const glm::vec3> cage, float detailScale) {
+Vertices refine(const Subdivision& subdivision, std::span<const glm::vec3> cage, const SubdivisionDetail* detail, float detailScale) {
   // the detail's frames as the cage stands, each made once however many offsets are in it
   std::vector<glm::mat3> frames;
-  frames.reserve(subdivision.frames.size());
-  for(const Subdivision::Frame& frame : subdivision.frames)
-    frames.push_back(frameOf(cage, frame) * detailScale);
+  if(detail) {
+    frames.reserve(detail->frames.size());
+    for(const SubdivisionDetail::Frame& frame : detail->frames)
+      frames.push_back(frameOf(cage, frame) * detailScale);
+  }
 
   // each level from the one before, then its detail on it
   std::vector<glm::vec3> level(cage.begin(), cage.end()), next;
@@ -74,10 +80,10 @@ Vertices refine(const Subdivision& subdivision, std::span<const glm::vec3> cage,
     for(size_t r = 0; r < next.size(); ++r)
       for(uint32_t i = stencils.rowStart[r]; i < stencils.rowStart[r + 1]; ++i)
         next[r] += stencils.weight[i] * level[stencils.column[i]];
-    if(k < subdivision.detail.size()) {
-      const Subdivision::Detail& detail = subdivision.detail[k];
-      for(size_t i = 0; i < detail.vertex.size(); ++i)
-        next[detail.vertex[i]] += frames[detail.frame[i]] * detail.offset[i];
+    if(detail && k < detail->levels.size()) {
+      const SubdivisionDetail::Level& moves = detail->levels[k];
+      for(size_t i = 0; i < moves.vertex.size(); ++i)
+        next[moves.vertex[i]] += frames[moves.frame[i]] * moves.offset[i];
     }
     std::swap(level, next);
   }

@@ -17,8 +17,11 @@ using fv::app::Range;
 
 namespace {
 
-// The one application widgets need, made on the test thread the first time a test asks
+// The one application widgets need, made on the test thread the first time a test asks (another file's
+// tests may have made it first)
 QApplication& application() {
+  if(auto* made = qobject_cast<QApplication*>(QCoreApplication::instance()))
+    return *made;
   static int          argc   = 1;
   static char         name[] = "fv_app_tests";
   static char*        argv[] = {name, nullptr};

@@ -49,12 +49,29 @@ std::string_view outputProperty(Element entry);
 /// the knots when `linear`
 float spline(float x, std::span<const Formula::Knot> knots, bool linear);
 
+/// A figure's formulas by the channel each drives, its channels' limits and their own values, made once
+/// and shared by every evaluation of them (ChannelValues): a figure's Morphs folder brings thousands
+struct ChannelGraph {
+  std::unordered_map<ChannelKey, std::vector<const Formula*>> into;    ///< the formulas that drive each channel
+  std::unordered_map<ChannelKey, std::pair<float, float>>     limits;  ///< what a channel's value is clamped to
+  std::unordered_map<ChannelKey, float> own;  ///< a channel's own value where it isn't 0: its file's, a character's
+
+  /// A formula that drives its channel; it must outlive the graph
+  void add(const Formula& formula) { into[formula.output].push_back(&formula); }
+};
+
 /// The channels of a figure as formulas leave them: each channel's own value, plus what the formulas
 /// of stage sum drive into it, times what those of stage mult do, within its limits. Each is worked
 /// out once, when first asked for, reading the channels its formulas read; a loop of formulas reads
 /// a channel in it as its own value.
 class ChannelValues {
 public:
+  ChannelValues() = default;
+  /// Values over `graph`'s formulas, limits and own values, which these add to and set over; it must
+  /// outlive them
+  explicit ChannelValues(const ChannelGraph* graph)
+      : m_graph(graph) {}
+
   /// A channel's own value; one not given is 0
   void  setOwn(ChannelKey channel, float value) { m_own[channel] = value; }
   float own(ChannelKey channel) const;
@@ -63,13 +80,18 @@ public:
   /// A formula that drives its channel; it must outlive these values
   void add(const Formula& formula) { m_into[formula.output].push_back(&formula); }
   /// Whether any formula drives the channel
-  bool driven(ChannelKey channel) const { return m_into.contains(channel); }
+  bool driven(ChannelKey channel) const {
+    return m_into.contains(channel) || (m_graph && m_graph->into.contains(channel));
+  }
   /// The channel's value, its formulas taken in
   float value(ChannelKey channel);
 
 private:
   float evaluate(const Formula& formula);
+  /// The formulas that drive `channel`: the graph's, then these values' own (none: null)
+  std::array<const std::vector<const Formula*>*, 2> into(ChannelKey channel) const;
 
+  const ChannelGraph*                                         m_graph = nullptr;
   std::unordered_map<ChannelKey, float>                       m_own;
   std::unordered_map<ChannelKey, std::pair<float, float>>     m_limits;
   std::unordered_map<ChannelKey, std::vector<const Formula*>> m_into;

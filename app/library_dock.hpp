@@ -43,6 +43,8 @@ public:
   /// The content folders it browses, searched in order, and where their index is kept between runs;
   /// indexed once it shows
   void setLibrary(std::vector<std::filesystem::path> roots, std::filesystem::path cacheFolder);
+  /// Says what came of a file put on or added from here, in its status line, in place of "Putting…"
+  void showNote(const QString& text);
 
 protected:
   /// Esc on a product's page goes back to the products

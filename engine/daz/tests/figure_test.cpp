@@ -18,8 +18,10 @@ using fv::daz::Library;
 using fv::daz::loadAsset;
 
 namespace {
+// A content folder of the test's own: tests run beside each other write their files apart
 std::filesystem::path library() {
-  const std::filesystem::path path = std::filesystem::path(testing::TempDir()) / "fv_daz_figure";
+  const std::filesystem::path path = std::filesystem::path(testing::TempDir()) / "fv_daz_figure"
+                                     / testing::UnitTest::GetInstance()->current_test_info()->name();
   std::filesystem::create_directories(path / "data");
   return path;
 }
@@ -467,9 +469,9 @@ TEST(DazFigure, WhatACharacterWearsIsFittedToHerShape) {
     AssetStore cached(Library({library()}), cache);
     const auto again = loadAsset(cached, request);
     EXPECT_TRUE(again) << again.error();
-    return again ? again->model.vertices : std::vector<fv::scene::ModelVertices>();
+    return again ? again->model.vertices : fv::scene::SharedItems<fv::scene::ModelVertices>();
   };
-  const auto sameAsFirst = [&](const std::vector<fv::scene::ModelVertices>& sets) {
+  const auto sameAsFirst = [&](const fv::scene::SharedItems<fv::scene::ModelVertices>& sets) {
     ASSERT_EQ(sets.size(), model.vertices.size());
     for(size_t set = 0; set < sets.size(); ++set)
       EXPECT_EQ(sets[set].vertices.positions, model.vertices[set].vertices.positions) << set;
@@ -794,10 +796,9 @@ TEST(DazFigure, ACharacterIsDrawnSubdividedWithHerHdDetail) {
   // her body's detail: each finest vertex's move, and how alike the moves at either end of each edge are
   const fv::scene::ModelVertices& body = model.vertices[0];
   ASSERT_TRUE(body.subdivision);
-  fv::scene::Subdivision plain = *body.subdivision;
-  plain.detail.clear();
-  const auto             with    = fv::scene::refine(*body.subdivision, body.vertices.positions),
-                         without = fv::scene::refine(plain, body.vertices.positions);
+  ASSERT_TRUE(body.detail);
+  const auto             with    = fv::scene::refine(*body.subdivision, body.vertices.positions, body.detail.get()),
+                         without = fv::scene::refine(*body.subdivision, body.vertices.positions);
   std::vector<glm::vec3> move(body.subdivision->finestCount(), glm::vec3(0.0f));
   for(size_t i = 0; i < body.subdivision->vertexOf.size(); ++i)
     move[body.subdivision->vertexOf[i]] = with.positions[i] - without.positions[i];

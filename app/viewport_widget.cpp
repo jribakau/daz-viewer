@@ -2,11 +2,18 @@
 
 #include "engine/render/device.hpp"
 
+#include <QCursor>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
 
 namespace fv::app {
+
+namespace {
+// How long a drag of the gizmo's pointer moves wait for the others of the same frame before the last
+// is sent, ms: a mouse reports far faster than a figure is reposed and drawn
+constexpr int kGizmoSendMs = 16;
+}  // namespace
 
 ViewportWidget::ViewportWidget(render::Device& device, QWidget* parent)
     : QWidget(parent)
@@ -18,6 +25,22 @@ ViewportWidget::ViewportWidget(render::Device& device, QWidget* parent)
   setAttribute(Qt::WA_NoSystemBackground);
   setAttribute(Qt::WA_OpaquePaintEvent);
   setFocusPolicy(Qt::StrongFocus);
+  setMouseTracking(true);  // the gizmo's handle under the pointer is lit
+  m_gizmoSend.setSingleShot(true);
+  connect(&m_gizmoSend, &QTimer::timeout, this, [this] {
+    if(m_session && m_gizmoDrag)
+      m_session->dragGizmo(m_gizmoAt);
+  });
+}
+
+glm::vec2 ViewportWidget::shareOf(const QPointF& at) const {
+  return glm::vec2(float(at.x()), float(at.y())) / glm::max(glm::vec2(float(width()), float(height())), glm::vec2(1.0f));
+}
+
+void ViewportWidget::showGizmoCursor(bool over) {
+  const Qt::CursorShape shape = m_gizmoDrag ? Qt::ClosedHandCursor : over ? Qt::OpenHandCursor : Qt::ArrowCursor;
+  if(cursor().shape() != shape)
+    setCursor(shape);
 }
 
 ViewportWidget::~ViewportWidget() {
@@ -69,12 +92,20 @@ void ViewportWidget::resizeEvent(QResizeEvent* event) {
 
 // The camera's placeholder controls (session::OrbitCamera): left drag orbits, middle drag pans, the
 // wheel dollies, F frames the scene. A left click (ClickOrDrag) selects what is under it, or nothing;
-// Esc selects nothing.
+// Esc selects nothing. A left press on a handle of the Pose tab's gizmo drags it instead, the handle
+// under the pointer lit.
 void ViewportWidget::mousePressEvent(QMouseEvent* event) {
   m_lastPointer = event->position();
+  setFocus();
+  // a press on a handle of the gizmo drags it: no click, no orbit
+  if(event->button() == Qt::LeftButton && m_session && m_session->pressGizmo(shareOf(event->position()))) {
+    m_gizmoDrag = true;
+    m_gizmoAt   = shareOf(event->position());
+    showGizmoCursor(true);
+    return;
+  }
   if(event->button() == Qt::LeftButton)
     m_left.press({float(event->position().x()), float(event->position().y())});
-  setFocus();
 }
 
 void ViewportWidget::mouseMoveEvent(QMouseEvent* event) {
@@ -83,6 +114,19 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event) {
   m_lastPointer         = event->position();
   if(!m_session)
     return;
+  if(m_gizmoDrag && !(event->buttons() & Qt::LeftButton)) {
+    // its release never came here (a dialog took it): the drag ends where it last was, and this is a hover
+    endGizmoDrag(m_gizmoAt);
+  } else if(m_gizmoDrag) {
+    m_gizmoAt = shareOf(event->position());
+    if(!m_gizmoSend.isActive())
+      m_gizmoSend.start(kGizmoSendMs);
+    return;
+  }
+  if(event->buttons() == Qt::NoButton) {
+    showGizmoCursor(m_session->hoverGizmo(shareOf(event->position())));
+    return;
+  }
   if(event->buttons() & Qt::LeftButton) {
     if(drag != glm::vec2(0.0f))
       m_session->orbit(drag.x, drag.y);
@@ -93,9 +137,31 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event) {
 void ViewportWidget::mouseReleaseEvent(QMouseEvent* event) {
   if(event->button() != Qt::LeftButton)
     return;
+  if(m_gizmoDrag) {
+    endGizmoDrag(shareOf(event->position()));
+    return;
+  }
   const glm::vec2 at(float(event->position().x()), float(event->position().y()));
   if(m_left.release(at) && m_session && width() > 0 && height() > 0)
     m_session->pickAt(at / glm::vec2(float(width()), float(height())));
+}
+
+void ViewportWidget::endGizmoDrag(glm::vec2 at) {
+  // its last move goes now, then the drag ends
+  m_gizmoSend.stop();
+  m_gizmoDrag = false;
+  if(!m_session)
+    return;
+  m_session->dragGizmo(at);
+  m_session->releaseGizmo();
+  showGizmoCursor(m_session->hoverGizmo(at));
+}
+
+void ViewportWidget::focusOutEvent(QFocusEvent* event) {
+  QWidget::focusOutEvent(event);
+  // the focus gone mid-drag (another window, a dialog): the release won't come here, so the drag ends
+  if(m_gizmoDrag)
+    endGizmoDrag(m_gizmoAt);
 }
 
 void ViewportWidget::wheelEvent(QWheelEvent* event) {
@@ -103,6 +169,12 @@ void ViewportWidget::wheelEvent(QWheelEvent* event) {
   if(m_session)
     m_session->dolly(float(event->angleDelta().y()) / kEighthsOfADegreePerNotch);
   event->accept();
+}
+
+void ViewportWidget::leaveEvent(QEvent* event) {
+  QWidget::leaveEvent(event);
+  if(m_session && !m_gizmoDrag)
+    m_session->hoverGizmo(glm::vec2(-1.0f));  // off the view: no handle is under the pointer
 }
 
 void ViewportWidget::keyPressEvent(QKeyEvent* event) {

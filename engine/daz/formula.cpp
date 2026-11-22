@@ -141,26 +141,46 @@ float spline(float x, std::span<const Formula::Knot> given, bool linear) {
 }
 
 float ChannelValues::own(ChannelKey channel) const {
-  const auto found = m_own.find(channel);
-  return found == m_own.end() ? 0.0f : found->second;
+  if(const auto found = m_own.find(channel); found != m_own.end())
+    return found->second;
+  if(m_graph)
+    if(const auto found = m_graph->own.find(channel); found != m_graph->own.end())
+      return found->second;
+  return 0.0f;
+}
+
+std::array<const std::vector<const Formula*>*, 2> ChannelValues::into(ChannelKey channel) const {
+  std::array<const std::vector<const Formula*>*, 2> out{};
+  if(m_graph)
+    if(const auto found = m_graph->into.find(channel); found != m_graph->into.end())
+      out[0] = &found->second;
+  if(const auto found = m_into.find(channel); found != m_into.end())
+    out[1] = &found->second;
+  return out;
 }
 
 float ChannelValues::value(ChannelKey channel) {
   if(const auto done = m_done.find(channel); done != m_done.end())
     return done->second;
-  float      value = own(channel);
-  const auto into  = m_into.find(channel);
-  if(into != m_into.end()) {
+  float      value    = own(channel);
+  const auto formulas = into(channel);
+  if(formulas[0] || formulas[1]) {
     if(!m_working.insert(channel).second)
       return value;  // a loop: what is in it reads as its own value
     for(const bool multiplying : {false, true})
-      for(const Formula* formula : into->second)
-        if(formula->multiplies == multiplying)
-          value = multiplying ? value * evaluate(*formula) : value + evaluate(*formula);
+      for(const std::vector<const Formula*>* list : formulas)
+        if(list)
+          for(const Formula* formula : *list)
+            if(formula->multiplies == multiplying)
+              value = multiplying ? value * evaluate(*formula) : value + evaluate(*formula);
     m_working.erase(channel);
   }
-  if(const auto limits = m_limits.find(channel); limits != m_limits.end())
+  const auto limits = m_limits.find(channel);
+  if(limits != m_limits.end())
     value = std::clamp(value, limits->second.first, limits->second.second);
+  else if(m_graph)
+    if(const auto held = m_graph->limits.find(channel); held != m_graph->limits.end())
+      value = std::clamp(value, held->second.first, held->second.second);
   m_done[channel] = value;
   return value;
 }

@@ -44,9 +44,9 @@ constexpr uint32_t kMostHdLevels = 7;
 std::expected<HdMorph, std::string> readDhdm(std::span<const std::byte> bytes, uint32_t mostLevels);
 
 /// Adds `morph`'s edits for the levels `subdivision` makes, their offsets times `scale` (a morph's
-/// weight times a centimetre's units), to its detail: each on its level's vertex, in the frame of the
+/// weight times a centimetre's units), to `detail`: each on its level's vertex, in the frame of the
 /// corner of `cage`'s face it lies in (a frame a face corner, made the first time any detail is added)
 /// @return how many edits it couldn't place: for levels it doesn't make, or faces or corners it hasn't
-size_t addDetail(scene::Subdivision& subdivision, const PolygonMesh& cage, const HdMorph& morph, float scale);
+size_t addDetail(scene::SubdivisionDetail& detail, const scene::Subdivision& subdivision, const PolygonMesh& cage, const HdMorph& morph, float scale);
 
 }  // namespace fv::daz

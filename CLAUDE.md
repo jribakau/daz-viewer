@@ -53,7 +53,7 @@ late (`core::Urgency::Late`: the lowest priority, and a process-wide cap on how 
 the log; an import's threads are `core::parallelFor`'s, not a `std::async` each. What is slow to make of the
 library's files (a Morphs folder's index, what an item's vertices are fitted by) is kept between runs in the user's
 cache folder (`daz/disk_cache.*`; `%LOCALAPPDATA%/Figure Viewer/Figure Viewer/cache/daz`), checked against the files'
-sizes and times: bump `kIndexCacheVersion` (`daz/morph.cpp`) or `kBindingCacheVersion` (`daz/figure.cpp`) whenever
+sizes and times: bump `kIndexCacheVersion` (`daz/morph.cpp`) or `kBindingCacheVersion` (`daz/editable.cpp`) whenever
 the same files would be indexed or fitted otherwise. A scene file's view
 through its active camera prop is its view, kept upright.
 Tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
@@ -90,6 +90,51 @@ what was read is kept in the disk cache, so bump `kCacheVersion` (`library/index
 read otherwise. It indexes the first time it shows; its cards' pictures are decoded off the UI thread as they are drawn
 (`app/thumbnails.*`). A figure, a prop, a set or a light preset goes into the scene through `Session::addDazAsset`;
 `--add-daz <library path>` adds one in a smoke run, and `--library` shows the Library in one.
+
+A loaded DAZ figure stays editable (`daz/editable.*`, `daz::EditableFigure`, kept on `doc::Prop::figure` and shared by
+every version): its meshes at rest, its rig, its formulas (one `ChannelGraph`), what its items are bound by, its SubD
+refinements; a dial's deltas and an HD morph are read the first time they are used and kept by the figure while it
+lives (`daz::KeptOnce`, not the store); a dial whose deltas only an item's copy holds (Genesis 9's Eye Pupils
+Dilate) moves that item, and a real dial takes its id over an alias of it (`alias_head_` files). `reshape`
+makes a new `scene::Model` from dial values and bones' channels (`daz::ShapeValues`), sharing what came out the same:
+a model's vertex sets are shared one by one (`scene::SharedItems`), its parts and skin weights whole
+(`scene::SharedVector`), a SubD set's HD detail apart from its refinement (`ModelVertices::detail`). The dials the
+user set are the prop's `shaping` (a scene file's `figure.morphs`, by the old app's names: a character's dial by its
+id, the rest by their file's name, those off where the figure's file stands them; one the figure hasn't is kept as it
+came and saved back), with its bones' channels (`figure.pose`, a shape preset's scale too); `Session::setDials` makes a
+version at once and reshapes on a worker of its own (`m_shaper`): until the model catches up the version drawn stays,
+and dials set meanwhile go after it, the newest only. A version posed while a drag went on is drawn on the way to the
+newest, not dropped; after an undo, a redo or an open (`m_jumps`) neither a draw nor a reshape asked for before goes
+into the version now. Steps more than `kShapedSteps` away share one model of the figure and are reshaped when gone
+back to (`thinHistory`); a drag is one undo step however long it pauses (`doc::History::Merge::Gesture`). The Morphs
+tab (`app/morphs_panel.*`, its sorting in `app/morph_list.*`, the old app's morphList.ts) lists the dials of the figure
+selected, else the last, else the only one (`morphTarget`; an Editing box picks between several), with the old app's
+body sliders (`daz/body_sliders.*`, its Shape tab), keys (Tab, the arrows, Page Up and Down, Home, End, Enter) and
+number field; a shape preset from the Library goes on that figure (`Session::applyShapePreset`, `daz/shape_preset.*`),
+and what it did is a `Session::Notice` in the status bar. `--dial name=value` sets a dial of the first figure in a smoke run.
+
+A figure is posed through the same reshape: its bones' channels are the prop's `shaping->pose` (a scene file's
+`figure.pose`, the old app's `{bone, kind, axis, value}`), `Session::setPose` holding each within its DSON limits
+(`daz::ChannelControl`, read with the rig: label, min, max, clamped, locked, visible) and leaving out what isn't posed
+or is back at its files' value (`daz::applyPose`); the joint correctives follow as the formulas read the bones, and
+each reshape keeps its bones as posed (`daz::Shape::bones`). `daz/pose.*` lists a figure's own bones as the Pose tab
+does (`daz::PoseRig`, made once by the figure: the old app's groups, counterparts by name, the face rig; every channel
+not locked, those DAZ Studio hides too, `PoseAxis::hidden`, as the old app posed them) and holds the tools (reset, Zero
+Figure Pose, mirror, symmetry, copy, the eyes' aim, a joint's Euler forms); what reads the whole pose reads it in one
+pass (`daz::PoseReading`), not channel by channel. A scene file's names of a channel's kind and axis are
+`io/pose_names.hpp`'s. The Pose tab (`app/pose_panel.*`; its list in `app/pose_bones.*`, each open group's bones with
+their sliders, made as a group opens; its order and ranges in `app/pose_list.*`) edits the figure the Morphs tab's rule
+picks, and reads the document only while it shows; while it shows (`Session::setPosing`, from
+`Sidebar::setTabListener`) a click picks a bone: the strongest skin of the vertex nearest the hit, each where its
+strongest joint poses it, found on a worker of its own, not behind a reshape (`daz::pickBone`, `PoseRig::pickOf`: the
+face rig's head, a twist helper's limb), and dropped if the selection was asked for since; and the selected bone has a
+gizmo (`scene::Gizmo`, laid out by `scene::gizmoLines`; its rings about the joint's channel axes, a gimbal's, or the
+world's, an arrow per move channel and a plane per two) that `session/session_pose.cpp` hits and drags
+(`session/pose_gizmo.*`, one undo step a drag, from the document's values) and the render thread draws after the
+outline (`render/gizmo_pass.*`, `shaders/gizmo.slang`), never into a capture. A pose preset from the Library goes on
+through `applyPosePreset` (the shape preset's reader: its last keys); Load… takes one from a content folder the
+library hasn't too (`daz::Library::placeOf`: a `data` folder above it). `--pose bone/kind/axis=value` poses the first
+figure in a smoke run, the Pose tab shown and its gizmo drawn.
 
 ## Conventions for `engine/` and `app/`
 

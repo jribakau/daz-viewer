@@ -267,6 +267,10 @@ void Viewport::setSelection(uint32_t prop) {
   post([this, prop] { m_renderer.select(prop); });
 }
 
+void Viewport::setGizmo(scene::Gizmo gizmo) {
+  post([this, gizmo = std::move(gizmo)]() mutable { m_renderer.setGizmo(std::move(gizmo)); });
+}
+
 std::string Viewport::failure() const {
   std::lock_guard lock(m_failureMutex);
   return m_failure;

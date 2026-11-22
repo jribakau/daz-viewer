@@ -27,6 +27,16 @@ struct MorphDial {
   std::optional<std::pair<float, float>> limits;           ///< what its value is clamped to; none when it isn't
   uint32_t                               vertexCount = 0;  ///< the mesh its deltas are for; 0 for a controller
   std::string                            hdFile;  ///< the library path of its HD detail (a .dhdm), when it has one
+  // what its channel says of it, for a list of dials
+  std::string label;            ///< its channel's label; empty when it has none
+  std::string group;            ///< DAZ's parameter group, its modifier's ("/Full Body/People/Feminine")
+  std::string region;           ///< DAZ's region ("Legs")
+  std::string presentation;     ///< its presentation's type ("Modifier/Shape")
+  std::string type;             ///< its channel's type ("float", "bool", "alias"); empty when it says none
+  bool        visible  = true;  ///< its channel is shown (a dial's file can hide it)
+  float       min      = 0.0f;  ///< its channel's range, as a slider's; none given: 0 to 1
+  float       max      = 1.0f;
+  bool        formulas = false;  ///< its file holds formulas (it drives other dials or bones)
 };
 
 /// What a figure's Morphs folders hold, read once: each dial, and the formulas their files bring

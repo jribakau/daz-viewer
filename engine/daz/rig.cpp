@@ -45,6 +45,36 @@ void takeAxes(std::optional<Element> channels, glm::vec3& into) {
     }
 }
 
+// A yes or no member (DSON writes true and false, an older tool 1 and 0), or `fallback`
+bool flagOf(Element e, std::string_view key, bool fallback) {
+  const auto held   = member(e, key);
+  bool       flag   = fallback;
+  double     number = 0.0;
+  if(held && held->get_bool().get(flag) != simdjson::SUCCESS)
+    flag = held->get_double().get(number) == simdjson::SUCCESS ? number != 0.0 : fallback;
+  return flag;
+}
+
+// How `channel` (a DSON channel: its label, min, max, clamped, locked, visible) may be posed
+ChannelControl controlOf(Element channel) {
+  return {.label   = std::string(textOf(channel, "label", textOf(channel, "name"))),
+          .min     = float(numberOf(channel, "min", -kUnlimited)),
+          .max     = float(numberOf(channel, "max", kUnlimited)),
+          .clamped = flagOf(channel, "clamped", false),
+          .locked  = flagOf(channel, "locked", false),
+          .visible = flagOf(channel, "visible", true)};
+}
+
+// The x, y and z of a channel array's controls, into `bone`'s of `motion`
+void takeControls(std::optional<Element> channels, Motion motion, Bone& bone) {
+  simdjson::dom::array list;
+  if(!channels || channels->get_array().get(list) != simdjson::SUCCESS)
+    return;
+  for(const Element channel : list)
+    if(const int axis = axisOf(textOf(channel, "id")); axis >= 0)
+      bone.controls[channelSlot(motion, axis)] = controlOf(channel);
+}
+
 // what a formula's output names a joint's end point by, and the properties of each motion and of a
 // joint's centre and axes
 constexpr std::string_view kEndPoint      = "end_point";
@@ -93,6 +123,7 @@ Bone readBone(Element node) {
   const std::string id(textOf(node, "id"));
   Bone              bone{.id = id, .name = std::string(textOf(node, "name", id))};
   takeAxes(member(node, "center_point"), bone.center);
+  takeAxes(member(node, "end_point"), bone.end);
   takeAxes(member(node, "orientation"), bone.orientation);
   const std::string_view order = textOf(node, "rotation_order");
   if(std::ranges::contains(kRotationOrders, order))
@@ -101,6 +132,12 @@ Bone readBone(Element node) {
   if(const auto held = member(node, "inherits_scale"); held && held->get_bool().get(inherits) == simdjson::SUCCESS)
     bone.inheritsScale = inherits;
   takeChannels(node, bone.channels);
+  bone.label = std::string(textOf(node, "label"));
+  takeControls(member(node, "rotation"), Motion::Rotation, bone);
+  takeControls(member(node, "translation"), Motion::Translation, bone);
+  takeControls(member(node, "scale"), Motion::Scale, bone);
+  if(const auto general = member(node, "general_scale"); general && general->is_object())
+    bone.controls[channelSlot(Motion::Scale, kGeneralAxis)] = controlOf(*general);
   return bone;
 }
 

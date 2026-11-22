@@ -3,11 +3,16 @@
 #include "app/folders.hpp"
 #include "app/image_saver.hpp"
 #include "app/library_dock.hpp"
+#include "app/morphs_panel.hpp"
+#include "app/pose_panel.hpp"
 #include "app/render_panel.hpp"
 #include "app/scene_panel.hpp"
 #include "app/sidebar.hpp"
 #include "app/stage_panels.hpp"
 #include "app/viewport_widget.hpp"
+#include "engine/daz/editable.hpp"
+#include "engine/daz/pose.hpp"
+#include "engine/io/pose_names.hpp"
 #include "engine/render/device.hpp"
 #include "engine/session/session.hpp"
 
@@ -66,7 +71,8 @@ constexpr char  kSceneExtension[] = ".fvscene";
 // scene goes through anything), and how often an unattended run looks whether a draw is done
 constexpr float kTimingNudge  = 0.01f;
 constexpr int   kTimingPollMs = 100;
-constexpr int   kLibraryWidth = 560;  // px, the Library's before it is ever resized: four cards across
+constexpr int   kLibraryWidth = 560;   // px, the Library's before it is ever resized: four cards across
+constexpr int   kNoticeMs     = 6000;  // how long a notice (what a shape preset did) stays in the status bar
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -93,7 +99,17 @@ MainWindow::MainWindow(render::Device& device)
       new RenderPanel([this](const render::RenderSettings& settings) { m_viewport->viewport().setSettings(settings); });
   m_lightPanel  = new LightPanel(*m_session);
   m_cameraPanel = new CameraPanel(*m_session);
+  m_morphsPanel = new MorphsPanel(*m_session);
+  m_posePanel   = new PosePanel(*m_session);
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
+  m_sidebar->addTab("morphs", tr("Morphs"),
+                    tr("The selected DAZ figure's dials: its shape, its face, its expressions and the rest"), m_morphsPanel);
+  m_sidebar->addTab("pose", tr("Pose"),
+                    tr("The selected DAZ figure's bones: pick one in the list or on the figure, and turn it by its "
+                       "sliders or the gizmo"),
+                    m_posePanel);
+  // a click in the view picks a bone, and the gizmo is drawn, while the Pose tab shows
+  m_sidebar->setTabListener([this](const QString& tab) { m_posePanel->setShown(tab == "pose"); });
   m_sidebar->addTab("light", tr("Light"),
                     tr("What lights the scene: the environment, the sun, the background and ground"), m_lightPanel);
   m_sidebar->addTab("camera", tr("Camera"), tr("The lens, and the exposure the picture is developed with"), m_cameraPanel);
@@ -113,6 +129,19 @@ MainWindow::MainWindow(render::Device& device)
   });
   addDockWidget(Qt::RightDockWidgetArea, m_sidebar);
   m_library = new LibraryDock(this, [this](const std::string& file, library::Kind kind) {
+    // a shape preset goes on the figure the Morphs tab edits: the one selected, else the last, else
+    // the only one
+    if(kind == library::Kind::Shape) {
+      m_session->applyShapePreset(m_morphsPanel->figure(), file);
+      updateStatus();
+      return;
+    }
+    // a pose on the figure the Pose tab edits, by the same rule
+    if(kind == library::Kind::Pose) {
+      m_session->applyPosePreset(m_posePanel->figure(), file);
+      updateStatus();
+      return;
+    }
     // what a scene file names it: a figure a character, a set a set, anything else a DAZ prop
     addDazAsset(QString::fromStdString(file), kind == library::Kind::Figure ? "character" :
                                               kind == library::Kind::Set    ? "set" :
@@ -218,6 +247,10 @@ void MainWindow::documentChanged() {
     m_redo->setText(history.canRedo() ? tr("&Redo %1").arg(QString::fromStdString(history.redoLabel())) : tr("&Redo"));
   }
   m_scenePanel->refresh();
+  if(m_morphsPanel)
+    m_morphsPanel->refresh();
+  if(m_posePanel)
+    m_posePanel->refresh();
 }
 
 bool MainWindow::save() {
@@ -343,6 +376,66 @@ void MainWindow::showUnattended() {
   lower();
 }
 
+void MainWindow::setDialOnceDrawn() {
+  const session::Session::SceneInfo& scene = m_session->sceneInfo();
+  if(scene.loading || scene.triangles == 0)
+    return;  // the scene, or the dial, is still on its way
+  const auto& [dial, value] = *m_dialWhenDrawn;
+  if(m_dialSet) {
+    LOGI("Dial: %s set to %g: reshaped in %.1f ms, drawn %.0f ms after it was set\n", dial.c_str(), double(value),
+         scene.shapedMs, scene.drawnMs);
+    m_dialWhenDrawn.reset();
+    return;
+  }
+  // the first DAZ figure's, selected, set as its Morphs tab sets it
+  const doc::Scene& document = *m_session->document().scene;
+  const auto figure = std::ranges::find_if(document.props, [](const doc::Prop& prop) { return prop.figure != nullptr; });
+  const std::string name = figure == document.props.end() ? std::string() : figure->figure->nameOf(dial);
+  if(name.empty()) {
+    LOGE("Dial: the scene has no DAZ figure with a dial %s\n", dial.c_str());
+    m_dialWhenDrawn.reset();
+    return;
+  }
+  m_session->setSelected(figure->id);
+  m_session->setDials(figure->id, {{name, value}}, "Set " + name);
+  m_dialSet = true;
+}
+
+void MainWindow::setPoseWhenDrawn(std::string bone, std::string kind, std::string axis, float value) {
+  m_poseWhenDrawn = PoseWhenDrawn{.bone = std::move(bone), .kind = std::move(kind), .axis = std::move(axis), .value = value};
+}
+
+void MainWindow::setPoseOnceDrawn() {
+  const session::Session::SceneInfo& scene = m_session->sceneInfo();
+  if(scene.loading || scene.triangles == 0)
+    return;  // the scene, or the pose, is still on its way
+  PoseWhenDrawn& wanted = *m_poseWhenDrawn;
+  if(wanted.set) {
+    LOGI("Pose: %s %s %s set to %g: reshaped in %.1f ms, drawn %.0f ms after it was set\n", wanted.bone.c_str(),
+         wanted.kind.c_str(), wanted.axis.c_str(), double(wanted.value), scene.shapedMs, scene.drawnMs);
+    m_poseWhenDrawn.reset();
+    return;
+  }
+  // the first DAZ figure's bone, picked as the Pose tab picks it (its gizmo drawn), its channel set
+  const doc::Scene& document = *m_session->document().scene;
+  const auto figure = std::ranges::find_if(document.props, [](const doc::Prop& prop) { return prop.figure != nullptr; });
+  const daz::PoseBone* bone = figure == document.props.end() ? nullptr : figure->figure->poseRig().find(wanted.bone);
+  const std::optional<int> kind = io::poseKindOf(wanted.kind);
+  const std::optional<int> axis = io::poseAxisOf(wanted.axis);
+  if(!bone || !kind || !axis) {
+    LOGE("Pose: the scene has no DAZ figure with a bone %s, or %s %s is no channel\n", wanted.bone.c_str(),
+         wanted.kind.c_str(), wanted.axis.c_str());
+    m_poseWhenDrawn.reset();
+    return;
+  }
+  m_sidebar->showTab("pose");  // the tab's list made and shown, the bone's group opened
+  m_session->setPosing(true);
+  m_session->selectBone(figure->id, uint32_t(bone - figure->figure->poseRig().bones.data()));
+  const daz::PoseValue value{.bone = bone->id, .motion = daz::Motion(*kind), .axis = *axis, .value = wanted.value};
+  m_session->setPose(figure->id, std::span(&value, 1), "Set " + bone->label);
+  wanted.set = true;
+}
+
 void MainWindow::addDazAsset(const QString& file, const QString& kindName) {
   m_session->addDazAsset(file.toStdString(), kindName.toStdString());
   updateStatus();
@@ -367,7 +460,19 @@ void MainWindow::openDialog() {
 
 void MainWindow::updateStatus() {
   // taken before any dialog: the status timer runs on under it, comes back here, and finds them gone
-  for(const std::string& error : m_session->takeErrors()) {
+  const std::vector<std::string>              errors  = m_session->takeErrors();
+  const std::vector<session::Session::Notice> notices = m_session->takeNotices();
+  // what isn't a failure is said in the status bar for a while (the log has it too), and a shape
+  // preset's in the Library's status line, where it was put on
+  for(const session::Session::Notice& notice : notices) {
+    const QString text = QString::fromStdString(notice.text);
+    LOGI("Notice: %s\n", notice.text.c_str());
+    statusBar()->showMessage(text, kNoticeMs);
+    using About = session::Session::Notice::About;
+    if(notice.about == About::ShapePreset || notice.about == About::PosePreset)
+      m_library->showNote(text);
+  }
+  for(const std::string& error : errors) {
     if(m_unattended)
       LOGE("Open: %s\n", error.c_str());
     else
@@ -385,8 +490,14 @@ void MainWindow::updateStatus() {
   const session::Session::SceneInfo& scene = m_session->sceneInfo();
   if(m_pickWhenDrawn && !scene.loading && scene.triangles > 0)
     m_session->pickAt(*std::exchange(m_pickWhenDrawn, std::nullopt));
+  if(m_dialWhenDrawn)
+    setDialOnceDrawn();
+  if(m_poseWhenDrawn)
+    setPoseOnceDrawn();
   QString sceneText;
-  if(scene.loading)
+  if(scene.shaping)
+    sceneText = tr(" · shaping…");
+  else if(scene.loading)
     sceneText = tr(" · loading %1…").arg(QString::fromStdString(scene.loadingName));
   else if(scene.triangles > 0)
     sceneText = tr(" · %1: %L2 triangles, %3 BLAS, %4 instances")
@@ -443,6 +554,10 @@ QString MainWindow::selectionName() const {
     if(node && prop.model && *node < prop.model->nodes.size() && !prop.model->nodes[*node].name.empty()
        && prop.model->nodes[*node].name != prop.name)
       name += tr(" › %1").arg(QString::fromStdString(prop.model->nodes[*node].name));
+    // a figure's bone picked to pose
+    if(const std::optional<uint32_t> bone = m_session->selectedBone();
+       bone && prop.figure && *bone < prop.figure->poseRig().bones.size())
+      name += tr(" › %1").arg(QString::fromStdString(prop.figure->poseRig().bones[*bone].label));
     return name;
   }
   return {};

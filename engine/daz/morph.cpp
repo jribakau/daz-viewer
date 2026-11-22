@@ -27,7 +27,14 @@ constexpr std::string_view kDeltas = "deltas";
 // version of what skim() takes from a file. Bump it whenever skim, or the formulas it reads
 // (readFormula, drivesEndPoint), would take something else from the same file.
 constexpr std::string_view kIndexCache        = "morphs";
-constexpr uint32_t         kIndexCacheVersion = 1;
+constexpr uint32_t         kIndexCacheVersion = 2;
+// a channel's range where it gives none: a dial from nothing to all of it
+constexpr double kDefaultMin = 0.0, kDefaultMax = 1.0;
+// a cached dial's yes-or-no facts, a bit each of a byte: its channel shown, its file's formulas
+constexpr uint8_t kVisibleBit = 1, kFormulasBit = 2;
+// a channel's type that only stands for another dial's (Genesis 9's alias_head_ files name the head's
+// dials by those dials' own ids)
+constexpr std::string_view kAliasType = "alias";
 // The most a cached file's skim holds, past which the cache is taken as damaged
 constexpr uint64_t kMostCachedFiles = 1 << 20, kMostCachedDials = 1 << 16, kMostCachedSteps = 1 << 16;
 
@@ -52,7 +59,13 @@ Skimmed skim(const DsonFile& file) {
   for(const Element modifier : modifiers) {
     if(const auto channel = member(modifier, "channel")) {
       MorphDial dial{.id = std::string(textOf(modifier, "id")), .name = std::string(textOf(modifier, "name")), .file = file.name()};
-      dial.value   = float(numberOf(*channel, "current_value", numberOf(*channel, "value")));
+      // a yes or no channel's value is 1 or 0
+      bool on = false;
+      if(const auto held = member(*channel, "current_value") ? member(*channel, "current_value") : member(*channel, "value");
+         held && held->get_bool().get(on) == simdjson::SUCCESS)
+        dial.value = on ? 1.0f : 0.0f;
+      else
+        dial.value = float(numberOf(*channel, "current_value", numberOf(*channel, "value")));
       bool clamped = false;
       if(const auto held = member(*channel, "clamped"); held && held->get_bool().get(clamped) == simdjson::SUCCESS && clamped)
         dial.limits = std::pair(float(numberOf(*channel, "min")), float(numberOf(*channel, "max", 1.0)));
@@ -61,6 +74,18 @@ Skimmed skim(const DsonFile& file) {
         if(const auto hd = parseRef(textOf(*morph, "hd_url"), file.name()))
           dial.hdFile = hd->file;
       }
+      dial.label  = std::string(textOf(*channel, "label"));
+      dial.group  = std::string(textOf(modifier, "group"));
+      dial.region = std::string(textOf(modifier, "region"));
+      dial.type   = std::string(textOf(*channel, "type"));
+      if(const auto presentation = member(modifier, "presentation"))
+        dial.presentation = std::string(textOf(*presentation, "type"));
+      bool visible = true;
+      if(const auto held = member(*channel, "visible"); held && held->get_bool().get(visible) == simdjson::SUCCESS)
+        dial.visible = visible;
+      dial.min      = float(numberOf(*channel, "min", kDefaultMin));
+      dial.max      = float(numberOf(*channel, "max", kDefaultMax));
+      dial.formulas = member(modifier, "formulas").has_value();
       if(!dial.id.empty())
         out.dials.push_back(std::move(dial));
     }
@@ -94,6 +119,10 @@ void putSkim(CacheWriter& out, const Skimmed& skimmed) {
     out.put(dial.limits.value_or(std::pair(0.0f, 0.0f)));
     out.put(dial.vertexCount);
     out.put(dial.hdFile);
+    for(const std::string* text : {&dial.label, &dial.group, &dial.region, &dial.presentation, &dial.type})
+      out.put(*text);
+    out.put(uint8_t((dial.visible ? kVisibleBit : 0) | (dial.formulas ? kFormulasBit : 0)));
+    out.put(std::pair(dial.min, dial.max));
   }
   out.put(uint64_t(skimmed.formulas.size()));
   for(const Formula& formula : skimmed.formulas) {
@@ -110,12 +139,21 @@ bool getSkim(CacheReader& in, const std::string& file, Skimmed& skimmed) {
     return false;
   skimmed.dials.resize(dials);
   for(MorphDial& dial : skimmed.dials) {
-    uint8_t                 limited = 0;
-    std::pair<float, float> limits;
+    uint8_t                 limited = 0, flags = 0;
+    std::pair<float, float> limits, range;
     if(!in.get(dial.id) || !in.get(dial.name) || !in.get(dial.value) || !in.get(limited) || !in.get(limits)
        || !in.get(dial.vertexCount) || !in.get(dial.hdFile))
       return false;
-    dial.file = file;
+    for(std::string* text : {&dial.label, &dial.group, &dial.region, &dial.presentation, &dial.type})
+      if(!in.get(*text))
+        return false;
+    if(!in.get(flags) || !in.get(range))
+      return false;
+    dial.file     = file;
+    dial.visible  = (flags & kVisibleBit) != 0;
+    dial.formulas = (flags & kFormulasBit) != 0;
+    dial.min      = range.first;
+    dial.max      = range.second;
     if(limited)
       dial.limits = limits;
   }
@@ -226,10 +264,14 @@ std::shared_ptr<const MorphIndex> buildIndex(AssetStore& store, const std::strin
   for(size_t i = 0; i < files.size(); ++i) {
     out->unread += skimmed[i].unread + (failed[i] ? 1 : 0);
     for(MorphDial& dial : skimmed[i].dials) {
-      const auto at = uint32_t(out->dials.size());
-      if(!out->byId.try_emplace(dial.id, at).second)
-        continue;  // the first of an id wins
-      out->byName.try_emplace(lowered(dial.name), at);
+      const auto [at, added] = out->byId.try_emplace(dial.id, uint32_t(out->dials.size()));
+      if(!added) {
+        // the first of an id wins, but over an alias of it the dial it stands for
+        if(MorphDial& had = out->dials[at->second]; had.type == kAliasType && dial.type != kAliasType)
+          had = std::move(dial);
+        continue;
+      }
+      out->byName.try_emplace(lowered(dial.name), at->second);
       out->dials.push_back(std::move(dial));
     }
     std::ranges::move(skimmed[i].formulas, std::back_inserter(out->formulas));

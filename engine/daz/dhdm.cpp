@@ -99,28 +99,28 @@ std::expected<HdMorph, std::string> readDhdm(std::span<const std::byte> bytes, u
   return out;
 }
 
-size_t addDetail(scene::Subdivision& subdivision, const PolygonMesh& cage, const HdMorph& morph, float scale) {
+size_t addDetail(scene::SubdivisionDetail& detail, const scene::Subdivision& subdivision, const PolygonMesh& cage, const HdMorph& morph, float scale) {
   const size_t faces = cage.polygonCount();
   // a frame a cage face corner: the face's first, second and last corners, the corner's own and the one before
-  if(subdivision.frames.empty())
+  if(detail.frames.empty())
     for(size_t f = 0; f < faces; ++f) {
       const uint32_t s = cage.polygonStart[f], n = cage.polygonStart[f + 1] - s;
       for(uint32_t i = 0; i < n; ++i)
-        subdivision.frames.push_back({cage.corners[s], cage.corners[s + (n > 1 ? 1 : 0)], cage.corners[s + n - 1],
-                                      cage.corners[s + i], cage.corners[s + (i > 0 ? i - 1 : n - 1)]});
+        detail.frames.push_back({cage.corners[s], cage.corners[s + (n > 1 ? 1 : 0)], cage.corners[s + n - 1],
+                                 cage.corners[s + i], cage.corners[s + (i > 0 ? i - 1 : n - 1)]});
     }
   const size_t finest = subdivision.levels.size();
-  if(subdivision.detail.size() < std::min(finest, morph.levels.size()))
-    subdivision.detail.resize(std::min(finest, morph.levels.size()));
+  if(detail.levels.size() < std::min(finest, morph.levels.size()))
+    detail.levels.resize(std::min(finest, morph.levels.size()));
   size_t dropped = 0;
   for(size_t k = 0; k < morph.levels.size(); ++k) {
     if(k >= finest) {
       dropped += morph.levels[k].size();
       continue;
     }
-    const uint32_t              level = uint32_t(k) + 1;
-    const uint32_t              per  = 1u << (kBitsALevel * (level - 1));  // a level-1 face's descendants at this level
-    scene::Subdivision::Detail& into = subdivision.detail[k];
+    const uint32_t level = uint32_t(k) + 1;
+    const uint32_t per   = 1u << (kBitsALevel * (level - 1));  // a level-1 face's descendants at this level
+    scene::SubdivisionDetail::Level& into = detail.levels[k];
     for(const HdEdit& edit : morph.levels[k]) {
       if(edit.face >= faces || edit.corner >= kQuad) {
         ++dropped;

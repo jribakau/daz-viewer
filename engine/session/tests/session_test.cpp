@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include "engine/daz/editable.hpp"
 #include "engine/io/scene_file.hpp"
 
 #include <chrono>
@@ -42,6 +43,11 @@ public:
     }
     job();
     return true;
+  }
+  /// Waits, up to `timeout`, until `count` jobs are posted and not run; false when they don't come
+  bool waitForJobs(size_t count, std::chrono::milliseconds timeout = 10s) {
+    std::unique_lock lock(m_mutex);
+    return m_posted.wait_for(lock, timeout, [&] { return m_jobs.size() >= count; });
   }
 
 private:
@@ -803,6 +809,302 @@ TEST(Session, ASaveThatFailsSaysWhyAndLeavesTheDocumentModified) {
   EXPECT_NE(error.find("scene.fvscene"), std::string::npos) << error;
   EXPECT_TRUE(session.modified());
   EXPECT_TRUE(session.scenePath().empty());
+}
+
+namespace {
+// A content library of a figure (a quad, a metre on a side, on the floor) with two dials: Lift raises a
+// corner 10 cm, Wide pushes another out 10 cm; a character of it whose file sets Wide; and a shape
+// preset that lifts it three quarters and scales it a tenth up
+std::filesystem::path writeFigureLibrary() {
+  // the test's own: tests run beside each other write their files apart
+  const std::filesystem::path library = folder() / "daz figure" / testing::UnitTest::GetInstance()->current_test_info()->name();
+  const auto put = [&](const std::string& file, const std::string& text) {
+    std::filesystem::create_directories((library / file).parent_path());
+    std::ofstream(library / file, std::ios::binary) << text;
+  };
+  put("data/fig/fig.dsf", R"({"geometry_library": [{"id": "body", "type": "polygon_mesh",
+      "vertices": {"count": 4, "values": [[0, 0, 0], [100, 0, 0], [100, 0, 100], [0, 0, 100]]},
+      "polygon_material_groups": {"count": 1, "values": ["Skin"]}, "polylist": {"count": 1, "values": [[0, 0, 0, 3, 2, 1]]}}],
+    "node_library": [{"id": "Fig", "type": "figure"}]})");
+  put("data/fig/Morphs/Test/Shapes/Lift.dsf", R"({"modifier_library": [{"id": "Lift", "name": "Lift", "parent": "#Fig",
+      "channel": {"id": "value", "label": "Lift", "value": 0}, "morph": {"vertex_count": 4, "deltas": {"values": [[0, 0, 10, 0]]}}}]})");
+  put("data/fig/Morphs/Test/Shapes/Wide.dsf", R"({"modifier_library": [{"id": "Wide", "name": "Wide", "parent": "#Fig",
+      "channel": {"id": "value", "label": "Wide", "value": 0}, "morph": {"vertex_count": 4, "deltas": {"values": [[1, 10, 0, 0]]}}}]})");
+  put("People/Fig.duf", R"({"asset_info": {"type": "figure"}, "scene": {
+    "nodes": [{"id": "Fig", "url": "/data/fig/fig.dsf#Fig", "geometries": [{"id": "Fig-1", "url": "/data/fig/fig.dsf#body"}]}],
+    "modifiers": [{"id": "Wide", "url": "/data/fig/Morphs/Test/Shapes/Wide.dsf#Wide", "channel": {"id": "value", "current_value": 1}}]}})");
+  put("Presets/Lifted.duf", R"({"asset_info": {"type": "preset_shape"}, "scene": {"animations": [
+    {"url": "name://@selection#Lift:?value", "keys": [[0, 0.75]]},
+    {"url": "name://@selection:?scale/general/value", "keys": [[0, 1.1]]},
+    {"url": "name://Hair#Longer:?value", "keys": [[0, 1]]}]}})");
+  return library;
+}
+
+// Runs what the session hands back, the display building each scene it is asked for, until nothing
+// is on its way
+void settle(Session& session, FakeDisplay& display, UiQueue& ui) {
+  for(int jobs = 0; jobs < 100; ++jobs) {
+    for(FakeDisplay::Asked& asked : display.scenes)
+      if(asked.done)
+        std::exchange(asked.done, nullptr)({.triangles = asked.scene->placedTriangleCount()});
+    if(!session.sceneInfo().loading)
+      return;
+    ASSERT_TRUE(ui.runNext());
+  }
+  FAIL() << "the session never settled";
+}
+
+// The dials figure `id` of the document is shaped at
+fv::doc::DialValues dialsOf(const Session& session, uint32_t id) {
+  const fv::doc::Prop* prop = session.document().scene->find(id);
+  return prop && prop->shaping ? prop->shaping->dials : fv::doc::DialValues{};
+}
+}  // namespace
+
+TEST(Session, AFiguresDialsReshapeItADragIsOneStepAndASaveKeepsThem) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.setViewSize(800, 600);
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  const fv::doc::Prop& added = session.document().scene->props[0];
+  ASSERT_TRUE(added.figure);
+  ASSERT_TRUE(added.shaping && added.shape);
+  const uint32_t id     = added.id;
+  const auto     before = session.document().scene;
+  const size_t   asked  = display.scenes.size();
+
+  // a new version at once, its model reshaped after: the version drawn stays until then
+  session.setDials(id, {{"Lift", 0.5f}}, "Set Lift");
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Lift", 0.5f}}));
+  EXPECT_EQ(session.document().scene->props[0].model, added.model);
+  EXPECT_TRUE(session.sceneInfo().shaping);
+  EXPECT_EQ(display.scenes.size(), asked);
+  EXPECT_EQ(session.history().undoLabel(), "Set Lift");
+  settle(session, display, ui);
+  EXPECT_NE(session.document().scene->props[0].model, added.model);
+  ASSERT_GT(display.scenes.size(), asked);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.05f, 1e-5f);
+  const auto halfway = session.document().scene;
+
+  // a drag: one step, drawn at its last value
+  for(const float lift : {0.6f, 0.7f, 0.8f})
+    session.setDials(id, {{"Lift", lift}}, "Set Lift", "dial Lift");
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.08f, 1e-5f);
+  session.undo();
+  EXPECT_EQ(session.document().scene, halfway);
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.05f, 1e-5f);
+  session.undo();
+  EXPECT_EQ(session.document().scene, before);
+  EXPECT_EQ(session.history().undoLabel(), "Add Fig");
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.0f, 1e-5f);
+  session.redo();
+  session.redo();
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Lift", 0.8f}}));
+  settle(session, display, ui);
+
+  // back to where its file stands it: no longer the user's; every dial back to its rest, the
+  // character's own too
+  session.setDials(id, {{"Lift", 0.0f}}, "Set Lift");
+  EXPECT_TRUE(dialsOf(session, id).empty());
+  session.setDials(id, {{"Lift", 0.25f}}, "Set Lift");
+  session.resetDials(id);
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Wide", 0.0f}}));
+  EXPECT_EQ(session.history().undoLabel(), "Reset the dials of Fig");
+  session.setDials(id, {{"Lift", 0.25f}}, "Set Lift");
+  settle(session, display, ui);
+
+  // saved as the old app saved them, and read back
+  const std::filesystem::path path = folder() / "dialled.fvscene";
+  ASSERT_EQ(session.save(path), "");
+  const fv::io::SceneFile file = fv::io::readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  ASSERT_EQ(file.props.size(), 1u);
+  EXPECT_EQ(file.props[0].morphs, (std::vector<std::pair<std::string, float>>{{"Lift", 0.25f}, {"Wide", 0.0f}}));
+  Session reopened(display, ui.poster());
+  reopened.setContentLibrary({library});
+  reopened.open(path);
+  settle(reopened, display, ui);
+  ASSERT_EQ(reopened.document().scene->props.size(), 1u);
+  EXPECT_EQ(dialsOf(reopened, reopened.document().scene->props[0].id), (fv::doc::DialValues{{"Lift", 0.25f}, {"Wide", 0.0f}}));
+  EXPECT_FALSE(reopened.modified());
+}
+
+TEST(Session, AShapePresetPutsItsDialsAndScaleOnTheSelectedFigure) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  const uint32_t id = session.document().scene->props[0].id;
+  session.applyShapePreset(id, "Presets/Lifted.duf");
+  settle(session, display, ui);
+  EXPECT_EQ(session.history().undoLabel(), "Put Lifted on Fig");
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Lift", 0.75f}}));
+  const fv::doc::Prop& prop = session.document().scene->props[0];
+  ASSERT_EQ(prop.shaping->pose.size(), 1u);
+  EXPECT_EQ(prop.shaping->pose[0].bone, "Fig");
+  EXPECT_EQ(prop.shaping->pose[0].axis, fv::daz::kGeneralAxis);
+  EXPECT_FLOAT_EQ(prop.shaping->pose[0].value, 1.1f);
+  // the lift, a tenth larger
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.075f * 1.1f, 1e-5f);
+  EXPECT_TRUE(session.takeErrors().empty());
+  // said as the old app said it: what of it the figure hasn't was skipped
+  const auto notices = session.takeNotices();
+  ASSERT_EQ(notices.size(), 1u);
+  EXPECT_EQ(notices[0].about, Session::Notice::About::ShapePreset);
+  EXPECT_EQ(notices[0].text, "Applied Lifted. 1 of its controls aren't on this figure and were skipped.");
+  // put on nothing, it says so
+  session.applyShapePreset(id + 100, "Presets/Lifted.duf");
+  EXPECT_EQ(session.takeErrors().size(), 1u);
+}
+
+TEST(Session, ASaveKeepsTheDialsAFigureHasntAndAShapePresetsPose) {
+  const std::filesystem::path library = writeFigureLibrary();
+  // the figure with a dial of a product this library hasn't
+  const std::filesystem::path opened = writeText("unknown dial.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "character", "name": "Fig", "parent": null, "visible": true,
+     "source": {"path": null, "rel": "People/Fig.duf", "format": "duf"},
+     "figure": {"morphs": {"Lift": 0.5, "Gone": 0.3}}}]})");
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.open(opened);
+  settle(session, display, ui);
+  ASSERT_EQ(session.document().scene->props.size(), 1u);
+  const uint32_t id = session.document().scene->props[0].id;
+  // said, and kept as it came
+  const auto notices = session.takeNotices();
+  ASSERT_EQ(notices.size(), 1u);
+  EXPECT_EQ(notices[0].text, "Fig: 1 morph dial not found");
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Gone", 0.3f}, {"Lift", 0.5f}}));
+  // a reset leaves it, it being no dial of this figure's to reset
+  session.resetDials(id);
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Gone", 0.3f}, {"Wide", 0.0f}}));
+  session.undo();
+
+  // a dial set, a preset's scale: both saved, the dial it hasn't too
+  session.applyShapePreset(id, "Presets/Lifted.duf");
+  settle(session, display, ui);
+  const std::filesystem::path path = folder() / "unknown dial saved.fvscene";
+  ASSERT_EQ(session.save(path), "");
+  const fv::io::SceneFile file = fv::io::readSceneFile(path);
+  ASSERT_TRUE(file.ok()) << file.error;
+  EXPECT_EQ(file.props[0].morphs, (std::vector<std::pair<std::string, float>>{{"Gone", 0.3f}, {"Lift", 0.75f}}));
+  using Pose = fv::io::SceneProp::PoseValue;
+  ASSERT_EQ(file.props[0].pose.size(), 1u);
+  EXPECT_EQ(file.props[0].pose[0], (Pose{"Fig", Pose::Kind::Scale, fv::io::SceneProp::kGeneralScaleAxis, 1.1f}));
+
+  // and read back: shaped and scaled as it was saved
+  Session reopened(display, ui.poster());
+  reopened.setContentLibrary({library});
+  reopened.open(path);
+  settle(reopened, display, ui);
+  ASSERT_EQ(reopened.document().scene->props.size(), 1u);
+  const fv::doc::Prop& prop = reopened.document().scene->props[0];
+  EXPECT_EQ(prop.shaping->dials, (fv::doc::DialValues{{"Gone", 0.3f}, {"Lift", 0.75f}}));
+  ASSERT_EQ(prop.shaping->pose.size(), 1u);
+  EXPECT_FLOAT_EQ(prop.shaping->pose[0].value, 1.1f);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.075f * 1.1f, 1e-5f);
+  EXPECT_FALSE(reopened.modified());
+}
+
+TEST(Session, ADragsReshapesAreDrawnAsTheyComeNotDroppedForTheNewest) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  const uint32_t id    = session.document().scene->props[0].id;
+  const size_t   asked = display.scenes.size();
+  using fv::doc::History;
+
+  session.setDials(id, {{"Lift", 0.5f}}, "Set Lift", "dial Lift #1", History::Merge::Gesture);
+  ASSERT_TRUE(ui.runNext());  // reshaped: into the version, which goes to be posed
+  // the drag goes on while it is posed: a version of new dials, its model not reshaped yet, and its reshape
+  session.setDials(id, {{"Lift", 0.9f}}, "Set Lift", "dial Lift #1", History::Merge::Gesture);
+  ASSERT_TRUE(ui.waitForJobs(2));  // the one posed, and the next reshape, whichever comes first
+  ASSERT_TRUE(ui.runNext());
+  ASSERT_TRUE(ui.runNext());
+  // the one posed is drawn on the way, not dropped for the newest
+  ASSERT_EQ(display.scenes.size(), asked + 1);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.05f, 1e-5f);
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.09f, 1e-5f);
+  EXPECT_EQ(session.history().undoLabel(), "Set Lift");
+  session.undo();
+  EXPECT_TRUE(dialsOf(session, id).empty());  // one step
+}
+
+TEST(Session, AReshapeAskedForBeforeAnUndoDoesntGoIntoTheVersionAfterIt) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  const uint32_t id     = session.document().scene->props[0].id;
+  const auto     before = session.document().scene;
+
+  session.setDials(id, {{"Lift", 0.75f}}, "Set Lift");  // its reshape asked for
+  session.undo();                                       // and undone before it lands
+  EXPECT_EQ(session.document().scene, before);
+  session.setDials(id, {{"Wide", 0.5f}}, "Set Wide");  // another edit, while it is on its way
+  ASSERT_TRUE(ui.runNext());                           // the lift's reshape lands
+  // not into the version now: it would show the lift undone until the next reshape lands
+  EXPECT_EQ(session.document().scene->props[0].model, before->props[0].model);
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.0f, 1e-5f);  // wide, not lifted
+  EXPECT_NEAR(display.scenes.back().bounds.max.x, 1.05f, 1e-5f);
+}
+
+TEST(Session, StepsFarBackShareOneModelAndAreReshapedWhenGoneBackTo) {
+  const std::filesystem::path library = writeFigureLibrary();
+  FakeDisplay                 display;
+  UiQueue                     ui;
+  Session                     session(display, ui.poster());
+  session.setContentLibrary({library});
+  session.addDazAsset("People/Fig.duf", "character");
+  settle(session, display, ui);
+  const uint32_t id      = session.document().scene->props[0].id;
+  const auto     standIn = session.document().scene->props[0].model;  // the farthest step's
+  constexpr int  kSteps  = 8;
+  for(int step = 1; step <= kSteps; ++step) {
+    session.setDials(id, {{"Lift", 0.1f * float(step)}}, "Set Lift");
+    settle(session, display, ui);
+  }
+  // going back: the nearest steps have their own models, those further back the one
+  std::vector<std::shared_ptr<const fv::scene::Model>> models;
+  for(int step = 1; step < kSteps; ++step) {
+    session.undo();
+    models.push_back(session.document().scene->props[0].model);
+  }
+  constexpr size_t kNear = 4;  // Session's kShapedSteps
+  for(size_t i = 0; i < models.size(); ++i) {
+    if(i < kNear) {
+      EXPECT_NE(models[i], standIn) << i;
+      EXPECT_EQ(std::ranges::count(models, models[i]), 1) << i;
+    } else
+      EXPECT_EQ(models[i], standIn) << i;
+  }
+  // the step gone back to is reshaped at its own dials
+  EXPECT_EQ(dialsOf(session, id), (fv::doc::DialValues{{"Lift", 0.1f}}));
+  settle(session, display, ui);
+  EXPECT_NEAR(display.scenes.back().bounds.max.y, 0.01f, 1e-5f);
+  EXPECT_NE(session.document().scene->props[0].model, standIn);
 }
 
 TEST(Session, AnAddedDazAssetJoinsTheSceneBesideWhatIsThere) {

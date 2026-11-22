@@ -72,6 +72,39 @@ TEST(History, EditsOfAKindInQuickSuccessionAreOneStep) {
   EXPECT_EQ(plain.undo(third), second);
 }
 
+TEST(History, AGesturesEditsAreOneStepHoweverLongItPauses) {
+  History    history;
+  const auto first = version(), second = version(), third = version(), fourth = version();
+  const auto start = History::Clock::now();
+  history.record(first, "Set Lift", "dial 1 Lift #1", start, History::Merge::Gesture);
+  history.record(second, "Set Lift", "dial 1 Lift #1", start + 2 * History::kMergeWindow, History::Merge::Gesture);
+  EXPECT_EQ(history.undo(third), first);
+  EXPECT_FALSE(history.canUndo());
+  // the next drag is a gesture of its own, however soon it comes
+  History drags;
+  drags.record(first, "Set Lift", "dial 1 Lift #1", start, History::Merge::Gesture);
+  drags.record(second, "Set Lift", "dial 1 Lift #2", start + 1ms, History::Merge::Gesture);
+  EXPECT_EQ(drags.undo(fourth), second);
+  EXPECT_EQ(drags.undo(second), first);
+}
+
+TEST(History, APatchBeyondReachesOnlyTheVersionsFarFromTheCurrent) {
+  History                                   history;
+  std::vector<std::shared_ptr<const Scene>> versions;
+  for(int i = 0; i < 5; ++i) {
+    versions.push_back(version());
+    history.record(versions.back(), "Move");
+  }
+  auto at = version();
+  ASSERT_EQ(history.undo(at), versions[4]);  // one step to redo, four to undo
+  std::vector<std::shared_ptr<const Scene>> reached;
+  history.patchBeyond(2, [&](const std::shared_ptr<const Scene>& v) {
+    reached.push_back(v);
+    return v;
+  });
+  EXPECT_EQ(reached, (std::vector<std::shared_ptr<const Scene>>{versions[0], versions[1]}));
+}
+
 TEST(History, KeepsTheNewestStepsOnly) {
   History                                   history;
   std::vector<std::shared_ptr<const Scene>> versions;

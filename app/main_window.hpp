@@ -7,6 +7,8 @@
 
 #include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 
 class QAction;
 class QLabel;
@@ -25,6 +27,8 @@ class CameraPanel;
 class ImageSaver;
 class LibraryDock;
 class LightPanel;
+class MorphsPanel;
+class PosePanel;
 class RenderPanel;
 class ScenePanel;
 class Sidebar;
@@ -60,6 +64,15 @@ public:
   /// (session::Session::pickAt), for an unattended run (--pick) to try the GPU's pick; the log says
   /// what it selected
   void pickWhenDrawn(glm::vec2 at) { m_pickWhenDrawn = at; }
+  /// Once the scene opened is drawn, selects its first DAZ figure and sets its dial `dial` (its name,
+  /// id or file's stem) to `value` as its Morphs tab would, for an unattended run (--dial); the log
+  /// says how long its reshape and its drawing took
+  void setDialWhenDrawn(std::string dial, float value) { m_dialWhenDrawn = {std::move(dial), value}; }
+  /// Once the scene opened is drawn, picks bone `bone` of its first DAZ figure in the Pose tab's way, its
+  /// gizmo drawn, and sets its channel of `kind` ("rotation", "translation", "scale") about `axis` ("x",
+  /// "y", "z", "general") to `value`, for an unattended run (--pose); the log says how long its reshape
+  /// and its drawing took
+  void setPoseWhenDrawn(std::string bone, std::string kind, std::string axis, float value);
   /// Adds the DAZ content library's file at library path `file` to the scene, as the Library's Add to
   /// scene does (session::Session::addDazAsset), saved as a scene file's prop of kind `kindName`
   void addDazAsset(const QString& file, const QString& kindName = "prop");
@@ -90,29 +103,44 @@ private:
   /// @return false when there is no prop to move
   bool timeEdit();
   void updateStatus();
+  /// setDialWhenDrawn's step: sets the dial once the scene is drawn, then logs once that is drawn
+  void setDialOnceDrawn();
+  /// setPoseWhenDrawn's step: poses the bone once the scene is drawn, then logs once that is drawn
+  void setPoseOnceDrawn();
   /// The selected prop's name, and the node a click met it at where that has a name of its own; empty
   /// for none
   QString selectionName() const;
 
-  render::Device&                   m_device;
-  ViewportWidget*                   m_viewport    = nullptr;
-  Sidebar*                          m_sidebar     = nullptr;
-  ScenePanel*                       m_scenePanel  = nullptr;  // m_sidebar's
-  LightPanel*                       m_lightPanel  = nullptr;  // m_sidebar's
-  CameraPanel*                      m_cameraPanel = nullptr;  // m_sidebar's
-  RenderPanel*                      m_renderPanel = nullptr;  // m_sidebar's
-  LibraryDock*                      m_library     = nullptr;
-  std::unique_ptr<session::Session> m_session;           // draws with m_viewport
-  QAction*                          m_undo   = nullptr;  // the Edit menu's
-  QAction*                          m_redo   = nullptr;
-  QLabel*                           m_status = nullptr;
-  QTimer                            m_statusTimer;
-  ImageSaver*                       m_imageSaver      = nullptr;  // a child: File › Save Image
-  bool                              m_unattended      = false;
-  bool                              m_reportedFailure = false;  // the viewport's failure() has been shown
-  QTimer                            m_timingTimer;              // timeEditOnceDrawn's
-  int                               m_timingStep = 0;
-  std::optional<glm::vec2>          m_pickWhenDrawn;  // pickWhenDrawn's, until it is picked
+  render::Device&                              m_device;
+  ViewportWidget*                              m_viewport    = nullptr;
+  Sidebar*                                     m_sidebar     = nullptr;
+  ScenePanel*                                  m_scenePanel  = nullptr;  // m_sidebar's
+  LightPanel*                                  m_lightPanel  = nullptr;  // m_sidebar's
+  CameraPanel*                                 m_cameraPanel = nullptr;  // m_sidebar's
+  RenderPanel*                                 m_renderPanel = nullptr;  // m_sidebar's
+  LibraryDock*                                 m_library     = nullptr;
+  std::unique_ptr<session::Session>            m_session;           // draws with m_viewport
+  QAction*                                     m_undo   = nullptr;  // the Edit menu's
+  QAction*                                     m_redo   = nullptr;
+  QLabel*                                      m_status = nullptr;
+  QTimer                                       m_statusTimer;
+  ImageSaver*                                  m_imageSaver      = nullptr;  // a child: File › Save Image
+  bool                                         m_unattended      = false;
+  bool                                         m_reportedFailure = false;  // the viewport's failure() has been shown
+  QTimer                                       m_timingTimer;              // timeEditOnceDrawn's
+  int                                          m_timingStep = 0;
+  std::optional<glm::vec2>                     m_pickWhenDrawn;          // pickWhenDrawn's, until it is picked
+  std::optional<std::pair<std::string, float>> m_dialWhenDrawn;          // setDialWhenDrawn's, until it is drawn
+  bool                                         m_dialSet     = false;    // and set
+  MorphsPanel*                                 m_morphsPanel = nullptr;  // m_sidebar's
+  PosePanel*                                   m_posePanel   = nullptr;  // m_sidebar's
+  // setPoseWhenDrawn's: the bone, the channel's kind and axis, and the value, until it is drawn
+  struct PoseWhenDrawn {
+    std::string bone, kind, axis;
+    float       value = 0.0f;
+    bool        set   = false;
+  };
+  std::optional<PoseWhenDrawn> m_poseWhenDrawn;
 };
 
 }  // namespace fv::app
