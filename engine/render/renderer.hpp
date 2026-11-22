@@ -8,6 +8,7 @@
 #include "engine/render/ray_reconstruction.hpp"
 #include "engine/render/readback.hpp"
 #include "engine/render/render_settings.hpp"
+#include "engine/render/gizmo_pass.hpp"
 #include "engine/render/selection_pass.hpp"
 #include "engine/render/still_denoiser.hpp"
 #include "engine/render/still_pace.hpp"
@@ -121,6 +122,8 @@ public:
   void pick(glm::vec2 at, SelectionPass::Done done) { m_selection.request(at, std::move(done)); }
   /// Outlines `prop` (scene::Placement::prop) from the next frame on; 0 none
   void select(uint32_t prop) { m_selection.select(prop); }
+  /// Draws `gizmo` over the picture from the next frame on, as the outline is drawn (GizmoPass)
+  void setGizmo(scene::Gizmo gizmo) { m_gizmo.set(std::move(gizmo)); }
   /// Records the picks asked for, and the selection's outline over the picture record() returned, which
   /// it leaves as record() did: after the caller has copied what a capture takes of the picture, so a
   /// saved picture has no outline
@@ -249,6 +252,7 @@ private:
 
   DevelopedFrame m_developed;  ///< the last picture's sources (developed)
   SelectionPass  m_selection;  ///< picks, and the selection's outline over the picture
+  GizmoPass      m_gizmo;      ///< a posed bone's handles over the picture, after the outline
 };
 
 }  // namespace fv::render

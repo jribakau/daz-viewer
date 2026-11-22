@@ -6,6 +6,7 @@
 #include "engine/daz/body_sliders.hpp"
 #include "engine/daz/dhdm.hpp"
 #include "engine/daz/disk_cache.hpp"
+#include "engine/daz/pose.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -305,6 +306,7 @@ EditableFigure::EditableFigure(AssetStore& store, Parts parts)
       m_meshDials.push_back(d);
   }
   nameDials();
+  m_poseRig = std::make_shared<const PoseRig>(poseRigOf(m_parts.rig, m_parts.root, m_parts.itemBones));
 }
 
 const MorphDial& EditableFigure::dial(uint32_t d) const {
@@ -821,9 +823,13 @@ Reshaped EditableFigure::reshape(AssetStore&         store,
     for(size_t j = 0; j < skin.joints.size(); ++j)
       if(skin.joints[j] >= 1 && skin.joints[j] - 1 < rig.bones.size())
         skin.inverseBinds[j] = glm::translate(glm::mat4(1.0f), -rig.bones[skin.joints[j] - 1].center * kMetresPerCentimetre);
-  const std::vector<glm::mat4> locals = boneLocals(rig, drivenChannels(rig, channels), kMetresPerCentimetre);
-  out.pose                            = {out.model.nodes.empty() ? glm::mat4(1.0f) : out.model.nodes[0].local};
+  const std::vector<BoneChannels> driven = drivenChannels(rig, channels);
+  const std::vector<glm::mat4>    locals = boneLocals(rig, driven, kMetresPerCentimetre);
+  out.pose                               = {out.model.nodes.empty() ? glm::mat4(1.0f) : out.model.nodes[0].local};
   out.pose.insert(out.pose.end(), locals.begin(), locals.end());
+  shape->bones.reserve(rig.bones.size());
+  for(size_t b = 0; b < rig.bones.size(); ++b)
+    shape->bones.push_back({.center = rig.bones[b].center, .orientation = rig.bones[b].orientation, .channels = driven[b]});
 
   // each listed dial as applied
   shape->applied.reserve(m_listedDial.size());

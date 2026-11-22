@@ -3,6 +3,7 @@
 #include <QDockWidget>
 #include <QStringList>
 
+#include <functional>
 #include <vector>
 
 class QFrame;
@@ -27,23 +28,28 @@ public:
   /// The tab in use and the fold as the last run left them, once the tabs are in and the window's
   /// state is restored
   void restore();
+  /// What to call with the id of the tab that shows whenever it changes: empty while none shows (the
+  /// panel folded away, the sidebar hidden)
+  void setTabListener(std::function<void(const QString&)> listener) { m_tabListener = std::move(listener); }
 
 private:
   /// The rail's `tab` clicked: shows it, or folds the panel away when it is the one shown
   void choose(int tab);
   void setFolded(bool folded);
-  /// Checks the rail's tab in use, none while folded
+  /// Checks the rail's tab in use, none while folded; and tells the tab listener which shows
   void showChoice();
 
-  QMainWindow*              m_window = nullptr;
-  QStackedWidget*           m_pages  = nullptr;
-  QWidget*                  m_rail   = nullptr;
-  QFrame*                   m_edge   = nullptr;  // the line between the panel and the rail
-  QVBoxLayout*              m_tabs   = nullptr;  // the rail's buttons
-  std::vector<QToolButton*> m_buttons;
-  QStringList               m_ids;
-  bool                      m_folded    = false;
-  int                       m_openWidth = 0;  // px, the panel's and the rail's before it was folded
+  QMainWindow*                        m_window = nullptr;
+  QStackedWidget*                     m_pages  = nullptr;
+  QWidget*                            m_rail   = nullptr;
+  QFrame*                             m_edge   = nullptr;  // the line between the panel and the rail
+  QVBoxLayout*                        m_tabs   = nullptr;  // the rail's buttons
+  std::vector<QToolButton*>           m_buttons;
+  QStringList                         m_ids;
+  bool                                m_folded    = false;
+  int                                 m_openWidth = 0;  // px, the panel's and the rail's before it was folded
+  std::function<void(const QString&)> m_tabListener;
+  QString                             m_toldTab;  // the tab the listener was last told shows
 };
 
 }  // namespace fv::app

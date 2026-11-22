@@ -43,6 +43,11 @@ QString textOf(const std::string& utf8) {
   return QString::fromStdString(utf8);
 }
 
+// Whether a file of `kind` is put on a figure (a shape preset on the Morphs tab's, a pose on the Pose tab's)
+bool goesOnFigure(library::Kind kind) {
+  return kind == library::Kind::Shape || kind == library::Kind::Pose;
+}
+
 QString kindText(library::Kind kind) {
   return QString::fromUtf8(library::kindLabel(kind));
 }
@@ -367,11 +372,12 @@ void LibraryDock::showSelection() {
   }
   const library::File& file  = m_index->files[selected];
   const bool           adds  = library::addsToScene(file.kind);
-  const bool           shape = file.kind == library::Kind::Shape;  // put on the selected figure
+  const bool           shape = goesOnFigure(file.kind);  // put on the selected figure
   m_add->setEnabled(adds || shape);
   m_add->setText(shape ? tr("Put on figure") : tr("Add to scene"));
-  m_add->setToolTip(adds ? tr("Add %1 to the scene, at its middle (or double-click it)").arg(textOf(file.name)) :
-                    shape ? tr("Put %1 on the figure the Morphs tab edits (or double-click it)").arg(textOf(file.name)) :
+  m_add->setToolTip(adds  ? tr("Add %1 to the scene, at its middle (or double-click it)").arg(textOf(file.name)) :
+                    shape ? tr("Put %1 on the figure the %2 tab edits (or double-click it)")
+                                .arg(textOf(file.name), file.kind == library::Kind::Pose ? tr("Pose") : tr("Morphs")) :
                             tr("%1 goes on a figure: the Library can't put it on one yet").arg(textOf(file.name)));
 }
 
@@ -395,7 +401,7 @@ void LibraryDock::cardMenu(QListView* view, const QPoint& at) {
     menu.addAction(tr("Open"), this, [this, product] { openProduct(product); });
   } else {
     const library::File& file  = m_index->files[model->at(card.row())];
-    const bool           shape = file.kind == library::Kind::Shape;
+    const bool           shape = goesOnFigure(file.kind);
     QAction* adder = menu.addAction(shape ? tr("Put on figure") : tr("Add to scene"), this, [this] { addSelected(); });
     adder->setEnabled(library::addsToScene(file.kind) || shape);
     if(m_product == library::kNoProduct && file.product != library::kNoProduct)
@@ -413,7 +419,7 @@ void LibraryDock::addSelected() {
   if(selected == library::kNoProduct)
     return;
   const library::File& file  = m_index->files[selected];
-  const bool           shape = file.kind == library::Kind::Shape;
+  const bool           shape = goesOnFigure(file.kind);
   if(!library::addsToScene(file.kind) && !shape) {
     m_status->setText(
         tr("%1 is %2: it goes on a figure, which the Library can't do yet").arg(textOf(file.name), kindText(file.kind).toLower()));

@@ -106,6 +106,9 @@ public:
   /// Outlines the placements of `prop` (scene::Placement::prop) from the next frame on, over the picture
   /// shown but not a capture of it; 0 outlines nothing
   void setSelection(uint32_t prop);
+  /// Draws `gizmo` over the picture shown from the next frame on, after the outline, but not over a
+  /// capture of it; one not shown: none
+  void setGizmo(scene::Gizmo gizmo);
 
   Stats stats() const;
   /// Why the render thread stopped drawing for good (the GPU lost, a frame that couldn't be made or

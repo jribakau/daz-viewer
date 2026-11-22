@@ -78,10 +78,22 @@ struct DialInfo {
   std::vector<std::string> items;  ///< the worn items with a copy of their own of it, by label ("Genesis 9 Eyes")
 };
 
+/// A bone as a reshape posed it: its joint and axes where its shape moved them, and its channels with
+/// its formulas taken in (a corrective's twist added to the user's)
+struct PosedBone {
+  glm::vec3    center      = glm::vec3(0.0f);  ///< centimetres in the figure
+  glm::vec3    orientation = glm::vec3(0.0f);  ///< degrees about its rotation order's axes
+  BoneChannels channels;
+};
+
+struct PoseRig;
+
 /// What made a figure's model as it is (EditableFigure::reshape): its values, and of each mesh it
 /// shapes what the next reshape compares, to keep what would come out the same
 struct Shape {
-  ShapeValues values;
+  /// Each of the rig's bones as it was posed (EditableFigure::rig's order)
+  std::vector<PosedBone> bones;
+  ShapeValues            values;
   /// Each of EditableFigure::dials() as applied, its formulas taken in (an expression's controller
   /// moves the dials it drives): one a dial
   std::vector<float> applied;
@@ -197,6 +209,11 @@ public:
   std::string rootBone() const {
     return m_parts.root < m_parts.rig.bones.size() ? m_parts.rig.bones[m_parts.root].id : std::string();
   }
+  /// Its rig at rest: its skeleton's bones, then what its items add of their own; the model's node
+  /// n + 1 is its bone n
+  const Skeleton& rig() const { return m_parts.rig; }
+  /// Its own bones as the Pose tab lists them and a click picks them (daz/pose.hpp), made once
+  const PoseRig& poseRig() const { return *m_poseRig; }
 
 private:
   using Deltas = std::vector<std::pair<uint32_t, glm::vec3>>;
@@ -242,6 +259,7 @@ private:
   std::vector<DialInfo>                          m_listed;
   std::vector<uint32_t>                          m_listedDial;  // each listed one's dial
   std::vector<std::shared_ptr<const MorphIndex>> m_copies;      // each worn mesh's own copies' index; none: none
+  std::shared_ptr<const PoseRig>                 m_poseRig;     // its own bones, as the Pose tab lists them
   // what fitting needs, made the first time something is fitted
   mutable std::once_flag                m_surfaceOnce;
   mutable std::vector<Limb>             m_bodyLimbs;

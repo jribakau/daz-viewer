@@ -3,10 +3,12 @@
 #include "engine/core/cancel.hpp"
 #include "engine/core/parallel.hpp"
 #include "engine/daz/figure.hpp"
+#include "engine/daz/pose.hpp"
 #include "engine/daz/shape_preset.hpp"
 #include "engine/io/gltf_import.hpp"
 #include "engine/io/image_decode.hpp"
 #include "engine/io/scene_file.hpp"
+#include "engine/session/pose_gizmo.hpp"
 
 #include <nvutils/logger.hpp>
 
@@ -389,8 +391,11 @@ void Session::setSelected(uint32_t prop) {
 void Session::pickAt(glm::vec2 at) {
   m_display.pick(at, [this](Display::Pick pick) {
     m_toUi([this, pick] {
-      // a prop of the document's, or nothing: the background, the ground, or a prop gone since
+      // a prop of the document's, or nothing: the background, the ground, or a prop gone since; in
+      // posing, a figure's bone
       const bool met = pick.hit && hasProp(pick.prop);
+      if(met && m_posing && pickBone(pick))
+        return;
       select(met ? pick.prop : 0, met ? std::optional(pick.node) : std::nullopt);
     });
   });
@@ -400,8 +405,10 @@ void Session::select(uint32_t prop, std::optional<uint32_t> node) {
   if(prop == m_selected && node == m_selectedNode)
     return;
   const bool outlined = prop != m_selected;
-  m_selected          = prop;
-  m_selectedNode      = node;
+  if(outlined)
+    m_selectedBone.reset();  // another figure's, or none
+  m_selected     = prop;
+  m_selectedNode = node;
   if(outlined)
     m_display.setSelection(prop);
   if(m_selectionListener)
@@ -596,6 +603,7 @@ void Session::updateLoading() {
 }
 
 void Session::documentChanged() {
+  updateGizmo();  // its bone may have moved, or gone
   if(m_selected != 0 && !hasProp(m_selected))
     select(0, std::nullopt);  // its prop is gone (an undo); select tells the listener
   else if(m_documentListener)
@@ -964,11 +972,21 @@ void Session::resetDials(uint32_t id) {
 }
 
 void Session::applyShapePreset(uint32_t id, const std::string& file) {
+  applyPreset(id, file, false);
+}
+
+void Session::applyPosePreset(uint32_t id, const std::string& file) {
+  applyPreset(id, file, true);
+}
+
+void Session::applyPreset(uint32_t id, const std::string& file, bool pose) {
   const std::string_view base = std::string_view(file).substr(file.rfind('/') + 1);
   const std::string      name(base.substr(0, base.rfind('.')));
-  const doc::Prop*       prop = m_doc.scene->find(id);
+  const std::string_view kind  = pose ? "pose preset" : "shape preset";
+  const Notice::About    about = pose ? Notice::About::PosePreset : Notice::About::ShapePreset;
+  const doc::Prop*       prop  = m_doc.scene->find(id);
   if(!prop || !prop->figure) {
-    m_errors.push_back(std::format("{} is a DAZ shape preset: there is no DAZ figure to put it on; select one first", name));
+    m_errors.push_back(std::format("{} is a DAZ {}: there is no DAZ figure to put it on; select one first", name, kind));
     return;
   }
   if(!m_daz) {
@@ -978,20 +996,21 @@ void Session::applyShapePreset(uint32_t id, const std::string& file) {
   m_info.loadingName = name;
   ++m_importsUnderWay;
   updateLoading();
-  postLoad(name, [this, id, file, name, daz = m_daz](std::stop_token stop) {
+  postLoad(name, [this, id, file, name, kind, about, daz = m_daz](std::stop_token stop) {
     auto preset = daz::readShapePreset(*daz, file);
-    toUiUnlessStopped(stop, [this, id, name, preset = std::move(preset)]() mutable {
+    toUiUnlessStopped(stop, [this, id, name, kind, about, preset = std::move(preset)]() mutable {
       --m_importsUnderWay;
       updateLoading();
       const doc::Prop* prop = m_doc.scene->find(id);
       if(!preset || !prop || !prop->figure || !prop->shaping) {
         std::string error = preset ? std::format("{}: its figure has left the scene", name) :
                                      std::format("{}: {}", name, preset.error());
-        m_notices.push_back({.about = Notice::About::ShapePreset, .text = error});  // where it was asked for, too
+        m_notices.push_back({.about = about, .text = error});  // where it was asked for, too
         m_errors.push_back(std::move(error));
         return;
       }
-      // its dials as the figure names them, its values for the figure's own bone on its root
+      // its dials as the figure names them, its values for the figure's own bone on its root, its bones'
+      // channels the figure poses within their limits (the old app's applyPosePreset)
       auto   values = std::make_shared<daz::ShapeValues>(*prop->shaping);
       size_t missed = preset->unread, matched = 0;
       for(const auto& [modifier, value] : preset->dials) {
@@ -1006,25 +1025,20 @@ void Session::applyShapePreset(uint32_t id, const std::string& file) {
         else
           values->dials[dial] = value;
       }
-      for(daz::PoseValue value : preset->pose) {
+      for(daz::PoseValue& value : preset->pose)
         if(value.bone.empty())
           value.bone = prop->figure->rootBone();
-        ++matched;
-        const auto same = std::ranges::find_if(values->pose, [&](const daz::PoseValue& p) {
-          return p.bone == value.bone && p.motion == value.motion && p.axis == value.axis;
-        });
-        if(same != values->pose.end())
-          *same = value;
-        else
-          values->pose.push_back(value);
-      }
+      const daz::PoseApplied posed = daz::applyPose(*values, prop->figure->poseRig(), preset->pose);
+      matched += posed.applied;
+      missed += posed.skipped;
       // said as the old app said it
-      std::string said =
-          matched == 0 ? std::format("{}: nothing in this shape preset matches {}.", name, prop->name) :
-          missed > 0 ? std::format("Applied {}. {} of its controls aren't on this figure and were skipped.", name, missed) :
-                       std::format("Applied {} to {}", name, prop->name);
+      const std::string at = preset->animated ? " at its last frame" : "";
+      std::string       said =
+          matched == 0 ? std::format("{}: nothing in this {} matches {}.", name, kind, prop->name) :
+          missed > 0 ? std::format("Applied {}{}. {} of its controls aren't on this figure and were skipped.", name, at, missed) :
+                       std::format("Applied {} to {}{}", name, prop->name, at);
       LOGI("Session: %s\n", said.c_str());
-      m_notices.push_back({.about = Notice::About::ShapePreset, .text = std::move(said)});
+      m_notices.push_back({.about = about, .text = std::move(said)});
       if(*values == *prop->shaping)
         return;
       doc::Prop next = *prop;
@@ -1032,6 +1046,18 @@ void Session::applyShapePreset(uint32_t id, const std::string& file) {
       edit(doc::withProp(*m_doc.scene, next), std::format("Put {} on {}", name, next.name));
     });
   });
+}
+
+void Session::setPose(uint32_t id, std::span<const daz::PoseValue> changes, std::string label, std::string kind, doc::History::Merge merge) {
+  const doc::Prop* prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure || !prop->shaping)
+    return;
+  auto values = std::make_shared<daz::ShapeValues>(*prop->shaping);
+  if(!daz::applyPose(*values, prop->figure->poseRig(), changes).changed)
+    return;
+  doc::Prop next = *prop;
+  next.shaping   = std::move(values);
+  edit(doc::withProp(*m_doc.scene, next), std::move(label), std::move(kind), merge);
 }
 
 void Session::reshapeStale() {
@@ -1179,6 +1205,7 @@ void Session::setViewSize(float width, float height) {
   m_viewSize = {width, height};
   if(m_fitPending)
     frameScene();
+  updateGizmo();  // its size is the view's share
 }
 
 void Session::setFraming(const scene::Framing& framing) {

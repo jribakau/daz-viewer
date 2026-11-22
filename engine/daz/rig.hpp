@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -18,6 +19,26 @@ namespace fv::daz {
 enum class Motion : uint8_t { Rotation, Translation, Scale };
 /// The axis of a scale channel that scales all three (DSON's general_scale)
 constexpr int kGeneralAxis = 3;
+/// A bone's channels: three rotations, three translations, three scales and the general one
+constexpr size_t kBoneChannels = 10;
+/// Where the channel of `motion` about `axis` is among a bone's kBoneChannels (rotation x, y, z, then
+/// translation's, then scale's, then the general scale)
+constexpr size_t channelSlot(Motion motion, int axis) {
+  return motion == Motion::Scale && axis == kGeneralAxis ? kBoneChannels - 1 : size_t(motion) * 3 + size_t(axis);
+}
+/// What a channel's limits are where its definition gives none (DSON's): as good as none
+constexpr float kUnlimited = 10000.0f;
+
+/// How a channel of a bone may be posed, as its definition says (a DSON channel's label, min, max,
+/// clamped, locked and visible); a channel the definition doesn't list is free and shown
+struct ChannelControl {
+  std::string label;                  ///< what DAZ Studio calls it ("Bend", "Twist"); empty where none is given
+  float       min     = -kUnlimited;  ///< its value's least, where it is clamped
+  float       max     = kUnlimited;
+  bool        clamped = false;  ///< its value is held between min and max
+  bool        locked  = false;  ///< no one may change it
+  bool        visible = true;   ///< DAZ Studio lists it among the bone's parameters
+};
 
 /// A bone's channels: its rotation (degrees about its axes), its translation (centimetres in its
 /// parent) and its scale (each axis, then all three by the general one)
@@ -45,6 +66,9 @@ struct Bone {
   std::string             rotationOrder = "XYZ";            ///< DSON's: its axes outermost first
   bool                    inheritsScale = true;             ///< its parent's own scale sizes it too
   BoneChannels            channels;                         ///< as its definition sets them
+  std::string             label;  ///< what DAZ Studio calls it ("Left Upper Arm"); empty where its file gives none
+  /// How each channel may be posed, at channelSlot's place
+  std::array<ChannelControl, kBoneChannels> controls{};
 };
 
 /// A DAZ figure's skeleton, as its .dsf defines it
@@ -57,8 +81,9 @@ struct Skeleton {
   std::optional<uint32_t> find(std::string_view idOrName) const;
 };
 
-/// A node_library entry as a bone (a figure's, a bone's, a prop's, a group's): its id, name, joint
-/// centre, axes, rotation order, whether it inherits scale, and its channels
+/// A node_library entry as a bone (a figure's, a bone's, a prop's, a group's): its id, name, label,
+/// joint centre, axes, rotation order, whether it inherits scale, and its channels and how each may
+/// be posed
 Bone readBone(Element node);
 
 /// The skeleton `file`'s node_library defines: its bone and figure nodes, parents first, with their

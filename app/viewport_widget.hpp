@@ -4,6 +4,7 @@
 #include "engine/render/viewport.hpp"
 #include "engine/session/session.hpp"
 
+#include <QTimer>
 #include <QWidget>
 
 namespace fv::render {
@@ -14,7 +15,8 @@ namespace fv::app {
 
 /// The window's viewport: a native child window that Qt never paints, which the engine's render
 /// thread presents into with a swapchain of its own. It is what the session draws its document with
-/// (session::Display), and it hands the session the mouse and the keys that move the camera.
+/// (session::Display), and it hands the session the mouse and the keys that move the camera, and the
+/// pointer over the Pose tab's gizmo and its drags.
 class ViewportWidget final : public QWidget, public session::Display {
   Q_OBJECT
 
@@ -44,6 +46,7 @@ public:
   }
   void pick(glm::vec2 at, std::function<void(Pick)> done) override;
   void setSelection(uint32_t prop) override { m_viewport.setSelection(prop); }
+  void setGizmo(const scene::Gizmo& gizmo) override { m_viewport.setGizmo(gizmo); }
 
 protected:
   void paintEvent(QPaintEvent* event) override;
@@ -53,13 +56,23 @@ protected:
   void mouseReleaseEvent(QMouseEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
+  void leaveEvent(QEvent* event) override;
 
 private:
+  /// `at` (the widget's pixels) as a share of the view, as the session takes a point of it
+  glm::vec2 shareOf(const QPointF& at) const;
+  /// The cursor over the gizmo: a hand over a handle, a closed one dragging it
+  void showGizmoCursor(bool over);
+
   render::Device&   m_device;
   render::Viewport  m_viewport;
   session::Session* m_session = nullptr;
   QPointF           m_lastPointer;
   ClickOrDrag       m_left;  // the left button's: a click selects, a drag orbits
+  // a drag of the gizmo's handle (a press took one): where the pointer last went, sent at most a frame apart
+  bool      m_gizmoDrag = false;
+  glm::vec2 m_gizmoAt{0.0f};
+  QTimer    m_gizmoSend;
 };
 
 }  // namespace fv::app

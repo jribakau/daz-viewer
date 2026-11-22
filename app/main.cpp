@@ -63,7 +63,13 @@ int main(int argc, char* argv[]) {
                                 "(a dial's name, id or file name) as the Morphs tab does; the log says how long its reshape "
                                 "and its drawing took.",
                                 "name=value");
-  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial});
+  const QCommandLineOption pose("pose",
+                                "Once the scene opened is drawn, pick a bone of its first DAZ figure as the Pose tab does "
+                                "(its gizmo drawn) and set a channel of it, <bone/kind/axis=value> (kind rotation, "
+                                "translation or scale; axis x, y, z or general); the log says how long its reshape and its "
+                                "drawing took.",
+                                "bone/kind/axis=value");
+  parser.addOptions({validation, smoke, sceneFile, saveImage, timeEdit, pickAt, addDaz, library, dial, pose});
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -123,6 +129,17 @@ int main(int argc, char* argv[]) {
       if(!number)
         return stopWith(QString("--dial takes name=value: a dial's name and a number, as \"Proportion Height=0.5\""), &window);
       window.setDialWhenDrawn(text.left(equals).toStdString(), value);
+    }
+    if(parser.isSet(pose)) {
+      const QString     text   = parser.value(pose);
+      const auto        equals = text.lastIndexOf('=');
+      const QStringList parts  = equals > 0 ? text.left(equals).split('/') : QStringList();
+      bool              number = false;
+      const float       value  = equals > 0 ? text.mid(equals + 1).toFloat(&number) : 0.0f;
+      if(!number || parts.size() != 3)
+        return stopWith(QString("--pose takes bone/kind/axis=value: a bone, its channel and a number, as \"l_upperarm/rotation/z=-60\""),
+                        &window);
+      window.setPoseWhenDrawn(parts[0].toStdString(), parts[1].toStdString(), parts[2].toStdString(), value);
     }
     for(const QString& file : parser.values(addDaz))
       window.addDazAsset(file);

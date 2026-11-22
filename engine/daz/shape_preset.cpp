@@ -20,6 +20,7 @@ constexpr std::array<std::pair<std::string_view, Motion>, 3> kMotions = {
     {{"rotation", Motion::Rotation}, {"translation", Motion::Translation}, {"scale", Motion::Scale}}};
 constexpr std::array<std::string_view, 4> kAxes = {"x", "y", "z", "general"};
 // a key: its time, then its value
+constexpr size_t kKeyTime  = 0;
 constexpr size_t kKeyValue = 1;
 
 // What an animation's url names: a bone of the figure's (none: its root) or one of its dials, and the property
@@ -73,11 +74,17 @@ std::expected<ShapePreset, std::string> readShapePreset(AssetStore& store, const
   ShapePreset out;
   for(const Element animation : animations) {
     // its last key's value: a number, or a yes or no
-    simdjson::dom::array keys, last;
+    simdjson::dom::array keys, last, first;
     const auto           held = member(animation, "keys");
     if(!held || held->get_array().get(keys) != simdjson::SUCCESS || keys.size() == 0
        || keys.at(keys.size() - 1).get_array().get(last) != simdjson::SUCCESS || last.size() <= kKeyValue)
       continue;
+    // keys at more than one time: an animation, of which it is the last
+    double from = 0.0, to = 0.0;
+    if(keys.size() > 1 && keys.at(0).get_array().get(first) == simdjson::SUCCESS && first.size() > kKeyTime
+       && first.at(kKeyTime).get_double().get(from) == simdjson::SUCCESS
+       && last.at(kKeyTime).get_double().get(to) == simdjson::SUCCESS && from != to)
+      out.animated = true;
     double number = 0.0;
     bool   on     = false;
     if(last.at(kKeyValue).get_double().get(number) != simdjson::SUCCESS) {

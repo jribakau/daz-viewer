@@ -3,8 +3,10 @@
 #include "engine/core/worker.hpp"
 #include "engine/doc/document.hpp"
 #include "engine/doc/history.hpp"
+#include "engine/scene/gizmo.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/transform.hpp"
+#include "engine/session/gizmo_options.hpp"
 #include "engine/session/orbit_camera.hpp"
 
 #include <glm/glm.hpp>
@@ -16,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -31,9 +34,13 @@ class EditableFigure;
 struct Shape;
 struct ShapeValues;
 struct Reshaped;
+struct PoseValue;
 }  // namespace fv::daz
 
 namespace fv::session {
+
+struct BoneGizmo;
+class GizmoDrag;
 
 /// What a session draws its document with: the window's viewport (render::Viewport, through the
 /// app), or a stand-in in the tests, so the session itself needs no GPU. Called on the UI thread.
@@ -80,6 +87,8 @@ public:
   virtual void pick(glm::vec2 /*at*/, std::function<void(Pick)> done) { done({}); }
   /// Outlines the prop `prop` (doc::Prop::id) from the next frame on; 0 none
   virtual void setSelection(uint32_t /*prop*/) {}
+  /// Draws `gizmo` over the picture from the next frame on (not into a capture of it); one not shown: none
+  virtual void setGizmo(const scene::Gizmo& /*gizmo*/) {}
 };
 
 /// The document being worked on and what it is drawn with, on the UI thread: the window opens, edits
@@ -121,6 +130,7 @@ public:
     enum class About : uint8_t {
       Open,         ///< a scene file opened, or a prop of it read
       ShapePreset,  ///< a shape preset put on a figure (applyShapePreset)
+      PosePreset,   ///< a pose preset put on a figure (applyPosePreset)
     };
     About       about = About::Open;  ///< what it is about
     std::string text;                 ///< what to say, a sentence
@@ -207,6 +217,45 @@ public:
   /// channels over the figure's, read on the loader, then an undo step. If it can't be read, takeErrors
   /// says why; what it did (and what of it the figure hasn't) is a notice (takeNotices).
   void applyShapePreset(uint32_t id, const std::string& file);
+  /// Sets channels of DAZ figure `id`'s bones (daz::PoseRig's, each by its bone's id or name): a version
+  /// named `label`, an undo step that edits of the same non-empty `kind` join as `merge` says (a drag of
+  /// a slider or of the gizmo is one step). A value is held within its channel's limits where it is
+  /// clamped, one for what the figure doesn't pose is left out, and one back where the figure's files
+  /// stand it is no longer the user's (daz::applyPose). Reshaped as setDials reshapes it: its joint
+  /// correctives follow.
+  void setPose(uint32_t                        id,
+               std::span<const daz::PoseValue> changes,
+               std::string                     label,
+               std::string                     kind  = {},
+               doc::History::Merge             merge = doc::History::Merge::Window);
+  /// Puts the DAZ pose preset at library path `file` (UTF-8: a pose, an expression; an animation's last
+  /// frame) on figure `id`, as applyShapePreset puts a shape preset: its bones' channels the figure poses
+  /// and its dials, an undo step; what it did is a notice
+  void applyPosePreset(uint32_t id, const std::string& file);
+  /// Turns DAZ figure `id`'s eyeballs to look at the camera (the old app's Eyes on camera): an undo step
+  void aimEyes(uint32_t id);
+
+  /// Whether a click in the view picks a DAZ figure's bone (the Pose tab's), the bone selected drawn
+  /// with its rotate handle; else a prop
+  void setPosing(bool posing);
+  bool posing() const { return m_posing; }
+  /// The bone of the selected figure picked (its place in daz::PoseRig::bones); none
+  std::optional<uint32_t> selectedBone() const { return m_selectedBone; }
+  /// Selects figure `prop` and its bone `bone` (its place in daz::PoseRig::bones), or the figure alone
+  void selectBone(uint32_t prop, std::optional<uint32_t> bone);
+  /// How the gizmo turns a bone and how its drag goes
+  void                setGizmoOptions(const GizmoOptions& options);
+  const GizmoOptions& gizmoOptions() const { return m_gizmoOptions; }
+  /// The pointer is at `at` (the view's 0 to 1, as pickAt's): the gizmo's handle under it is lit
+  /// @return whether one is under it, or one is dragged
+  bool hoverGizmo(glm::vec2 at);
+  /// A press at `at`: whether it took a handle of the gizmo, which the pointer then drags
+  /// (dragGizmo), the bone posed as it goes, the drag one undo step
+  bool pressGizmo(glm::vec2 at);
+  void dragGizmo(glm::vec2 at);
+  void releaseGizmo();
+  /// Whether a handle of the gizmo is being dragged
+  bool draggingGizmo() const { return m_gizmoDrag != nullptr; }
   /// Goes back to the version before the last edit, or forward to the one undone last; nothing when
   /// there is none. The stage stays as it is.
   void                undo();
@@ -367,6 +416,16 @@ private:
   void select(uint32_t prop, std::optional<uint32_t> node);
   /// Whether the document has the prop `prop`
   bool hasProp(uint32_t prop) const;
+  /// A shape preset (`pose` false) or a pose preset put on figure `id` (applyShapePreset, applyPosePreset)
+  void applyPreset(uint32_t id, const std::string& file, bool pose);
+  /// A click in posing met `pick`: when it met a posed DAZ figure, its bone under it is found on the
+  /// shaper and selected (session_pose.cpp)
+  /// @return false for anything else, which is selected whole
+  bool pickBone(const Display::Pick& pick);
+  /// The gizmo as the selected bone, the hover and the drag have it, sent to the display when it changed
+  void updateGizmo();
+  /// The camera's frame for the view's size, which the gizmo is hit and dragged through
+  scene::RayFrame viewRay() const;
 
   Display&                 m_display;
   ToUi                     m_toUi;
@@ -407,6 +466,18 @@ private:
   std::stop_source                 m_loads;      // the document's loads under way (leaveDocumentLoads)
   std::set<uint32_t>               m_reshaping;  // the figures being reshaped, by prop id
   std::set<std::string>            m_noted;      // what reshapes noted, logged once ("<id>|<note>")
+  // posing (session_pose.cpp): whether a click picks a bone, the bone picked, the gizmo's options, its
+  // handle under the pointer, the gizmo as last sent and as drawn, and its drag (of which gesture, on
+  // which prop)
+  bool                       m_posing = false;
+  std::optional<uint32_t>    m_selectedBone;
+  GizmoOptions               m_gizmoOptions;
+  std::optional<uint32_t>    m_gizmoHot;
+  scene::Gizmo               m_gizmoSent;
+  std::unique_ptr<BoneGizmo> m_boneGizmo;
+  std::unique_ptr<GizmoDrag> m_gizmoDrag;
+  uint32_t                   m_gizmoProp    = 0;
+  uint64_t                   m_gizmoGesture = 0;
   // last: they may still run a job that reads the rest. Environment images are read on a loader of
   // their own, so one asked for doesn't wait behind a scene's import; figures are reshaped on one of
   // their own, so a slider's drag doesn't wait behind one either.

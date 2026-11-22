@@ -113,6 +113,23 @@ body sliders (`daz/body_sliders.*`, its Shape tab), keys (Tab, the arrows, Page 
 number field; a shape preset from the Library goes on that figure (`Session::applyShapePreset`, `daz/shape_preset.*`),
 and what it did is a `Session::Notice` in the status bar. `--dial name=value` sets a dial of the first figure in a smoke run.
 
+A figure is posed through the same reshape: its bones' channels are the prop's `shaping->pose` (a scene file's
+`figure.pose`, the old app's `{bone, kind, axis, value}`), `Session::setPose` holding each within its DSON limits
+(`daz::ChannelControl`, read with the rig: label, min, max, clamped, locked, visible) and leaving out what isn't posed
+or is back at its files' value (`daz::applyPose`); the joint correctives follow as the formulas read the bones, and
+each reshape keeps its bones as posed (`daz::Shape::bones`). `daz/pose.*` lists a figure's own bones as the Pose tab
+does (`daz::PoseRig`, made once by the figure: the old app's groups, counterparts by name, the face rig) and holds the
+tools (reset, Zero Figure Pose, mirror, symmetry, copy, the eyes' aim, a joint's Euler forms). The Pose tab
+(`app/pose_panel.*`, its tree and ranges in `app/pose_list.*`) edits the figure the Morphs tab's rule picks; while it
+shows (`Session::setPosing`, from `Sidebar::setTabListener`) a click picks a bone: the strongest skin of the vertex
+nearest the hit, each where its strongest joint poses it, found on the shaper (`daz::pickBone`, `PoseRig::pickOf`:
+the face rig's head, a twist helper's limb); and the selected bone has a gizmo (`scene::Gizmo`, laid out by
+`scene::gizmoLines`; its rings about the joint's channel axes, a gimbal's, or the world's, an arrow per move channel)
+that `session/session_pose.cpp` hits and drags (`session/pose_gizmo.*`, one undo step a drag) and the render thread
+draws after the outline (`render/gizmo_pass.*`, `shaders/gizmo.slang`), never into a capture. A pose preset from the
+Library goes on through `applyPosePreset` (the shape preset's reader: its last keys). `--pose bone/kind/axis=value`
+poses the first figure in a smoke run, its gizmo drawn.
+
 ## Conventions for `engine/` and `app/`
 
 The renderer fork and nvpro_core2 keep nvpro's own style (`native/.clang-format`) until the fork is
