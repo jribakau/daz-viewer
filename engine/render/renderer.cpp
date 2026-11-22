@@ -231,6 +231,12 @@ std::string Renderer::init(Device& device) {
     return error;
   if(std::string error = m_hdr.init(device); !error.empty())
     return error;
+  if(std::string error = m_sky.init(device); !error.empty())
+    return error;
+  if(std::string error = m_rain.init(device); !error.empty())
+    return error;
+  if(std::string error = m_weatherBuffer.init(*m_alloc); !error.empty())
+    return error;
   m_pixelTimeSums.init(*m_alloc);
 
   // NGX takes 1.5 s to start: the first frames don't wait for it (startedRayReconstruction). It records
@@ -291,6 +297,9 @@ void Renderer::deinit() {
   m_pathTraceTime.deinit();
   m_pixelTimeSums.deinit();
   m_hdr.deinit();
+  m_sky.deinit();
+  m_rain.deinit();
+  m_weatherBuffer.deinit();
   m_develop.deinit();
   m_strandSettle.deinit();
   m_timer.deinit();
@@ -337,6 +346,7 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
 
 void Renderer::submitted(uint64_t signal) {
   m_selection.submitted(signal);
+  m_sky.submitted(signal);
   m_pixelTimeSums.submitted(signal);
   for(std::shared_ptr<void>& held : m_retiring)
     m_retired.push_back({.held = std::move(held), .lastFrame = signal});
@@ -365,6 +375,8 @@ void Renderer::setStage(const scene::Stage& stage) {
   // the look only develops the light; a view moved is motion the network follows, and light changed
   // it follows as it would a light moving: a drag of the sun or the environment would otherwise start
   // it over every frame (the old renderer's: lighting restarted the still, not the network)
+  if(stage.surroundings != m_stage.surroundings)
+    m_skyLight = scene::skyLightOf(stage.surroundings);  // what the physical sky lights with (renderer_sky.cpp)
   if(stage.surroundings != m_stage.surroundings || stage.view != m_stage.view)
     lightChanged(false);
   // but a mode whose rays take the exposure (Wire's lines, a check's background) traces it again, as the
@@ -460,10 +472,15 @@ void Renderer::setUnwatched(bool unwatched) {
   m_unwatched = unwatched;
 }
 
-uint64_t Renderer::pictureBytes(VkExtent2D extent, const RenderSettings& settings) {
-  // ensureImages', the develop pass's bloom, the still denoiser's once a still begins, and the HDR display's
-  // pictures where frames may be sent in HDR (made at the picture's size, the window showing it scaled)
+
+uint64_t Renderer::pictureBytes(VkExtent2D extent, const RenderSettings& settings, bool rains) {
+  // ensureImages', the develop pass's bloom, the still denoiser's once a still begins, the HDR display's
+  // pictures where frames may be sent in HDR (made at the picture's size, the window showing it scaled), and
+  // the rain's where it rains
+
   uint64_t bytes = imageBytes(kLightFormat, extent) + imageBytes(kOutputFormat, extent) + BloomPass::imageBytes(extent);
+  if(rains)
+    bytes += RainPass::imageBytes(extent);
   if(settings.stillDenoiser)
     bytes += StillDenoiser::imageBytes(extent);
   if(settings.hdrDisplay)
@@ -480,6 +497,11 @@ void Renderer::setFraming(const scene::Framing& framing) {
 void Renderer::releaseRetired(uint64_t completedFrame) {
   m_compaction.completed(completedFrame);
   std::erase_if(m_retired, [&](const Retired& retired) { return retired.lastFrame <= completedFrame; });
+  // what the physical sky's clouds leave of its light, as a settled bake measured it: the exposure follows
+  if(const std::optional<scene::CloudReading> reading = m_sky.takeReading(completedFrame)) {
+    m_cloudReading = *reading;
+    m_redevelop    = true;
+  }
   m_selection.poll(completedFrame);
   // Display › Time's frames' sums, once they hold the whole picture (each band of a large one): the next
   // frames' colours are against their average, every band's against the same
@@ -535,8 +557,9 @@ bool Renderer::settled() const {
   // whatever the view's settings, and a pick waits for the view to come back (recordSelection isn't
   // recorded meanwhile)
   if((m_settings.keepDrawing && !m_stillOnly) || !m_ready || !m_retired.empty() || (!m_stillOnly && !m_selection.idle())
-     || m_compaction.pending())
-    return false;
+     || m_compaction.pending() || m_redevelop || (m_skyDrawn && m_sky.owes())
+     || (m_rain.falling() && showsLight(displayDrawn())))
+    return false;  // (the rain's drops fall: each frame draws them anew, where the picture shows light)
   if(m_holding)
     return true;  // the picture held is traced no further: only a setter (its look) changes it
   // Display › Time's pipeline made: a frame starts its still
@@ -628,6 +651,8 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   // again, before that is submitted, reads what the slot held before (the put back's and the settle's both
   // time their ribbons and builds)
   m_strandSettle.poll();
+  recordSky(cmd, began);
+  m_redevelop = false;  // developed below with what was read back
   // a scene's TLAS is built the first frame it is drawn, before anything reads it: over BLASes built on the
   // build thread, and its settling hair's as the frames before left it (or as put back here first)
   if(hasScene() && m_scene->settles())
@@ -646,8 +671,11 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
       m_compaction.done();
     retireReplaced();
   }
+  // the weather: the rain's shelter map over the TLAS as the frame draws it, and what the path tracer reads of it
+  recordWeather(cmd, extent, began);
   // the network while the view changes and a moment after, then the still
   float      lightShare = 1.0f;
+  bool       sameView   = false;  // the frame goes on with the still the frames before drew
   const bool moving     = !m_stillOnly && std::chrono::steady_clock::now() - m_lastChange < kDlssHold;
   const bool rrStarted  = startedRayReconstruction();  // asked each frame, so the log says when it is
   // the moving view and the denoisers take light alone: display values are path traced as they are
@@ -661,6 +689,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
     m_lastFrameDlss = false;
     prepareStill(cmd, extent, light && m_settings.stillDenoiser && rrStarted && startedStillDenoiser(), moving);
     const uint32_t before = m_samples, bandBefore = m_band;
+    sameView = before > 0 || bandBefore > 0;
     if(m_samples < maxSamples()) {
       const auto timed = m_profiler.scope(cmd, FrameProfiler::Section::StillSamples);
       recordSample(cmd, extent);
@@ -693,7 +722,13 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   m_lastLightShare = lightShare;
   m_displayNote    = noteOf(moving);
   const VkImageView denoised = m_rrImages.output.image ? m_rrImages.output.descriptor.imageView : m_light.descriptor.imageView;
-  const VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
+  VkImageView still = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.output() : m_light.descriptor.imageView;
+  // the rain's drops over the light, before it is developed: the light the develop pass takes, whole
+  const VkImageView rained = m_holding ? VK_NULL_HANDLE : composeRain(cmd, still, denoised, lightShare, sameView);
+  if(rained) {
+    still      = rained;
+    lightShare = 1.0f;
+  }
   // the picture for an HDR display too, where frames are HDR and its images can be made
   m_hdrMade = m_hdrOutput && m_hdr.ensure(extent);
   if(m_hdrMade)
@@ -704,7 +739,7 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
                               .denoised      = denoised,
                               .lightShare    = lightShare,
                               .extent        = extent,
-                              .look          = m_stage.look,
+                              .look          = developedLook(),
                               .frameRect     = m_framing.rect(m_viewAspect),
                               .blades        = m_stage.view.lens.blades,
                               .bladeRotation = m_stage.view.lens.bladeRotationDeg * scene::kDegree,
@@ -722,17 +757,20 @@ VkImage Renderer::record(VkCommandBuffer cmd, VkExtent2D extent) {
   if(m_hdrMade)
     m_hdr.keep(cmd, m_output.image, extent);  // before the overlays draw over the picture
   // what a capture of the picture reads (developed): the images the develop pass read above
-  const nvvk::Image& stillImage = m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.outputImage() : m_light;
+  const nvvk::Image& stillImage = rained                                         ? m_rain.composed() :
+                                  m_stillGuided && m_still.denoisedSamples() > 0 ? m_still.outputImage() :
+                                                                                   m_light;
   m_developed = {.picture    = {m_output.image, m_output.format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
                  .light      = {stillImage.image, stillImage.format, VK_IMAGE_LAYOUT_GENERAL},
                  .denoised   = {m_rrImages.output.image, m_rrImages.output.format, VK_IMAGE_LAYOUT_GENERAL},
                  .lightShare = lightShare,
-                 .look       = m_stage.look,
+                 .look       = developedLook(),
                  .frameRect  = m_framing.rect(m_viewAspect),
                  .extent     = extent,
                  .samples    = m_samples,
                  .maxSamples = maxSamples(),
-                 .flat       = !showsLight(mode)};
+                 .flat       = !showsLight(mode),
+                 .lightScale = m_lightScale};
   return m_output.image;
 }
 
@@ -845,7 +883,7 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
   const PathTracePass&        pass   = stillPass();
   PathTracePass::Inputs       in{.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
                                  .light            = m_light.descriptor.imageView,
-                                 .environment      = environmentMap().descriptor(),
+                                 .environment      = environmentImage(),
                                  .environmentTable = environmentMap().tableDescriptor(),
                                  .frame            = m_frameData.address,
                                  .extent           = extent,
@@ -855,7 +893,8 @@ void Renderer::recordSample(VkCommandBuffer cmd, VkExtent2D extent) {
                                  .specularAlbedo   = guides.specularAlbedo,
                                  .normalRoughness  = guides.normalRoughness,
                                  .moments          = guides.moments,
-                                 .depth            = guides.depth};
+                                 .depth            = guides.depth,
+                                 .sky              = m_sky.set()};
   m_timer.begin(cmd);
   for(uint32_t i = 0; i < traced; ++i) {
     in.sample      = m_samples;
@@ -916,13 +955,13 @@ void Renderer::prepareStill(VkCommandBuffer cmd, VkExtent2D extent, bool ready, 
 
 StillDenoiser::Still Renderer::stillOf(VkExtent2D extent) const {
   const scene::RayFrame ray = scene::rayFrame(m_stage.view, m_framing, extent.width, extent.height);
-  return {.light         = {.image = m_light.image, .view = m_light.descriptor.imageView, .format = kLightFormat},
-          .samples       = m_samples,
-          .guideSamples  = m_guideSamples,
-          .maxSamples    = std::max(m_settings.stillSamples, m_samples),  // a cap lowered past it: this is its last
-          .worldToView   = worldToViewOf(ray),
-          .viewToClip    = viewToClipOf(ray),
-          .keepThreshold = shaderio::stillKeepThreshold(m_settings.keepDetailNoise(), m_stage.look.toneMapExposure())};
+  return {.light        = {.image = m_light.image, .view = m_light.descriptor.imageView, .format = kLightFormat},
+          .samples      = m_samples,
+          .guideSamples = m_guideSamples,
+          .maxSamples   = std::max(m_settings.stillSamples, m_samples),  // a cap lowered past it: this is its last
+          .worldToView  = worldToViewOf(ray),
+          .viewToClip   = viewToClipOf(ray),
+          .keepThreshold = shaderio::stillKeepThreshold(m_settings.keepDetailNoise(), developedLook().toneMapExposure())};
 }
 
 bool Renderer::stillDenoiserStarting() const {
@@ -1032,7 +1071,7 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   const bool             follows  = m_rrHistory && !m_rrReset;
   const scene::RayFrame& previous = follows ? m_lastDlssRay : ray;
   shaderio::PathFrame    frame    = pathFrame(in, jitter);
-  frame.fireflyClamp              = kFireflyClampMoving;
+  frame.fireflyClamp              = kFireflyClampMoving / skyExposureFactor();
   frame.maxBounces                = m_settings.movingBounceLimit();
   // textures read at the output's detail, not the input's: the network upscales them (NVIDIA's DLSS
   // guide's mip bias of log2(input / output)), and they don't sharpen when the view stops
@@ -1051,7 +1090,7 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
   m_dlssTimer.begin(cmd);
   m_pathTraceDlss.record(cmd, {.tlas             = hasScene() ? m_scene->tlas() : m_emptyTlas.accel,
                                .light            = m_rrImages.color.descriptor.imageView,
-                               .environment      = environmentMap().descriptor(),
+                               .environment      = environmentImage(),
                                .environmentTable = environmentMap().tableDescriptor(),
                                .frame            = m_frameData.address,
                                .sample           = m_dlssFrames,
@@ -1061,7 +1100,8 @@ bool Renderer::recordDlssFrame(VkCommandBuffer cmd) {
                                .specularAlbedo   = m_rrImages.specularAlbedo.descriptor.imageView,
                                .normalRoughness  = m_rrImages.normalRoughness.descriptor.imageView,
                                .motion           = m_rrImages.motion.descriptor.imageView,
-                               .depth            = m_rrImages.depth.descriptor.imageView});
+                               .depth            = m_rrImages.depth.descriptor.imageView,
+                               .sky              = m_sky.set()});
   m_dlssTimer.end(cmd);
   m_profiler.end(cmd, FrameProfiler::Section::MovingTrace);
   nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -1115,6 +1155,8 @@ void Renderer::writeFrameData(VkCommandBuffer cmd, const shaderio::PathFrame& fr
   vkCmdUpdateBuffer(cmd, m_frameData.buffer, 0, sizeof(frameData), &frameData);
   nvvk::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+  if(frameData.weather != 0)
+    m_weatherBuffer.record(cmd, m_weather);  // the weather it points at (renderer_weather.cpp)
 }
 
 bool Renderer::ensureImages(VkExtent2D extent) {
@@ -1150,10 +1192,13 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
   const scene::Lens&        lens   = m_stage.view.lens;
   using Background                 = scene::Environment::Background;
 
-  const glm::quat turn = glm::angleAxis(env.rotationDeg * scene::kDegree, glm::vec3(0.0f, 1.0f, 0.0f));
-  using Source         = scene::Environment::Source;
-  // an image to light with: the studio's, or one loaded (none yet: dark, as Source::None)
-  const bool            hasImage = env.source == Source::Studio || (env.source == Source::Image && m_image);
+  // the physical sky turns with its sun, not by the rotation (renderer_sky.cpp)
+  const bool      physical = m_skyDrawn;
+  const glm::quat turn     = physical ? glm::quat(1.0f, 0.0f, 0.0f, 0.0f) :
+                                        glm::angleAxis(env.rotationDeg * scene::kDegree, glm::vec3(0.0f, 1.0f, 0.0f));
+  using Source             = scene::Environment::Source;
+  // an image to light with: the studio's, one loaded (none yet: dark, as Source::None), or the sky's field
+  const bool            hasImage = physical || env.source == Source::Studio || (env.source == Source::Image && m_image);
   const EnvironmentMap& image    = environmentMap();
   // the light mix's sky and sun (the scene's own lights and glow are mixed as it is flattened): an
   // image's tint the shader takes from envColor, a plain colour's here
@@ -1163,7 +1208,9 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
   const glm::vec3        skyTint = skyUp > 0.0f ? sky / skyUp : glm::vec3(0.0f);
   const glm::vec3 plain = env.source == Source::Plain ? env.plainColor * skyTint : hasImage ? skyTint : glm::vec3(0.0f);
   const float     blur =
-      env.background == Background::Blurred && hasImage ? environmentBlur(env.blur, image.width(), image.height()) : 0.0f;
+      env.background == Background::Blurred && hasImage ?
+          environmentBlur(env.blur, physical ? SKY_BAKE_WIDTH : image.width(), physical ? SKY_BAKE_HEIGHT : image.height()) :
+          0.0f;
   // the ground: at the scene's lowest point, fading out over `fade` scene radii about its centre; with
   // no scene, at 0 and endless, as the app's empty stage
   const bool      hasScene  = this->hasScene();
@@ -1171,9 +1218,16 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
   const glm::vec3 centre    = hasScene ? m_sceneBounds.center() : glm::vec3(0.0f);
   const float     height    = hasScene ? m_sceneBounds.min.y : 0.0f;
   const float fadeRadius = hasScene && ground.fade > 0.0f ? std::max(m_sceneBounds.radius(), kMinSceneRadius) * ground.fade : 0.0f;
-  // the sun's disk as 1 - cos of its half angle, as 2 sin^2 of half that, which keeps a small disk's
-  const float halfSin     = std::sin(0.5f * sun.halfAngle());
-  const float oneMinusCos = 2.0f * halfSin * halfSin;
+  // the sun's disk as 1 - cos of its half angle, as 2 sin^2 of half that, which keeps a small disk's: the
+  // atmosphere's under the physical sky, where the sky's light (the moon's by night) is at its strength
+  // against the atmosphere's and its colour is the air's (the shader's)
+  const float     halfSin     = std::sin(0.5f * (physical ? m_sky.sunAngularRadius() : sun.halfAngle()));
+  const float     oneMinusCos = 2.0f * halfSin * halfSin;
+  const glm::vec3 sunGain     = mix[scene::LightMix::Group::Sun].gain();
+  const glm::vec4 sunLight = physical ? glm::vec4(m_skyLight.sunScale * env.intensity * m_skyLight.lightScale * sunGain,
+                                                  m_skyLight.sunScale > 0.0f ? 1.0f : 0.0f) :
+                                        glm::vec4(sun.intensity * sun.color * sunGain, sun.on ? 1.0f : 0.0f);
+  const scene::Look developed = developedLook();
   return {
       .eye             = glm::vec4(ray.eye, 1.0f),
       .forward         = glm::vec4(ray.forward, 0.0f),
@@ -1184,8 +1238,8 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .backgroundColor = glm::vec4(env.backgroundColor, env.background == Background::Color ? 1.0f : 0.0f),
       .ground          = glm::vec4(height, centre.x, centre.z, fadeRadius),
       .groundColor     = glm::vec4(ground.color, hasGround ? 1.0f : 0.0f),
-      .toSun           = glm::vec4(sun.direction(), oneMinusCos),
-      .sunIrradiance = glm::vec4(sun.intensity * sun.color * mix[scene::LightMix::Group::Sun].gain(), sun.on ? 1.0f : 0.0f),
+      .toSun           = glm::vec4(physical ? m_skyLight.toLight : sun.direction(), oneMinusCos),
+      .sunIrradiance   = sunLight,
       .prevEye         = glm::vec4(ray.eye, 1.0f),  // no motion, unless a DLSS frame says otherwise
       .prevForward     = glm::vec4(ray.forward, 0.0f),
       .prevRight       = glm::vec4(ray.right, 0.0f),
@@ -1193,11 +1247,11 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .parts           = hasScene ? m_scene->partTable() : 0,  // nothing is hit without one
       .materials       = hasScene ? m_scene->materials() : 0,
       .size            = glm::uvec2(extent.width, extent.height),
-      .envIntensity    = env.intensity * skyUp,
+      .envIntensity    = env.intensity * skyUp * (physical ? m_skyLight.lightScale : 1.0f),
       .envBlur         = blur,
       .groundRoughness = ground.roughness,
       .maxBounces      = m_settings.maxBounces,
-      .fireflyClamp    = m_settings.bounceClampLevel(),
+      .fireflyClamp    = m_settings.bounceClampLevel() / skyExposureFactor(),
       .shadowShare     = m_settings.shadowRoulette ? kShadowShare : 0.0f,
       .jitter          = jitter,
       .depthNear       = kDepthNear,
@@ -1221,8 +1275,11 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .pixelTimeScale = m_pixelTimeScale,
       .pixelTimes     = 0,  // recordSample's, on a frame of Time's still
       .pixelTimeSlots = PixelTimeSums::kSlots,
-      .wireScale      = 1.0f / std::max(m_stage.look.toneMapExposure(), kLeastWireExposure),
-      .flatExposure   = m_stage.look.exposure,
+      .wireScale      = 1.0f / std::max(developed.toneMapExposure() * m_lightScale, kLeastWireExposure),
+      .flatExposure   = developed.exposure,
+      .lightScale     = m_lightScale,
+      .sky            = physical ? m_sky.frame() : 0,
+      .weather        = hasWeather(m_weather) ? m_weatherBuffer.address() : 0,
   };
 }
 

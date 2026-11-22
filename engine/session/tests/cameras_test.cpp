@@ -258,7 +258,8 @@ TEST(SessionCameras, AFileThatOnlySetsTheStageOpenedThroughACameraIsTheFreeViewT
   EXPECT_EQ(shot.session.viewCamera(), shot.wide);
   EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, eye), 0.0f, 1e-5f);
   EXPECT_NEAR(glm::distance(shot.at(shot.wide), glm::vec3(0, 1, 4)), 0.0f, 1e-6f);
-  EXPECT_FALSE(shot.session.history().canUndo());
+  // its light a lighting step, as the Light tab's, and nothing of the camera
+  EXPECT_EQ(shot.session.history().undoLabel(), "Lighting");
   EXPECT_FLOAT_EQ(shot.session.document().stage.surroundings.environment.intensity, 2.0f);
   // and the file's view is where the free view is
   shot.session.lookThrough(0);

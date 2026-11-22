@@ -79,6 +79,8 @@ public:
     /// The picture's images couldn't be made at setPictureSize's size (the GPU's memory ran out): nothing is
     /// drawn at it, and the log says why
     bool pictureFailed = false;
+    /// What the physical sky's clouds left of its light at its last settled bake (the camera's meter)
+    scene::CloudReading cloudReading;
   };
 
   /// What came of putting a scene on the GPU (setScene)
@@ -286,6 +288,7 @@ private:
   mutable std::mutex                    m_statMutex;  // the stats below, which aren't one word
   bool                                  m_statHdrDisplay = false;
   std::optional<HdrOutput>              m_statHdr;
+  scene::CloudReading                   m_statCloudReading;  ///< Stats::cloudReading
   std::vector<PixelTimeShare>           m_pixelTimes;
   /// The renderer's imagesToCome at the frame's size, after the last frame drawn: what a scene's build
   /// keeps free for them

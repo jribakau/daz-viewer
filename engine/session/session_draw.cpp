@@ -6,8 +6,9 @@
 namespace fv::session::detail {
 
 std::shared_ptr<scene::RenderScene> DrawCache::flatten(const doc::Scene& version, DrawStats& stats, const DrawOptions& options) {
-  auto                      scene = std::make_shared<scene::RenderScene>();
-  std::map<uint32_t, Entry> next;
+  auto                         scene = std::make_shared<scene::RenderScene>();
+  std::map<uint32_t, Entry>    next;
+  std::map<uint32_t, uint32_t> bases;
   for(const doc::Prop& prop : version.props) {
     if(!prop.model)
       continue;
@@ -49,12 +50,14 @@ std::shared_ptr<scene::RenderScene> DrawCache::flatten(const doc::Scene& version
     }
     stats.sets += uint32_t(entry.flat->scene.vertices.size());
     const size_t lit = scene->lights.size();
+    bases[prop.id]   = uint32_t(scene->materials.size());
     scene::placeProp(*entry.flat, toWorld, *scene);
     mixLights(*scene, lit, options.mix.lamp(lampGroup(prop)));  // its lights at their lamp group's level
     next.insert_or_assign(prop.id, std::move(entry));
   }
   mixGlow(*scene, options.mix[scene::LightMix::Group::Glow]);
-  m_props = std::move(next);
+  m_props         = std::move(next);
+  m_materialBases = std::move(bases);
   return scene;
 }
 

@@ -372,10 +372,12 @@ Viewport::Stats Viewport::stats() const {
   const Rest               rest       = m_statRest.load(std::memory_order_relaxed);
   bool                     hdrDisplay = false;
   std::optional<HdrOutput> hdr;
+  scene::CloudReading      clouds;
   {
     std::lock_guard lock(m_statMutex);
     hdrDisplay = m_statHdrDisplay;
     hdr        = m_statHdr;
+    clouds     = m_statCloudReading;
   }
   return {.frames             = m_statFrames.load(std::memory_order_relaxed),
           .frameMs            = m_statFrameMs.load(std::memory_order_relaxed),
@@ -402,7 +404,8 @@ Viewport::Stats Viewport::stats() const {
           .hdrLevels          = hdr ? hdr->levels : HdrLevels{},
           .pictureWidth       = m_statPictureWidth.load(std::memory_order_relaxed),
           .pictureHeight      = m_statPictureHeight.load(std::memory_order_relaxed),
-          .pictureFailed      = m_statPictureFailed.load(std::memory_order_relaxed)};
+          .pictureFailed      = m_statPictureFailed.load(std::memory_order_relaxed),
+          .cloudReading       = clouds};
 }
 
 VkExtent2D Viewport::surfaceExtent() const {
@@ -584,6 +587,10 @@ void Viewport::countFrame(std::chrono::steady_clock::time_point presented) {
     std::vector<PixelTimeShare> shares = reading->shares(kPixelTimeParts);
     std::lock_guard             lock(m_statMutex);
     m_pixelTimes = std::move(shares);
+  }
+  {
+    std::lock_guard lock(m_statMutex);
+    m_statCloudReading = m_renderer.cloudReading();
   }
 }
 

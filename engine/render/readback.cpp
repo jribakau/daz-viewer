@@ -132,6 +132,16 @@ std::vector<uint8_t> developedRgb8(const Capture& capture) {
   return rgb;
 }
 
+glm::vec3 sceneLightOf(const Capture& capture, const glm::vec3& developed) {
+  glm::mat3 rows(1.0f);
+  for(int r = 0; r < 3; ++r)
+    for(int c = 0; c < 3; ++c)
+      rows[c][r] = capture.rows[size_t(r)][c];
+  if(!(std::abs(glm::determinant(rows)) > 0.0f) || !(capture.lightScale > 0.0f))
+    return glm::vec3(0.0f);
+  return glm::inverse(rows) * developed / capture.lightScale;
+}
+
 std::vector<float> linearRgb(const Capture& capture) {
   const size_t pixels = size_t(capture.width) * capture.height;
   const float  share  = capture.lightShare;
@@ -177,6 +187,7 @@ void CaptureReadback::record(VkCommandBuffer cmd, const DevelopedFrame& frame) {
                                 .height     = crop.height,
                                 .lightShare = waiting.kind == CaptureKind::Linear ? frame.lightShare : 1.0f,
                                 .rows       = frame.flat ? kAsTheyAre : linearRows(frame.look),
+                                .lightScale = frame.flat ? 1.0f : frame.lightScale,
                                 .samples    = frame.samples,
                                 .maxSamples = frame.maxSamples},
                     .done    = std::move(waiting.done)};

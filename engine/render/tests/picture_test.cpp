@@ -147,4 +147,11 @@ TEST(Picture, APicturesImagesAreTheLightThePictureBloomTheStillDenoisersAndHdrs)
   EXPECT_EQ(Renderer::pictureBytes(hd, settings), sdr + pixels * fv::render::HdrPass::kBytesPerPixel);
   // a picture too small to bloom has none of bloom's
   EXPECT_EQ(fv::render::BloomPass::imageBytes({kLeastPictureSide, kLeastPictureSide}), 0u);
+  // where it rains, the rain's at the picture's size: its overlay in half floats, the light with it over it in
+  // floats, its depth, and its streaks
+  const uint64_t dry = Renderer::pictureBytes(hd, settings);
+  EXPECT_EQ(Renderer::pictureBytes(hd, settings, true), dry + fv::render::RainPass::imageBytes(hd));
+  EXPECT_GE(fv::render::RainPass::imageBytes(hd), pixels * (8 + 16 + 4));
+  // an 8K picture's: nearly 2 GB the memory check counts
+  EXPECT_GT(fv::render::RainPass::imageBytes({8192, 8192}), uint64_t(1800) << 20);
 }

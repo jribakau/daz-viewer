@@ -640,6 +640,7 @@ struct GpuScene::Pending {
   std::vector<shaderio::GpuPart>     parts;
   std::vector<shaderio::GpuMaterial> materials;
   SceneLights                        lights;
+  PackedWater                        water;  // the skin's water, packed (RenderScene::water)
   VkDeviceSize                       scratchAlignment = 0;
   VkDeviceSize                       batchScratchSize = 0;  // a batch of the compacted BLASes' builds'
   VkDeviceSize                       buildScratchSize = 0;  // the refittable builds' and the refits', one at a time
@@ -663,6 +664,16 @@ GpuScene::~GpuScene() {
   destroy();
 }
 
+WaterAddresses GpuScene::water() const {
+  if(m_water.address == 0)
+    return {};
+  return {.grids = m_water.address,
+          .cells = m_water.address + m_waterLayout.cells,
+          .refs  = m_water.address + m_waterLayout.refs,
+          .items = m_water.address + m_waterLayout.items,
+          .count = m_waterLayout.grids};
+}
+
 void GpuScene::destroy() {
   if(m_alloc) {
     m_alloc->destroyAcceleration(m_tlas);
@@ -682,9 +693,11 @@ void GpuScene::destroy() {
   m_layout       = {};
   m_lightCount   = 0;
   m_emitterCount = 0;
-  m_tlasBuild    = {.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
-  m_tlasBuilt    = false;
-  m_device       = VK_NULL_HANDLE;
+  m_waterLayout  = {};
+  m_lamps.clear();
+  m_tlasBuild = {.asType = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
+  m_tlasBuilt = false;
+  m_device    = VK_NULL_HANDLE;
   m_pending.reset();
   m_hitOwners = {};
   m_tlas      = {};
@@ -1421,6 +1434,14 @@ std::string GpuScene::plan(const Device&                   device,
   if(!lights.emitters.empty())
     need.buffers += lights.emitters.size() * sizeof(shaderio::GpuEmitter) + lights.instanceEmitters.size() * sizeof(uint32_t);
   m_hitOwners = hitOwners(layout, scene);  // what placed what each instance draws, for a pick to say
+  // the skin's water and the lamps the haze reaches (render/weather.hpp)
+  m_lamps.clear();
+  for(const scene::PlacedLight& light : scene.lights)
+    if(light.light.type != scene::Light::Type::Directional)
+      m_lamps.push_back(light.position);
+  if(scene.water)
+    pending.water = packedWater(*scene.water);
+  need.buffers += pending.water.bytes.size();
 
   // The materials, and the part table's room (create() writes it, with the buffers' addresses)
   std::vector<shaderio::GpuMaterial>& materials = pending.materials;
@@ -1600,8 +1621,12 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
   r = alloc.createBuffer(m_parts, std::max<size_t>(parts.size(), 1) * sizeof(shaderio::GpuPart), kTableUsage);
   if(r == VK_SUCCESS)
     r = alloc.createBuffer(m_materials, std::max<size_t>(pending.materials.size(), 1) * sizeof(shaderio::GpuMaterial), kTableUsage);
+  if(r == VK_SUCCESS && !pending.water.bytes.empty())
+    r = alloc.createBuffer(m_water, pending.water.bytes.size(), kTableUsage);
   if(r != VK_SUCCESS)
     return fail("the part table doesn't fit in GPU memory", r);
+  m_waterLayout = {
+      .cells = pending.water.cells, .refs = pending.water.refs, .items = pending.water.items, .grids = pending.water.grids};
 
   // The textures: a version before's whole, or a set of its own over the images it shares and those it
   // makes (each with all its levels), read through one sampler (glTF's default: linear, mipmapped, repeating)
@@ -1710,6 +1735,8 @@ std::string GpuScene::create(nvvk::ResourceAllocator& alloc, std::vector<Upload>
   }
   uploads.push_back({m_parts.buffer, 0, bytesOf(parts)});
   uploads.push_back({m_materials.buffer, 0, bytesOf(pending.materials)});
+  if(!pending.water.bytes.empty())
+    uploads.push_back({m_water.buffer, 0, std::span<const std::byte>(pending.water.bytes)});
   if(!lights.lights.empty())
     uploads.push_back({m_lights.buffer, 0, bytesOf(lights.lights)});
   if(!lights.profiles.empty())

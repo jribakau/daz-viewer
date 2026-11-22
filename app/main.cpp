@@ -4,6 +4,9 @@
 #include "app/crash_log.hpp"
 #include "app/display_menu.hpp"
 #include "app/drag_steps.hpp"
+#include "app/sky_compare.hpp"
+#include "app/weather_smoke.hpp"
+#include "app/viewport_widget.hpp"
 #include "app/frame_sequence.hpp"
 #include "app/image_render.hpp"
 #include "app/image_saver.hpp"
@@ -171,10 +174,20 @@ int main(int argc, char* argv[]) {
                                           .arg(kSmokeRenderSize.width())
                                           .arg(kSmokeRenderSize.height()),
                                       "WxH");
-  parser.addOptions({validation, smoke,   sceneFile,   saveImage,      timeEdit, pickAt,    addDaz,
-                     library,    dial,    pose,        materialPreset, wear,     exportGlb, stats,
-                     grid,       readout, turntable,   dragSteps,      display,  cameras,   play,
-                     animation,  frames,  renderImage, renderSize,     liveHair});
+
+  const QCommandLineOption skyCompare("sky-compare",
+                                      "Once the scene opened is drawn, time its still refining under its own light (a physical "
+                                      "sky's), then under the Studio environment put on in its place, and undo that; the log says "
+                                      "how long each took and what a sample of each cost the GPU.");
+  const QCommandLineOption weather("weather",
+                                   "Once the scene opened is drawn and its first still refined, put haze, rain, a wet floor and "
+                                   "rain on its first DAZ figure's skin on (each an undo step), say in the log what a sample costs "
+                                   "the GPU with them and what the rain left on the skin, then undo them.");
+  parser.addOptions({validation, smoke,   sceneFile,   saveImage,      timeEdit,   pickAt,    addDaz,
+                     library,    dial,    pose,        materialPreset, wear,       exportGlb, stats,
+                     grid,       readout, turntable,   dragSteps,      display,    cameras,   play,
+                     animation,  frames,  renderImage, renderSize,     skyCompare, weather,   liveHair});
+
   parser.process(app);
 
   [[maybe_unused]] const auto errorCount =
@@ -228,6 +241,12 @@ int main(int argc, char* argv[]) {
       window.timeEditOnceDrawn();
     if(parser.isSet(dragSteps))
       new fv::app::DragSteps(window.session(), parser.value(dragSteps).toInt(), &window);
+    if(parser.isSet(skyCompare))
+      if(auto* view = window.findChild<fv::app::ViewportWidget*>())
+        new fv::app::SkyCompare(window.session(), view->viewport(), &window);
+    if(parser.isSet(weather))
+      if(auto* view = window.findChild<fv::app::ViewportWidget*>())
+        new fv::app::WeatherSmoke(window.session(), view->viewport(), &window);
     if(parser.isSet(pickAt)) {
       const QStringList at = parser.value(pickAt).split(',');
       bool              u = false, v = false;

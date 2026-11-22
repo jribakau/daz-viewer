@@ -80,7 +80,7 @@ The document (`engine/doc`) is its stage and a version of its scene: every prop 
 a group, one hidden or unreadable too; a hidden one is read once it is shown), each placed in its parent. A
 version is never changed: an edit (`Session::setPlacement`, `setShown`) makes a new one sharing the models,
 and undo and redo move between versions (`doc::History`; quick edits of a kind merge into one step). The
-stage is saved but isn't an undo step. The newest version is drawn one at a time, sharing with the one drawn
+stage is saved; its light is an undo step (each version carries it), its view and look aren't. The newest version is drawn one at a time, sharing with the one drawn
 what didn't change (below); edits made meanwhile coalesce into the next draw. A save (`io::writeSceneFile`) writes over
 the JSON the file was read as, so what the app doesn't read is kept, and writes only what changed since it
 was read: a field of the look is a line in `writeLook`, beside `readLook`. The Scene tab (`app/scene_panel.*`)
@@ -390,6 +390,63 @@ notice over the viewport's bottom right (`app/notices.*`, `app/notice_list.*`, t
 dismissed, the rest go after their time, held while the pointer is on one), never a modal message box; a question still
 asks in one. The session's errors taken at once that share a subject (an open's problems, each `<file>: ...`) are one
 notice that counts them (`foldErrors`), and a failure's notice of where it was asked for isn't told again beside its error.
+
+The physical sky (`Environment::Source::Sky`, its own settings `scene::Sky` in `Surroundings`: the Air's visibility, the
+clock's hour and season, the moon, the night sky, whether the exposure follows the sun, and the clouds' three tiers, seed
+and wind) is the old renderer's, its Slang shaders under `render/shaders/sky/` (Bruneton's precomputed scattering,
+takram's clouds, the night sky: copied). The clock is the old app's
+sunPath.ts (`scene/sun_path.*`: the sun and the moon at an hour, the stops, the meter `skyMeter`) with the dial's geometry
+(`scene/sun_dial.*`), and what the renderer lights with is `scene::skyLightOf` (`scene/sky_light.*`: the sun, or the moon once
+its light beats the twilight's, the other body's sky, the celestial axes). On the render thread `render::Sky`
+(`render/sky.*`, `renderer_sky.cpp`) makes, the first time a sky is drawn, its tables (`render/sky_tables.*`, built again
+only when the air changes: a drag's quality at once, the settled one once the edits pause, `Sky::kSettleAfter`), its
+clouds (`render/sky_clouds.*`, made the first time it has some: a drag's quarter-size preview, the full bake once they
+rest, every frame a preview while they drift) and its lighting field (`sky_bake.slang`: the sky without its sun into a
+1024 x 512 image, each texel's alpha its light sample's pdf, drawn by a sum pyramid on the GPU, `sampleSkyField`, so a new
+sky needs nothing of the CPU; baked again only for what its bake reads, `Sky::BakedLight`), all recorded into the frame's
+command buffer behind a wait for the frames reading them (their mips blitted in GENERAL, `sky::generateMips`: a level
+taken through UNDEFINED by an inferred barrier isn't ordered after those reads); `Sky::owes` keeps the viewport drawing
+until the settled ones are made, and what couldn't be made is freed and tried again only once the sky is asked for anew.
+The path tracer reads it through set 2 and `PathFrame::sky` (`shaders/sky/sky_trace.h.slang`): the camera, a mirror and
+a narrow lobe see it per ray (the clouds, the stars, the moon's face, the sun's disk through the clouds; while the moon
+is the light a mirror sees its face alone and a narrow lobe its even disk, weighed against its light sample), the sky's
+albedo guide raised toward 1 by the stars' share there (so a denoiser keeps them), the sun's light is the disk's
+through the air times the clouds' shadow where it lands, the air between the eye and the camera's first hit is the
+old renderer's aerial perspective (`skyAirBefore`, path_trace.slang's `throughAir`: the Air's atmosphere marched from the
+eye's height over the scene's floor, its sun's share shadowed by one ray from a point picked along it, traced as often
+as it can matter), and a night's light is kept scaled by whole powers of four (`PathFrame::lightScale`) for the moving
+view's half floats, the develop pass's exposure over it (`Renderer::developedLook`, which also follows the sun and what
+the clouds leave, read back from the bake's meter; a linear capture says the scale, `Capture::lightScale`, which the
+pixel readout takes out, `render::sceneLightOf`). The Camera tab says what the metering adds under Follow the sky
+(`skyMeterHint`, the clouds' reading from `Viewport::Stats::cloudReading`). A scene file's sky keys are `io/scene_sky.*`, read
+as the old app opened them (a file from before the clouds clear, its clock following the sun); the Light tab's sky
+rows and the sun dial are `app/sky_controls.*` and `app/sun_dial.*`, the sky's presets `app/light_presets.*`. The
+light round the scene is an undo step now (`doc::Scene::surroundings`, `session/session_sky.cpp`: each version carries
+the surroundings asked for, an undo or a redo lights the stage as its version does, and a file that only sets the
+stage is a step too; one step a gesture of the Light tab's controls, `Controls::gesture`: a drag however long it
+pauses, a run of one control's steps while they come within the history's merge window, `Controls::held`). A lighting
+step tells the light listener alone (`Session::setLightListener`: the history, the Light and Camera tabs), not the
+document's, and a version of it drawn while an opened scene built frames it as the scene would have (`sceneDrawn`'s
+`drawnAlike`). `--sky-compare` times a still under the Studio and under the scene's own light.
+
+The weather is the old renderer's, put on this path tracer's lights. Its settings are `scene::Haze` and `scene::Rain`
+(`scene/weather.*`) in `Surroundings`, and the ground's wet floor and body of water in `Ground`. The path tracer reads
+them through `PathFrame::weather` (`shaders/weather_io.h`, packed by `render/weather.*`, written by `renderer_weather.cpp`).
+The haze is `shaders/haze.h`, the ground's water `ground_water.h` and `water_optics.h`, and the rain where it lands `rain.h`.
+`shaders/weather_trace.h.slang` hooks them into path_trace.slang: the water's surface the rays meet and refract through,
+the shadow catcher, the wet materials, and a point of the air lit by a light sample of each kind (a still's lamps and
+emitters four each, stratified, as the old still's `hazeCandidates`), one kept (`AirReservoir`), one shadow ray. `airLightAt` has two call sites, the haze's after the loop and the water's or catcher's in it, since the driver
+inlines every call and each is a copy of all the light sampling: keep it at two. The rain in the air is its own pass
+(`render/rain_pass.*`, `rain.slang`, `rain_io.h`). It runs after the trace: shelter map, depth, light table, culled sheared
+cells, splashes, then the streaks drawn into an overlay and composed over the light before develop. A figure's rain is
+the old app's rain_sim (`scene/skin_rain.*`). It is simulated on `Session::m_rainer` (`session/session_rain.*`) off the
+version that asked for it, never the draw worker's last flatten: its model posed by its pose, a SubD set's cage polygons
+(as the old app ran it) and another set welded at its UV seams, so runs cross seams. A pass asked for while one waits
+takes its place, and `Session::stop` cancels the one running. It reaches the GPU as `RenderScene::water`, per-material uv
+grids that `water.h.slang` samples.
+It is set by the Physics tab (`app/physics_panel.*`), and its `figure.rain` record keeps the same seed so the drops come
+out the same. The scene file's keys are `io/scene_weather.*`, the Light tab's rows `app/weather_controls.*`. `--weather`
+puts it all on, logs what a sample costs, then undoes it.
 
 Where the lanes meet: a frame played is a version flattened on the last (the draw worker's cache), so a pose-only frame
 makes only the sets its joints move and refits their BLASes after its first; a wear, a take-off, a hidden item, a camera

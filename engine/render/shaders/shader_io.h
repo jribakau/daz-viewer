@@ -15,6 +15,8 @@ using uint2  = glm::uvec2;
 #define FV_ADDRESS(T) uint64_t
 #else
 #define FV_ADDRESS(T) T*
+#include "sky/sky_io.h.slang"  // SkyFrame, which PathFrame::sky points at
+#include "weather_io.h"        // PathWeather, which PathFrame::weather points at
 #endif
 
 /// One entry of the part table: where a part's vertices and triangles are, and its material.
@@ -182,8 +184,17 @@ struct PathFrame {
   float    wireScale;       ///< kDisplayWire: what its lines' colour is scaled by, one over the tone map's exposure
   /// A view that checks the scene: the look's exposure its background is developed at where the camera's ray
   /// meets nothing (Neutral's curve, whose midtones are ACES's at its own scale)
-  float    flatExposure;
-  uint32_t pad1;
+  float flatExposure;
+  /// What the light a sample adds is multiplied by as it is kept (the old renderer's ptOutputScale): a night's
+  /// light, a millionth of the day's, brought up by whole powers of four toward 1 so the moving view's half
+  /// floats keep it; the develop pass takes the exposure over it. 1 by day and for display values.
+  float lightScale;
+  /// The physical sky (render/sky.hpp's SkyFrame): its light, its sun's disk and its lighting field's sums;
+  /// none under any other environment
+  FV_ADDRESS(SkyFrame) sky;
+  /// The weather (render/weather.hpp: the haze, the ground's water and the shadow catcher, the rain where it
+  /// lands, the skin's water); none without any
+  FV_ADDRESS(PathWeather) weather;
 };
 
 /// PathFrame::display's values: what the camera's rays draw (render::DisplayMode's pathView). The light

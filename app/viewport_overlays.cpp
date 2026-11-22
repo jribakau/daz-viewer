@@ -677,12 +677,8 @@ void ViewportOverlays::read(glm::vec2 at) {
         if(exposed.size() >= 3) {
           light = glm::vec3(exposed[0], exposed[1], exposed[2]);
         }
-        glm::mat3 rows(1.0f);
-        for(int r = 0; r < 3; ++r)
-          for(int c = 0; c < 3; ++c)
-            rows[c][r] = capture.rows[size_t(r)][c];
-        const float     det      = glm::determinant(rows);
-        const glm::vec3 radiance = std::abs(det) > 0.0f ? glm::inverse(rows) * light : glm::vec3(0.0f);
+        // the scene's light: a night's kept scaled for the half floats, the develop pass's exposure over it
+        const glm::vec3 radiance = render::sceneLightOf(capture, light);
         const bool      ok       = capture.error.empty() && exposed.size() >= 3;
         QMetaObject::invokeMethod(
             this,

@@ -235,6 +235,7 @@ Session::Session(Display& display, ToUi toUi)
   m_shaper.post([] { core::lowerThisThreadsPriority(); });
   m_drawer.post([] { core::lowerThisThreadsPriority(); });
   m_restyler.post([] { core::lowerThisThreadsPriority(); });
+  m_rainer.post([] { core::lowerThisThreadsPriority(); });
   frameScene();
 }
 
@@ -486,8 +487,11 @@ void Session::drawScene() {
   // a version that draws as the one sent (a figure's new dials, its model not reshaped yet) is drawn; a
   // light mix of the lamps or the glow other than the one it was flattened with is drawn again
   const bool mixed = m_sentMix.sameInScene(m_doc.stage.surroundings.mix) && m_sentIsolated == isolated();
-  if(!m_drawing && (m_doc.scene != m_sent || !mixed)) {
-    if(mixed && drawnAlike(*m_doc.scene, *m_sent))
+  // and one whose figures' water changed (session_rain.cpp: a figure it no longer rains on dried first)
+  updateSkinRain();
+  const bool watered = m_skinWaterSent == m_skinWaterVersion;
+  if(!m_drawing && (m_doc.scene != m_sent || !mixed || !watered)) {
+    if(mixed && watered && drawnAlike(*m_doc.scene, *m_sent))
       m_sent = m_doc.scene;
     else
       startDraw();
@@ -498,14 +502,17 @@ void Session::drawScene() {
 void Session::startDraw() {
   std::shared_ptr<const doc::Scene> version = m_doc.scene;
   m_drawing                                 = version;
-  m_drawer.post([this, version, since = m_versionSince, jumps = m_jumps, mix = m_doc.stage.surroundings.mix, solo = isolated()] {
+  m_skinWaterSent                           = m_skinWaterVersion;
+  m_drawer.post([this, version, since = m_versionSince, jumps = m_jumps, mix = m_doc.stage.surroundings.mix,
+                 solo = isolated(), water = skinWaterOf(version)] {
     // the version is never changed: it reads here as the UI thread made it; each prop shares with its
     // last flatten what didn't change (its worn items hidden kept apart), its lights at the mix's level,
     // and each set's bounds are kept while it is placed alike: each prop's, which frames and aims at one
     const auto        started = Clock::now();
     detail::DrawStats stats;
     std::shared_ptr<scene::RenderScene> flattened = m_drawCache->flatten(*version, stats, {.isolated = solo, .mix = mix});
-    auto perProp = std::make_shared<const std::map<uint32_t, scene::Bounds>>(m_drawCache->boundsByProp(*flattened));
+    flattened->water = water(*flattened, m_drawCache->materialBases());  // the figures' water, in its materials
+    auto perProp     = std::make_shared<const std::map<uint32_t, scene::Bounds>>(m_drawCache->boundsByProp(*flattened));
     scene::Bounds bounds;
     for(const auto& [id, drawn] : *perProp) {
       bounds.add(drawn.min);
@@ -539,9 +546,9 @@ void Session::startDraw() {
       m_sentMix      = mix;
       m_sentIsolated = solo;
       m_propBounds   = *perProp;
-      m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since](Display::Built built) {
-        m_toUi([this, sent, built = std::move(built), bounds, stats, since] {
-          sceneDrawn(sent, bounds, stats, since, built);
+      m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since, jumps](Display::Built built) {
+        m_toUi([this, sent, built = std::move(built), bounds, stats, since, jumps] {
+          sceneDrawn(sent, bounds, stats, since, built, jumps);
         });
       });
     });
@@ -552,7 +559,8 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
                          const scene::Bounds&                     bounds,
                          const detail::DrawStats&                 stats,
                          Clock::time_point                        since,
-                         const Display::Built&                    built) {
+                         const Display::Built&                    built,
+                         uint64_t                                 jumps) {
   m_drawing.reset();
   std::vector<const doc::Prop*> shown;  // what draws something
   for(const doc::Prop& prop : version->props)
@@ -598,8 +606,10 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
   ++m_info.drawn;
   m_drawn = bounds.empty() ? emptyStage() : bounds;  // a scene of nothing drawn frames as none
   m_onGpu = version;
-  // an opened scene is framed once it is drawn, not a version from before it, nor each edit after
-  if(version == m_doc.scene && std::exchange(m_frameOnDraw, false))
+  // an opened scene is framed once it is drawn, not a version from before it, nor each edit after; a
+  // version made while it built that draws as it does (a lighting step) is it drawn
+  const bool current = version == m_doc.scene || (jumps == m_jumps && drawnAlike(*version, *m_doc.scene));
+  if(current && std::exchange(m_frameOnDraw, false))
     frameScene();
   drawScene();  // the newest version, if one has come since
 }
@@ -785,7 +795,9 @@ void Session::openSceneFile(const std::filesystem::path& path) {
                                                                .settleHair = prop.dforce,
                                                                .fileId     = prop.id,
                                                                .animation  = detail::animationOf(prop)});
-      const bool           read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
+      if(prop.kind == io::SceneProp::Kind::Daz)
+        out.rain = prop.rain;  // its skin's rain, as the file has it
+      const bool read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
       if(read && !prop.shown) {
         if(prop.kind == io::SceneProp::Kind::Daz)
           out.kindName = detail::dazKindName(prop.kindName, prop.asset, nullptr);  // by its place alone, not read
@@ -852,10 +864,15 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       File opened{.path = path, .opened = path, .json = file.json, .subdivision = file.subdivision};
       for(const io::SceneProp& prop : file.props)
         opened.ids.taken.insert(prop.id);
-      takeSceneFile(file, opened);
       // a file that lists props is the document; one that lists none sets the stage alone (and what
-      // the open stopped of the document goes on)
-      if(file.props.empty()) {
+      // the open stopped of the document goes on), its light a lighting step as the Light tab's
+      const bool stageAlone = file.props.empty();
+      if(stageAlone)
+        lightVersions();
+      takeSceneFile(file, opened);
+      if(stageAlone) {
+        if(*m_doc.scene->surroundings != surroundingsWanted())
+          recordLight({}, doc::History::Merge::Window);
         // looking through a camera, its view is the free view's to go back to: the camera stays looked
         // through, where it stands
         if(file.view && m_viewCamera != 0) {
@@ -1060,6 +1077,12 @@ std::string Session::save(const std::filesystem::path& path) {
       const doc::Prop* was = m_saved->find(prop.id);
       saved.writesMorphs   = !was || !was->shaping || !(was->shaping->dials == prop.shaping->dials);
       saved.writesPose     = !was || !was->shaping || !(was->shaping->pose == prop.shaping->pose);
+    }
+    // its skin's rain over the record's where it changed since it was opened or saved (none: the record's goes)
+    if(prop.kind == doc::Prop::Kind::Daz) {
+      const doc::Prop* was = m_saved->find(prop.id);
+      saved.rain           = prop.rain;
+      saved.writesRain     = !was || was->rain != prop.rain;
     }
   }
 
@@ -1415,6 +1438,7 @@ void Session::undo() {
   if(std::shared_ptr<const doc::Scene> before = m_history.undo(m_doc.scene)) {
     ++m_jumps;
     setScene(std::move(before));
+    lightAsVersion();
     thinHistory();
     showAnimation();  // what moves, as its timeline stands it now
   }
@@ -1425,6 +1449,7 @@ void Session::redo() {
   if(std::shared_ptr<const doc::Scene> after = m_history.redo(m_doc.scene)) {
     ++m_jumps;
     setScene(std::move(after));
+    lightAsVersion();
     thinHistory();
     showAnimation();
   }
@@ -1506,13 +1531,6 @@ void Session::setLook(const scene::Look& look) {
   m_doc.stage.look = look;
   m_display.setStage(m_doc.stage);
   stageEdited();
-}
-
-void Session::setSurroundings(const scene::Surroundings& surroundings) {
-  takeSurroundings(surroundings);
-  m_display.setStage(m_doc.stage);
-  stageEdited();
-  drawScene();  // a light mix of the lamps or the glow is the scene's to draw again
 }
 
 void Session::stageEdited() {

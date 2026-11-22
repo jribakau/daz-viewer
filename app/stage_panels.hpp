@@ -2,6 +2,7 @@
 
 #include "app/controls.hpp"
 #include "app/light_presets.hpp"
+#include "engine/scene/sky_light.hpp"
 
 #include <QWidget>
 
@@ -67,7 +68,9 @@ private:
 /// the session; the still isn't traced again, only developed.
 class CameraPanel final : public QWidget {
 public:
-  explicit CameraPanel(session::Session& session, QWidget* parent = nullptr);
+  /// `cloudReading` is what the renderer last measured of the physical sky's clouds (the Exposure section's
+  /// hint under Follow the sky); none: a clear sky's
+  explicit CameraPanel(session::Session& session, std::function<scene::CloudReading()> cloudReading = {}, QWidget* parent = nullptr);
   /// Shows the document's lens, look and cameras again: a file or an edit has set them
   void refresh();
 

@@ -111,10 +111,20 @@ QWidget* numberBox(QAbstractSpinBox* box, const QString& unit) {
 
 // The slider's place for `value`, and the value at a place, to the range's step
 int trackOf(const Range& range, double value) {
+  if(range.logarithmic && range.min > 0.0) {
+    const double t = std::log(std::clamp(value, range.min, range.max) / range.min) / std::log(range.max / range.min);
+    return int(std::lround(t * kTrackSteps));
+  }
   const double t = std::clamp((value - range.min) / (range.max - range.min), 0.0, 1.0);
   return int(std::lround(std::pow(t, 1.0 / range.power) * kTrackSteps));
 }
 double valueAt(const Range& range, int place) {
+  if(range.logarithmic && range.min > 0.0) {
+    // two figures, as a log track's values are read (the old app's visibilityText)
+    const double value = range.min * std::pow(range.max / range.min, double(place) / kTrackSteps);
+    const double digit = std::pow(10.0, std::floor(std::log10(value)) - 1.0);
+    return std::clamp(std::round(value / digit) * digit, range.min, range.max);
+  }
   const double value = range.min + (range.max - range.min) * std::pow(double(place) / kTrackSteps, range.power);
   return std::clamp(range.min + std::round((value - range.min) / range.step) * range.step, range.min, range.max);
 }
@@ -137,7 +147,10 @@ void Controls::choice(QFormLayout*             form,
   auto* box = new QComboBox;
   box->addItems(labels);
   addRow(form, label, tip, box);
-  QObject::connect(box, &QComboBox::activated, box, [set](int index) { set(index); });
+  QObject::connect(box, &QComboBox::activated, box, [this, set](int index) {
+    newGesture();
+    set(index);
+  });
   m_refresh.push_back([box, get, enabled] {
     const QSignalBlocker quiet(box);
     box->setCurrentIndex(get());
@@ -153,7 +166,10 @@ void Controls::toggle(QFormLayout*              form,
                       std::function<bool()>     enabled) {
   auto* box = new QCheckBox;
   addRow(form, label, tip, box);
-  QObject::connect(box, &QCheckBox::clicked, box, [set](bool on) { set(on); });
+  QObject::connect(box, &QCheckBox::clicked, box, [this, set](bool on) {
+    newGesture();
+    set(on);
+  });
   m_refresh.push_back([box, get, enabled] {
     const QSignalBlocker quiet(box);
     box->setChecked(get());
@@ -174,7 +190,10 @@ void Controls::number(QFormLayout*             form,
   box->setSpecialValueText(count.minText);
   addRow(form, label, tip, numberBox(box, count.unit));
   box->setToolTip(tip);
-  QObject::connect(box, &QSpinBox::valueChanged, box, [set](int value) { set(value); });
+  QObject::connect(box, &QSpinBox::valueChanged, box, [this, box, set](int value) {
+    stepped(box);
+    set(value);
+  });
   m_refresh.push_back([box, get, enabled] {
     const QSignalBlocker quiet(box);
     box->setValue(get());
@@ -212,8 +231,18 @@ void Controls::slider(QFormLayout*                form,
   }
   addRow(form, label, tip, row);
   auto* title = qobject_cast<QLabel*>(form->labelForField(row));
-  QObject::connect(track, &QSlider::valueChanged, track, [range, set](int place) { set(valueAt(range, place)); });
-  QObject::connect(number, &QDoubleSpinBox::valueChanged, number, [set](double value) { set(value); });
+  // a drag of the track is one gesture, however long; a run of its steps (the wheel, the keys) or of the
+  // box's (its arrows held, a value typed) another
+  QObject::connect(track, &QSlider::sliderPressed, track, [this] { newGesture(); });
+  QObject::connect(track, &QSlider::valueChanged, track, [this, track, range, set](int place) {
+    if(!track->isSliderDown())
+      stepped(track);
+    set(valueAt(range, place));
+  });
+  QObject::connect(number, &QDoubleSpinBox::valueChanged, number, [this, number, set](double value) {
+    stepped(number);
+    set(value);
+  });
   m_refresh.push_back([track, number, range, get, enabled, off, title, label, edited = unset.edited] {
     const QSignalBlocker quietTrack(track), quietNumber(number);
     const double         value = get();
@@ -245,7 +274,10 @@ void Controls::decimal(QFormLayout*                form,
   box->setDecimals(range.decimals);
   addRow(form, label, tip, numberBox(box, range.unit));
   box->setToolTip(tip);
-  QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [set](double value) { set(value); });
+  QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [this, box, set](double value) {
+    stepped(box);
+    set(value);
+  });
   m_refresh.push_back([box, get, enabled] {
     const QSignalBlocker quiet(box);
     box->setValue(get());
@@ -271,7 +303,8 @@ void Controls::vector(QFormLayout*                   form,
     box->setDecimals(range.decimals);
     box->setToolTip(QStringLiteral("%1 (%2)").arg(tip, QString::fromLatin1(kAxes[axis])));
     layout->addWidget(numberBox(box, {}), 1);
-    QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [get, set, axis](double value) {
+    QObject::connect(box, &QDoubleSpinBox::valueChanged, box, [this, box, get, set, axis](double value) {
+      stepped(box);
       glm::vec3 v            = get();
       v[glm::length_t(axis)] = float(value);
       set(v);
@@ -302,7 +335,10 @@ void Controls::action(QFormLayout*             form,
                       std::function<bool()>    enabled) {
   auto* button = new QPushButton;
   addRow(form, label, tip, button);
-  QObject::connect(button, &QPushButton::clicked, button, [act] { act(); });
+  QObject::connect(button, &QPushButton::clicked, button, [this, act] {
+    newGesture();
+    act();
+  });
   m_refresh.push_back([button, text, enabled] {
     button->setText(text());
     button->setEnabled(!enabled || enabled());
@@ -326,7 +362,10 @@ void Controls::buttons(QFormLayout*             form,
     button->setCheckable(true);
     button->setToolTip(tips.value(i));
     cells->addWidget(button, i / columns, i % columns);
-    QObject::connect(button, &QPushButton::clicked, button, [set, i] { set(i); });
+    QObject::connect(button, &QPushButton::clicked, button, [this, set, i] {
+      newGesture();
+      set(i);
+    });
     buttons.push_back(button);
   }
   form->addRow(grid);
@@ -347,7 +386,8 @@ void Controls::color(QFormLayout*                   form,
                      std::function<bool()>          enabled) {
   auto* button = new QPushButton;
   addRow(form, label, tip, button);
-  QObject::connect(button, &QPushButton::clicked, button, [button, label, get, set] {
+  QObject::connect(button, &QPushButton::clicked, button, [this, button, label, get, set] {
+    newGesture();  // the picking, and its cancel, one gesture
     const QColor start = qcolorOf(get());
     QColorDialog picker(start, button->window());
     picker.setWindowTitle(label);
@@ -364,6 +404,14 @@ void Controls::color(QFormLayout*                   form,
     button->setText(QString(kHexFormat).arg(color.rgb() & ~kOpaque, kHexDigits, kHexBase, QLatin1Char('0')));
     button->setEnabled(!enabled || enabled());
   });
+}
+
+void Controls::stepped(const QObject* control) {
+  if(control != m_stepping) {
+    ++m_gesture;
+    m_stepping = control;
+  }
+  m_held = false;
 }
 
 void Controls::refresh() const {

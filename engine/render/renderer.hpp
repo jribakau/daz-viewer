@@ -10,15 +10,18 @@
 #include "engine/render/hdr_pass.hpp"
 #include "engine/render/path_trace_pass.hpp"
 #include "engine/render/pixel_times.hpp"
+#include "engine/render/rain_pass.hpp"
 #include "engine/render/ray_reconstruction.hpp"
 #include "engine/render/readback.hpp"
 #include "engine/render/render_settings.hpp"
 #include "engine/render/gizmo_pass.hpp"
 #include "engine/render/selection_pass.hpp"
+#include "engine/render/sky.hpp"
 #include "engine/render/still_denoiser.hpp"
 #include "engine/render/still_pace.hpp"
 #include "engine/render/strand_settle.hpp"
 #include "engine/render/strand_settle_pass.hpp"
+#include "engine/render/weather.hpp"
 #include "engine/scene/camera.hpp"
 #include "engine/scene/math.hpp"
 #include "engine/scene/stage.hpp"
@@ -125,10 +128,10 @@ public:
   /// isn't known, and kBuildHeadroom keeps room for it.
   uint64_t imagesToCome(VkExtent2D extent) const;
   /// What the images a picture `extent` big takes as `settings` draw it take, bytes: the light, the
-  /// picture, bloom's and the still denoiser's (when on); not the moving view's network's, which a
-  /// picture of a size of its own (setStillOnly) doesn't make. What making a picture of another size asks
-  /// of the GPU's memory past those it frees.
-  static uint64_t pictureBytes(VkExtent2D extent, const RenderSettings& settings);
+  /// picture, bloom's and the still denoiser's (when on), and the rain's where it `rains`; not the moving
+  /// view's network's, which a picture of a size of its own (setStillOnly) doesn't make. What making a
+  /// picture of another size asks of the GPU's memory past those it frees.
+  static uint64_t pictureBytes(VkExtent2D extent, const RenderSettings& settings, bool rains = false);
   /// Draws the still alone, or the moving view's network again: a picture rendered at a size of its own
   /// (Viewport::setPictureSize) is refined and kept, never drawn moving nor kept drawing, and the network's
   /// memory is given back meanwhile; a pick waits for the view to come back
@@ -152,6 +155,8 @@ public:
   /// What keeps the mode set from being drawn as it says, as the last frame recorded found it: Time's
   /// pipeline being made or failed, Samples' map not drawn and why
   DisplayNote displayNote() const { return m_displayNote; }
+  /// What the physical sky's clouds left of its light at its last settled bake, as read back
+  const scene::CloudReading& cloudReading() const { return m_cloudReading; }
   /// Display › Time's newest reading, once: the breakdown of the picture's time by what its pixels met (a
   /// large one's over the frames that traced each band of it); none new
   std::optional<PixelTimeReading> takePixelTimes() { return std::exchange(m_pixelTimeReading, std::nullopt); }
@@ -273,6 +278,24 @@ private:
   /// The environment image the stage lights with: the loaded one for Source::Image, the studio's
   /// otherwise
   const EnvironmentMap& environmentMap() const;
+  /// The image the path tracer lights with as the environment: the physical sky's field while it draws,
+  /// else environmentMap()'s (renderer_sky.cpp)
+  VkDescriptorImageInfo environmentImage() const;
+  /// The look the light is developed through: the stage's, its exposure the camera's under the physical sky
+  /// (scene::skyExposure: following the sun and the clouds) over the light's scale
+  scene::Look developedLook() const;
+  /// What the physical sky's exposure multiplies the look's by (1 under any other sky)
+  float skyExposureFactor() const;
+  /// Brings the physical sky up to the stage for this frame (Sky::record), and the light's scale to its
+  /// exposure: either changed, the still starts over
+  void recordSky(VkCommandBuffer cmd, std::chrono::steady_clock::time_point now);
+  /// The weather this frame (renderer_weather.cpp): the rain prepared (its clock, its shelter map) and what the
+  /// path tracer reads of the haze, the ground's water, the rain and the skin's water, written with its frame
+  void recordWeather(VkCommandBuffer cmd, VkExtent2D extent, std::chrono::steady_clock::time_point now);
+  /// The light the develop pass takes with the rain's drops over it, `light` and `denoised` blended by
+  /// `lightShare` (renderer_weather.cpp); null where it doesn't rain. `sameView`: the frame goes on with the
+  /// still the frames before drew, whose depth the rain keeps
+  VkImageView composeRain(VkCommandBuffer cmd, VkImageView light, VkImageView denoised, float lightShare, bool sameView);
 
   Device*                              m_device = nullptr;
   nvvk::ResourceAllocator*             m_alloc  = nullptr;  // the device's
@@ -362,6 +385,18 @@ private:
   SelectionPass  m_selection;  ///< picks, and the selection's outline over the picture
   GizmoPass      m_gizmo;      ///< a posed bone's handles over the picture, after the outline
   FrameProfiler  m_profiler;   ///< each stretch of a frame's time
+  // the physical sky (renderer_sky.cpp)
+  Sky                 m_sky;
+  bool                m_skyDrawn = false;    ///< this frame draws it
+  scene::SkyLight     m_skyLight;            ///< what it lights with, for the stage's surroundings
+  scene::CloudReading m_cloudReading;        ///< what its clouds left of its light, as last read back
+  bool                m_redevelop  = false;  ///< the exposure moved with a reading: the picture is developed again
+  float               m_lightScale = 1.0f;   ///< PathFrame::lightScale
+
+  // the weather (renderer_weather.cpp): the rain's drops, and what the path tracer reads of it
+  RainPass              m_rain;
+  WeatherBuffer         m_weatherBuffer;
+  shaderio::PathWeather m_weather{};  ///< this frame's, written beside its PathFrame
 
   // View › Display (renderer_display.cpp)
   DisplayMode   m_display = DisplayMode::Shaded;  ///< as setDisplay was given it

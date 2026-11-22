@@ -133,6 +133,29 @@ TEST(Readback, TheLinearLightIsExposedAndWhiteBalancedAsTheDevelopPassTakesIt) {
   }
 }
 
+TEST(Readback, ANightsLightIsTheScenesWithItsScaleTakenOut) {
+  // the light kept at 4^8 for the half floats, the exposure under it by as much (Renderer::developedLook):
+  // the picture as it is, and the scene's light read back as it is, not 65536 times over
+  constexpr float scale = 65536.0f;
+  const Look      metered{.exposure = 1.2e5f, .whiteBalanceK = 5000.0f};
+  Look            developed = metered;
+  developed.exposure /= scale;
+  const glm::vec3 scene(2e-6f, 3e-6f, 4e-6f);
+  Capture capture{.kind = CaptureKind::Linear, .width = 1, .height = 1, .rows = linearRows(developed), .lightScale = scale};
+  capture.light                = texelsOf(TexelFormat::Rgba32f, {glm::vec4(scene * scale, 1.0f)});
+  const std::vector<float> rgb = linearRgb(capture);
+  ASSERT_EQ(rgb.size(), 3u);
+  const glm::vec3 shown = exposed(metered, scene);
+  for(int c = 0; c < 3; ++c)
+    EXPECT_NEAR(rgb[c], shown[c], 1e-4f * shown[c]) << c;
+  const glm::vec3 read = fv::render::sceneLightOf(capture, glm::vec3(rgb[0], rgb[1], rgb[2]));
+  for(int c = 0; c < 3; ++c)
+    EXPECT_NEAR(read[c], scene[c], 1e-3f * scene[c]) << c;
+  // an exposure of 0 can't be undone: nothing is read
+  capture.rows = linearRows(Look{.exposure = 0.0f});
+  EXPECT_EQ(fv::render::sceneLightOf(capture, glm::vec3(1.0f)), glm::vec3(0.0f));
+}
+
 TEST(Readback, TheLinearLightBlendsFromRayReconstructionsAsThePictureDoes) {
   Capture capture{.kind = CaptureKind::Linear, .width = 1, .height = 1, .lightShare = 0.25f};
   capture.light          = texelsOf(TexelFormat::Rgba32f, {{4.0f, 0.0f, 1.0f, 1.0f}});

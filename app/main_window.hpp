@@ -38,6 +38,7 @@ class MorphsPanel;
 class Notices;
 class PosePanel;
 class WardrobePanel;
+class PhysicsPanel;
 class RenderPanel;
 class ScenePanel;
 class Sidebar;
@@ -156,6 +157,8 @@ private:
   bool settleChanges();
   /// The document changed: its title, the Edit menu and the Scene tab show it again
   void documentChanged();
+  /// The document's history changed: its title's modified mark and the Edit menu's undo and redo
+  void historyChanged();
   /// Moves the selected prop (else the first drawn) up a centimetre: an edit whose drawing the
   /// session logs (Debug › Time an edit)
   /// @return false when there is no prop to move
@@ -198,6 +201,7 @@ private:
   MorphsPanel*                                 m_morphsPanel    = nullptr;  // m_sidebar's
   PosePanel*                                   m_posePanel      = nullptr;  // m_sidebar's
   WardrobePanel*                               m_wardrobePanel  = nullptr;  // m_sidebar's
+  PhysicsPanel*                                m_physicsPanel   = nullptr;  // m_sidebar's
   AnimationPanel*                              m_animationPanel = nullptr;  // m_sidebar's
   FrameSequence*                               m_frameSequence  = nullptr;  // a child: File › Save Animation Frames
   ImageRender*                                 m_imageRender    = nullptr;  // a child: File › Render Image

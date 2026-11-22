@@ -3,6 +3,7 @@
 #include "engine/render/images.hpp"
 #include "engine/render/picture.hpp"
 #include "engine/render/scene_textures.hpp"
+#include "engine/render/sky.hpp"
 
 #include "engine/render/shaders/shader_io.h"
 
@@ -55,7 +56,9 @@ static_assert(offsetof(shaderio::PathFrame, jitter) == 288);
 static_assert(offsetof(shaderio::PathFrame, pixelAngle) == 304);
 static_assert(offsetof(shaderio::PathFrame, lights) == 336);
 static_assert(offsetof(shaderio::PathFrame, pixelTimes) == 376);
-static_assert(sizeof(shaderio::PathFrame) == 400);
+static_assert(offsetof(shaderio::PathFrame, sky) == 400);
+static_assert(offsetof(shaderio::PathFrame, weather) == 408);
+static_assert(sizeof(shaderio::PathFrame) == 416);
 static_assert(sizeof(shaderio::PathTracePush) == 24);
 
 }  // namespace
@@ -65,6 +68,9 @@ std::string PathTracePass::init(VkDevice device, Variant variant) {
   if(VkResult r = makeTextureSetLayout(device, m_textureLayout);
      r != VK_SUCCESS || (r = makeTextureSet(device, m_textureLayout, 0, m_noTexturePool, m_noTextures)) != VK_SUCCESS)
     return std::format("The path tracer's textures' set could not be made ({}).", string_VkResult(r));
+  if(const VkResult r = makeSkySetLayout(device, m_setLayouts[1]); r != VK_SUCCESS)
+    return std::format("The path tracer's sky set could not be laid out ({}).", string_VkResult(r));
+  m_setLayouts[0]                                    = m_textureLayout;
   m_variant                                          = variant;
   std::vector<VkDescriptorSetLayoutBinding> bindings = {
       {.binding = kTlasBinding, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = 1},
@@ -78,18 +84,17 @@ std::string PathTracePass::init(VkDevice device, Variant variant) {
   switch(variant) {
     case Variant::DlssFrame:
       return m_pipeline.init(device, "path tracer's DLSS frame", bindings, sizeof(shaderio::PathTracePush),
-                             path_trace_dlss_slang, std::span(&m_textureLayout, 1));
+                             path_trace_dlss_slang, std::span(m_setLayouts));
     case Variant::StillGuides:
       return m_pipeline.init(device, "path tracer's still for its denoiser", bindings, sizeof(shaderio::PathTracePush),
-                             path_trace_still_slang, std::span(&m_textureLayout, 1));
+                             path_trace_still_slang, std::span(m_setLayouts));
     case Variant::PixelTime:
       return m_pipeline.init(device, "path tracer's Time view", bindings, sizeof(shaderio::PathTracePush),
-                             path_trace_time_slang, std::span(&m_textureLayout, 1));
+                             path_trace_time_slang, std::span(m_setLayouts));
     case Variant::Accumulate:
       break;
   }
-  return m_pipeline.init(device, "path tracer", bindings, sizeof(shaderio::PathTracePush), path_trace_slang,
-                         std::span(&m_textureLayout, 1));
+  return m_pipeline.init(device, "path tracer", bindings, sizeof(shaderio::PathTracePush), path_trace_slang, std::span(m_setLayouts));
 }
 
 void PathTracePass::record(VkCommandBuffer cmd, const Inputs& in) const {
@@ -126,11 +131,11 @@ void PathTracePass::record(VkCommandBuffer cmd, const Inputs& in) const {
     for(size_t i = 0; i < std::size(kGuideBindings); ++i)
       writes.push_back(storageImage(kGuideBindings[i], &guides[i]));
   const shaderio::PathTracePush push{.frame = in.frame, .sample = in.sample, .guideSample = in.guideSample, .firstRow = in.firstRow};
-  const VkDescriptorSet textures = in.textures ? in.textures : m_noTextures;
+  const VkDescriptorSet sets[] = {in.textures ? in.textures : m_noTextures, in.sky};
   // its band of the rows: from firstRow down, the rest of them unless it says fewer
   const uint32_t   left = in.extent.height - std::min(in.firstRow, in.extent.height);
   const VkExtent2D band{in.extent.width, in.rows > 0 ? std::min(in.rows, left) : left};
-  m_pipeline.dispatch(cmd, writes, &push, band, kGroupSize, std::span(&textures, 1));
+  m_pipeline.dispatch(cmd, writes, &push, band, kGroupSize, sets);
 }
 
 void PathTracePass::deinit() {
@@ -138,10 +143,12 @@ void PathTracePass::deinit() {
   if(m_device) {
     vkDestroyDescriptorPool(m_device, m_noTexturePool, nullptr);  // and its set
     vkDestroyDescriptorSetLayout(m_device, m_textureLayout, nullptr);
+    vkDestroyDescriptorSetLayout(m_device, m_setLayouts[1], nullptr);
   }
   m_noTexturePool = VK_NULL_HANDLE;
   m_noTextures    = VK_NULL_HANDLE;
   m_textureLayout = VK_NULL_HANDLE;
+  m_setLayouts    = {};
   m_device        = VK_NULL_HANDLE;
 }
 

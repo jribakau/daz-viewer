@@ -44,6 +44,8 @@ public:
   std::map<uint32_t, scene::Bounds> boundsByProp(const scene::RenderScene& scene) {
     return m_bounds.boundsByProp(scene);
   }
+  /// Where each prop the last flatten drew starts among its scene's materials (placeProp's), by prop id
+  const std::map<uint32_t, uint32_t>& materialBases() const { return m_materialBases; }
 
 private:
   /// A prop's flatten and what it was made of: a prop whose model, pose, materials, hair's settling and hidden
@@ -58,8 +60,9 @@ private:
     /// Its worn items' sets and lights it hides (session::hiddenSets, hiddenLights)
     std::vector<uint32_t> hiddenSets, hiddenLights;
   };
-  std::map<uint32_t, Entry> m_props;  // by prop id
-  scene::BoundsCache        m_bounds;
+  std::map<uint32_t, Entry>    m_props;  // by prop id
+  std::map<uint32_t, uint32_t> m_materialBases;
+  scene::BoundsCache           m_bounds;
 };
 
 }  // namespace fv::session::detail

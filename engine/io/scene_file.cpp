@@ -5,6 +5,8 @@
 #include "engine/io/scene_animation_json.hpp"
 #include "engine/io/scene_materials.hpp"
 #include "engine/io/scene_props.hpp"
+#include "engine/io/scene_sky.hpp"
+#include "engine/io/scene_weather.hpp"
 #include "engine/io/scene_worn.hpp"
 #include "engine/scene/color.hpp"
 
@@ -98,10 +100,6 @@ std::optional<glm::vec3> vec3Of(const Json* value) {
 
 std::string stringOf(const Json* value) {
   return value && value->is_string() ? value->get<std::string>() : std::string();
-}
-
-bool isTrue(const Json* value) {
-  return value && value->is_boolean() && value->get<bool>();
 }
 
 // "#rrggbb" in either case, as 0xrrggbb; none for anything else (lightMix.ts's completeMix)
@@ -225,7 +223,10 @@ void readEnvironment(const Json& lighting, const std::filesystem::path& folder, 
       change(out.surroundings, &Surroundings::environment, &Environment::source, Source::Image);
     }
   } else if(!from.empty()) {
-    const Source source = from == "plain" ? Source::Plain : from == "none" ? Source::None : Source::Studio;
+    const Source source = from == "plain" ? Source::Plain :
+                          from == "none"  ? Source::None :
+                          from == "sky"   ? Source::Sky :
+                                            Source::Studio;
     if(source == Source::Studio && from != "studio")
       out.notes.push_back(std::format("the {} environment isn't drawn yet: the studio stands in", from));
     change(out.surroundings, &Surroundings::environment, &Environment::source, source);
@@ -259,23 +260,14 @@ void readSun(const Json& lighting, SceneFile& out) {
   readNumber(out.surroundings, lighting, "sunShadowSoftness", &Surroundings::sun, &Sun::softness, 0.0f, Sun::kMaxSoftness);
 }
 
-// What the renderer doesn't draw yet of what the file lights the scene with
-void noteLightNotDrawn(const Json& lighting, const Json* raster, SceneFile& out) {
-  if(isTrue(member(lighting, "hazeEnabled")))
-    out.notes.push_back("its haze isn't drawn yet");
-  if(isTrue(member(lighting, "rainEnabled")))
-    out.notes.push_back("its rain isn't drawn yet");
-  if(raster && numberOf(member(*raster, "groundWater")).value_or(0.0f) > 0.0f)
-    out.notes.push_back("the water on its ground isn't drawn yet");
-}
-
 void readSurroundings(const Json& file, const std::filesystem::path& folder, SceneFile& out) {
   const Json* raster = member(file, "raster");
   if(const Json* lighting = member(file, "lighting"); lighting && lighting->is_object()) {
     readEnvironment(*lighting, folder, out);
     readSun(*lighting, out);
+    sky::read(*lighting, out.surroundings);  // after the sun: its clock follows the sun's height
     props::readMix(*lighting, out.surroundings);
-    noteLightNotDrawn(*lighting, raster, out);
+    weather::read(*lighting, out.surroundings);  // the haze and the rain
   }
 
   if(raster) {
@@ -283,6 +275,7 @@ void readSurroundings(const Json& file, const std::filesystem::path& folder, Sce
     readColor(out.surroundings, *raster, "groundColor", &Surroundings::ground, &Ground::color);
     readNumber(out.surroundings, *raster, "groundRoughness", &Surroundings::ground, &Ground::roughness, 0.0f, 1.0f);
     readNumber(out.surroundings, *raster, "groundFade", &Surroundings::ground, &Ground::fade, 0.0f, kAnyNumber);
+    weather::readGround(*raster, out.surroundings);  // the water on it
   }
   using Mode             = Ground::Mode;
   const std::string mode = raster ? stringOf(member(*raster, "ground")) : std::string();
@@ -292,10 +285,9 @@ void readSurroundings(const Json& file, const std::filesystem::path& folder, Sce
     change(out.surroundings, &Surroundings::ground, &Ground::mode, Mode::Floor);
   else if(mode == "off")
     change(out.surroundings, &Surroundings::ground, &Ground::mode, Mode::Off);
-  else if(mode == "water" || mode == "catcher") {
+  else if(mode == "water" || mode == "catcher")
     change(out.surroundings, &Surroundings::ground, &Ground::mode, mode == "water" ? Mode::Water : Mode::Catcher);
-    out.notes.push_back(std::format("the ground's {} isn't drawn yet: a floor stands in", mode));
-  } else
+  else
     out.notes.push_back(std::format("its ground \"{}\" isn't one this app knows: the ground is left as it was", mode));
 }
 
@@ -483,6 +475,7 @@ void readProps(const Json& file, const std::filesystem::path& folder, SceneFile&
             prop.morphs.emplace_back(name, *number);
       const Json* dforce = member(*figure, "dforce");
       prop.dforce        = dforce && dforce->is_boolean() && dforce->get<bool>();
+      prop.rain          = weather::readSkinRain(*figure);
     }
     materials::read(record, prop, out.notes);  // its material edits, and a figure's presets
     animation::read(record, prop, out.notes);  // what of it moves over time
@@ -650,7 +643,7 @@ void writeSurroundings(const Surroundings& now, const Surroundings* was, Json& f
   using Background = Environment::Background;
   const Changed<Environment> environment{now.environment, was ? &was->environment : nullptr, file, "lighting"};
   if(environment.of(&Environment::source) || environment.of(&Environment::image)) {
-    constexpr const char* kSources[] = {"studio", "plain", "none", "hdr"};  // Environment::Source's, in its order
+    constexpr const char* kSources[] = {"studio", "plain", "none", "hdr", "sky"};  // Environment::Source's, in its order
     environment.put("envSource", kSources[size_t(now.environment.source)]);
     if(!now.environment.image.empty())
       environment.put("hdri", pathJson(now.environment.image));
@@ -673,6 +666,7 @@ void writeSurroundings(const Surroundings& now, const Surroundings* was, Json& f
   sun.number(&Sun::elevationDeg, "sunElevation");
   sun.color(&Sun::color, "sunColor");
   sun.number(&Sun::softness, "sunShadowSoftness");
+  sky::write(now.sky, was ? &was->sky : nullptr, file);
 
   using Mode = Ground::Mode;
   const Changed<Ground> ground{now.ground, was ? &was->ground : nullptr, file, "raster"};
@@ -682,6 +676,7 @@ void writeSurroundings(const Surroundings& now, const Surroundings* was, Json& f
   ground.color(&Ground::color, "groundColor");
   ground.number(&Ground::roughness, "groundRoughness");
   ground.number(&Ground::fade, "groundFade");
+  weather::write(now, was, file);  // the haze, the rain and the ground's water
 }
 
 // The camera looked through (`active`, readActiveCamera's: none for the free view) and the free view
@@ -796,6 +791,7 @@ Json newRecord(const SceneProp& prop) {
   worn::write(prop, record);
   props::write(prop, record);
   animation::write(prop, record);
+  weather::writeSkinRain(prop, record);
   return record;
 }
 
@@ -850,6 +846,7 @@ void writeProps(const std::vector<SceneProp>& props, Json& file) {
     worn::write(prop, record);
     props::write(prop, record);
     animation::write(prop, record);
+    weather::writeSkinRain(prop, record);
     out.push_back(std::move(record));
   }
   file["props"] = std::move(out);

@@ -27,6 +27,7 @@ fv_module(scene
     scene/gizmo.cpp scene/gizmo.hpp
     scene/light_mix.cpp scene/light_mix.hpp
     scene/markers.cpp scene/markers.hpp
+    scene/moon.hpp
     scene/surroundings.cpp scene/surroundings.hpp
     scene/look.hpp
     scene/material_edits.cpp scene/material_edits.hpp
@@ -36,16 +37,22 @@ fv_module(scene
     scene/playback.hpp
     scene/scene.cpp scene/scene.hpp
     scene/shared_vector.hpp
+    scene/skin_rain.cpp scene/skin_rain.hpp
     scene/skinning.cpp scene/skinning.hpp
+    scene/sky.cpp scene/sky.hpp
+    scene/sky_light.cpp scene/sky_light.hpp
     scene/stage.hpp
     scene/strands.cpp scene/strands.hpp
     scene/subdivision.cpp scene/subdivision.hpp
+    scene/sun_dial.cpp scene/sun_dial.hpp
+    scene/sun_path.cpp scene/sun_path.hpp
     scene/tangents.cpp scene/tangents.hpp
     scene/transform.hpp
+    scene/weather.cpp scene/weather.hpp
   DEPS glm
   PRIVATE_DEPS fv_core)
 fv_test(scene
-  SOURCES scene/tests/camera_test.cpp scene/tests/clip_test.cpp scene/tests/color_test.cpp scene/tests/fabric_test.cpp scene/tests/flat_prop_test.cpp scene/tests/gizmo_test.cpp scene/tests/light_mix_test.cpp scene/tests/markers_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/tangents_test.cpp
+  SOURCES scene/tests/camera_test.cpp scene/tests/clip_test.cpp scene/tests/color_test.cpp scene/tests/fabric_test.cpp scene/tests/flat_prop_test.cpp scene/tests/gizmo_test.cpp scene/tests/light_mix_test.cpp scene/tests/markers_test.cpp scene/tests/surroundings_test.cpp scene/tests/look_test.cpp scene/tests/material_edits_test.cpp scene/tests/model_test.cpp scene/tests/skin_rain_test.cpp scene/tests/subdivision_test.cpp scene/tests/strands_test.cpp scene/tests/sun_path_test.cpp scene/tests/tangents_test.cpp
   DEPS fv_scene)
 
 # File formats in and out of the scene, each format's library private to it (fastgltf for glTF,
@@ -62,20 +69,29 @@ fv_module(io
     io/scene_file.cpp io/scene_file.hpp
     io/scene_materials.cpp io/scene_materials.hpp
     io/scene_props.cpp io/scene_props.hpp
+    io/scene_sky.cpp io/scene_sky.hpp
+    io/scene_weather.cpp io/scene_weather.hpp
     io/scene_worn.cpp io/scene_worn.hpp
     io/tiff.cpp io/tiff.hpp
   DEPS fv_scene
   PRIVATE_DEPS fv_core fastgltf fastgltf::simdjson nlohmann_json nvpro2::nvimageformats stb zlibstatic)
-fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_animation_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/scene_props_test.cpp io/tests/scene_worn_test.cpp io/tests/tiff_test.cpp
+fv_test(io SOURCES io/tests/gltf_export_test.cpp io/tests/gltf_import_test.cpp io/tests/ies_profile_test.cpp io/tests/image_decode_test.cpp io/tests/image_write_test.cpp io/tests/scene_animation_test.cpp io/tests/scene_file_test.cpp io/tests/scene_materials_test.cpp io/tests/scene_props_test.cpp io/tests/scene_sky_test.cpp io/tests/scene_weather_test.cpp io/tests/scene_worn_test.cpp io/tests/tiff_test.cpp
   DEPS fv_io nlohmann_json nvpro2::nvimageformats stb zlibstatic)
 
 # Shaders, compiled at build time; each becomes <name>.slang.h with its SPIR-V
 set(FV_SHADERS render/shaders/bloom.slang render/shaders/develop.slang render/shaders/hdr_compose.slang render/shaders/local_exposure.slang
   render/shaders/gizmo.slang render/shaders/path_trace.slang render/shaders/path_trace_dlss.slang render/shaders/path_trace_still.slang render/shaders/path_trace_time.slang
-  render/shaders/selection.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang)
+  render/shaders/selection.slang render/shaders/still_keep.slang render/shaders/strand_ribbons.slang render/shaders/strand_settle.slang
+  render/shaders/sky/sky_bake.slang render/shaders/sky/sky_bruneton_precompute.slang render/shaders/sky/sky_clouds_bake.slang
+  render/shaders/sky/sky_clouds_noise.slang render/shaders/rain.slang)
 set(FV_SHADER_HEADERS_IN render/shaders/alpha_draw.h render/shaders/bloom.h render/shaders/camera_ray.h render/shaders/contribution_roulette.h render/shaders/cpp_hlsl.h render/shaders/cutout_cell.h
-  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/display_modes.h render/shaders/gizmo.h render/shaders/grid.h render/shaders/ground.h render/shaders/hdr_output.h render/shaders/local_exposure.h render/shaders/mid_grey.h render/shaders/selection.h render/shaders/shader_io.h
-  render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/surface_read.h render/shaders/woven_opacity.h)
+  render/shaders/develop_light.h.slang render/shaders/display.h.slang render/shaders/display_modes.h render/shaders/gizmo.h render/shaders/grid.h render/shaders/ground.h render/shaders/ground_water.h render/shaders/haze.h render/shaders/hdr_output.h render/shaders/local_exposure.h render/shaders/mid_grey.h render/shaders/rain.h render/shaders/rain_io.h render/shaders/selection.h render/shaders/shader_io.h
+  render/shaders/shadow_ray.h render/shaders/still_keep.h render/shaders/strand_settle.h render/shaders/surface_read.h render/shaders/woven_opacity.h
+  render/shaders/sky/aerial_perspective.h.slang render/shaders/sky/night_sky.h.slang render/shaders/sky/sky_bruneton_functions.h.slang
+  render/shaders/sky/sky_bruneton_io.h.slang render/shaders/sky/sky_bruneton_radiance.h.slang render/shaders/sky/sky_clouds.h.slang
+  render/shaders/sky/sky_clouds_air.h.slang render/shaders/sky/sky_clouds_io.h.slang render/shaders/sky/sky_clouds_noise.h.slang
+  render/shaders/sky/sky_io.h.slang render/shaders/sky/sky_trace.h.slang render/shaders/water.h.slang render/shaders/water_optics.h
+  render/shaders/weather_io.h render/shaders/weather_trace.h.slang)
 list(TRANSFORM FV_SHADERS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _shader_paths)
 compile_slang("${_shader_paths}" "${CMAKE_CURRENT_BINARY_DIR}/shaders"
   HEADERS_VAR FV_SPIRV_HEADERS
@@ -108,17 +124,25 @@ fv_module(render
     render/jitter.hpp
     render/local_exposure_pass.cpp render/local_exposure_pass.hpp
     render/memory_budget.hpp
+    render/night_stars.cpp render/night_stars.hpp render/star_catalog.inc
     render/picture.hpp
     render/path_trace_pass.cpp render/path_trace_pass.hpp
     render/pixel_times.cpp render/pixel_times.hpp
     render/ray_reconstruction.cpp render/ray_reconstruction.hpp
     render/readback.cpp render/readback.hpp
     render/render_settings.hpp
-    render/renderer.cpp render/renderer.hpp render/renderer_display.cpp
+    render/rain_cells.hpp
+    render/rain_pass.cpp render/rain_pass.hpp
+    render/renderer.cpp render/renderer.hpp render/renderer_display.cpp render/renderer_sky.cpp render/renderer_weather.cpp
     render/scene_builder.cpp render/scene_builder.hpp
     render/scene_lights.cpp render/scene_lights.hpp
     render/scene_textures.cpp render/scene_textures.hpp
     render/selection_pass.cpp render/selection_pass.hpp
+    render/sky.cpp render/sky.hpp
+    render/sky_atmosphere.cpp render/sky_atmosphere.hpp
+    render/sky_clouds.cpp render/sky_clouds.hpp
+    render/sky_images.cpp render/sky_images.hpp
+    render/sky_tables.cpp render/sky_tables.hpp
     render/still_denoiser.cpp render/still_denoiser.hpp
     render/still_pace.hpp
     render/still_schedule.hpp
@@ -129,6 +153,7 @@ fv_module(render
     render/test_pattern.cpp render/test_pattern.hpp
     render/viewport.cpp render/viewport.hpp render/viewport_display.cpp
     render/vma.cpp
+    render/weather.cpp render/weather.hpp
     ${FV_SHADERS} ${FV_SHADER_HEADERS_IN} ${FV_SPIRV_HEADERS}
   DEPS fv_core fv_scene nvpro2::nvvk
   PRIVATE_DEPS ngx dxgi)  # DXGI: the window's display, HDR or not
@@ -140,6 +165,8 @@ fv_test(render SOURCES render/tests/after_frame_test.cpp render/tests/alpha_draw
   render/tests/strand_settle_test.cpp render/tests/shadow_ray_test.cpp render/tests/bloom_test.cpp render/tests/local_exposure_test.cpp
   render/tests/selection_test.cpp render/tests/memory_budget_test.cpp render/tests/gizmo_test.cpp render/tests/frame_history_test.cpp render/tests/surface_read_test.cpp render/tests/grid_test.cpp
   render/tests/display_mode_test.cpp render/tests/hdr_output_test.cpp render/tests/picture_test.cpp render/tests/pixel_times_test.cpp
+  render/tests/haze_test.cpp render/tests/ground_water_test.cpp render/tests/rain_test.cpp render/tests/weather_test.cpp
+  render/tests/sky_test.cpp
   DEPS fv_render)
 
 # DAZ content: DSON files (.duf, .dsf) read from a content library (parsed by simdjson, gzipped ones
@@ -211,8 +238,10 @@ fv_module(session
     session/session.cpp session/session.hpp session/session_animation.cpp session/session_animation.hpp session/session_cameras.cpp
     session/session_draw.cpp session/session_draw.hpp session/session_pose.cpp session/session_props.cpp session/session_props.hpp
     session/session_materials.cpp session/session_materials.hpp
+    session/session_rain.cpp session/session_rain.hpp
+    session/session_sky.cpp
     session/session_wardrobe.cpp session/session_wardrobe.hpp
     session/view_presets.cpp session/view_presets.hpp
   DEPS fv_core fv_doc fv_scene
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/animation_test.cpp session/tests/cameras_test.cpp session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/pose_test.cpp session/tests/props_test.cpp session/tests/view_presets_test.cpp session/tests/wardrobe_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)
+fv_test(session SOURCES session/tests/animation_test.cpp session/tests/cameras_test.cpp session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/sky_test.cpp session/tests/pose_test.cpp session/tests/props_test.cpp session/tests/view_presets_test.cpp session/tests/wardrobe_test.cpp session/tests/weather_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)
