@@ -8,11 +8,12 @@ fv_module(core
     core/cancel.hpp
     core/command_queue.hpp
     core/frame_pacer.cpp core/frame_pacer.hpp
+    core/later.hpp
     core/mapped_file.cpp core/mapped_file.hpp
     core/parallel.cpp core/parallel.hpp
     core/worker.hpp)
 fv_test(core
-  SOURCES core/tests/command_queue_test.cpp core/tests/frame_pacer_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
+  SOURCES core/tests/command_queue_test.cpp core/tests/frame_pacer_test.cpp core/tests/later_test.cpp core/tests/mapped_file_test.cpp core/tests/parallel_test.cpp core/tests/worker_test.cpp
   DEPS fv_core)
 
 # The scene, Vulkan-free and knowing no file format: parts, materials, placements, the camera, the

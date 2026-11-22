@@ -178,9 +178,12 @@ TEST(SceneFile, WhatItAsksForThatIsntDrawnYetIsNotedAndTheRestStillRead) {
   EXPECT_FLOAT_EQ(applied(file.look).exposure, 2.0f);
   // a tone map that isn't drawn yet is stood in for by Neutral, whatever the look had
   EXPECT_EQ(applied(file.look, Look{.toneMap = Look::ToneMap::Aces}).toneMap, Look::ToneMap::Neutral);
-  for(const char* words : {"version 4", "\"c:2\", which isn't a camera", "free view stands in", "upright",
-                           "agx tone map", "Neutral stands in", "physical"})
+  for(const char* words :
+      {"version 4", "\"c:2\", which isn't a camera", "free view stands in", "agx tone map", "Neutral stands in", "physical"})
     EXPECT_TRUE(hasNote(file, words)) << words;
+  // its up a quarter turn about the line of sight: the free view leans so, as the old app kept it
+  EXPECT_NEAR(file.view->rollDeg, -90.0f, 1e-3f);
+  EXPECT_FALSE(hasNote(file, "upright")) << notesOf(file);
 }
 
 TEST(SceneFile, TheToneMapIsReadAndOneTheFileDoesntGiveStaysAsItWas) {

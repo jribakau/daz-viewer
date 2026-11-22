@@ -258,8 +258,10 @@ WorldPanel::WorldPanel(session::Session& session, std::function<void(const QStri
     if(!own)
       m_fileHint->setText(
           tr("Its size, its sea and its land are the planet's own: %1 km in radius.").arg(shown().radiusKm, 0, 'g', 4));
-    m_spots->setEnabled(ready && !m_spotList.empty());
-    m_go->setEnabled(ready && !m_spotList.empty());
+    // the places listed for the planet that stands, not the last one's
+    const bool listed = ready && m_spotsReady && !m_spotList.empty();
+    m_spots->setEnabled(listed);
+    m_go->setEnabled(listed);
     m_map->setEnabled(ready);
   });
 
@@ -386,34 +388,33 @@ void WorldPanel::refresh() {
 }
 
 void WorldPanel::planetChanged() {
+  // another planet made: the last one's places and its map are gone with it (the map drawn again whole)
+  if(const uint64_t made = m_session.planet().made; made != m_madeShown) {
+    m_madeShown  = made;
+    m_spotsReady = false;
+    m_spotsFor.reset();
+    m_spotList.clear();
+    const QSignalBlocker quiet(m_spots);
+    m_spots->clear();
+    if(m_mapDialog && made != 0)
+      m_mapDialog->planetChanged();
+  }
   askSpots();
   m_controls.refresh();
-  if(m_mapDialog && m_session.planet().stand == session::Session::PlanetInfo::Stand::Making)
-    m_mapDialog->planetChanged();
 }
-
-namespace {
-/// What makes a planet's land, of a backdrop: another of it is another planet's places
-scene::Backdrop landOf(scene::Backdrop b) {
-  b.waves = b.wind = b.windFrom = b.air = 0.0;
-  b.bodies.clear();
-  return b;
-}
-}  // namespace
 
 void WorldPanel::askSpots() {
-  const bool            ready = m_session.planet().stand == session::Session::PlanetInfo::Stand::Ready;
-  const scene::Backdrop land  = landOf(m_session.document().stage.backdrop);
-  if(!ready || (m_spotsFor && *m_spotsFor == land))
+  const session::Session::PlanetInfo info = m_session.planet();
+  if(info.stand != session::Session::PlanetInfo::Stand::Ready || (m_spotsFor && *m_spotsFor == info.made))
     return;
-  m_spotsFor   = land;
+  m_spotsFor   = info.made;
   m_spotsReady = false;
   QPointer<WorldPanel> alive(this);
-  m_session.listPlanetSpots([alive, land](std::vector<world::Spot> spots) {
+  m_session.listPlanetSpots([alive, made = info.made](std::vector<world::Spot> spots) {
     if(!alive)
       return;
     // another planet was made meanwhile: its own are asked for
-    if(!(landOf(alive->m_session.document().stage.backdrop) == land)) {
+    if(alive->m_session.planet().made != made) {
       alive->m_spotsFor.reset();
       alive->askSpots();
       return;

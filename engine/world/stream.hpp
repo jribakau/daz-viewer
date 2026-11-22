@@ -56,6 +56,8 @@ public:
   static constexpr double kEyeJump       = 0.2;
   static constexpr double kEyeJumpLeast  = 40.0;
   static constexpr double kEyePauseLeast = 0.5;
+  /// An eye that stands still slower than this, metres a second, stands: its speed is none
+  static constexpr double kEyeStill = 0.05;
   /// The cut is selected again once the eye, or where it will be, has gone this share of its height over
   /// the ground, at least kReselectLeast metres, or kReselectSeconds of its way at speed
   static constexpr double kReselectShare   = 0.05;
@@ -65,11 +67,18 @@ public:
   explicit Stream(std::shared_ptr<const World> world);
 
   const World& world() const { return *m_world; }
+  /// The same, shared: what a cut drawn of it keeps of it
+  const std::shared_ptr<const World>& planet() const { return m_world; }
 
   /// The eye is at `eye` (the planet's scene frame) at `seconds` (any steady clock's): its speed follows,
-  /// and the cut is selected again when it (or where it is going) has moved far enough
+  /// and the cut is selected again when it (or where it is going) has moved far enough. Followed again
+  /// where it stands, its speed dies down as it did a frame at a time (the old renderer's followPlanet ran
+  /// every frame), so the cut it leads to comes back to the eye, as fine as it stands: see moving().
   /// @return whether it was selected again
   bool follow(const glm::dvec3& eye, double seconds);
+  /// Whether the eye has a speed still, which the selection leads by and keeps its quads as wide as: until it
+  /// is none, an eye that stopped is to be followed again where it stands
+  bool moving() const { return m_velocity != glm::dvec3(0.0); }
   /// What to make next, marked as being made: the first cut whole (every leaf not made); then up to
   /// kBatch, by family, the children of shown quads the selection has split and the quads it has whole
   /// over shown ones, the family nearest the eye or where it is going first. None once nothing is wanted.

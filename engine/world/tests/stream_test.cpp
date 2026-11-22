@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -108,6 +109,42 @@ TEST(WorldStream, AsTheEyeMovesTheCutStaysWholeAndFollowsIt) {
     EXPECT_TRUE(s.shown().contains(q));
   // an eye that hardly moves selects nothing again
   EXPECT_FALSE(s.follow(far + glm::dvec3(0.01, 0.0, 0.0), 20.1));
+}
+
+namespace {
+// The finest quads a selection draws
+uint8_t finest(const W::Selection& selection) {
+  uint8_t level = 0;
+  for(const W::Quad& q : selection.leaves)
+    level = std::max(level, q.level);
+  return level;
+}
+}  // namespace
+
+// An eye that flies low and fast is cut coarser (no quad narrower than it passes in a moment); once it
+// stops, followed where it stands its speed dies down as it did a frame at a time, and the cut comes back
+// to it as fine as an eye that stood there all along
+TEST(WorldStream, AnEyeThatStopsHasItsSpeedDieDownAndTheCutComesBackToIt) {
+  W::Stream  s(small());
+  glm::dvec3 eye(0.0, 40.0, 0.0);
+  double     t = 0.0;
+  for(int i = 0; i < 30; ++i) {
+    eye.x += 10.0;  // 600 m/s, 10 m a frame: a flight, not a jump
+    t += 1.0 / 60.0;
+    s.follow(eye, t);
+  }
+  ASSERT_TRUE(s.moving());
+  W::Stream still(small());
+  still.follow(eye, 0.0);
+  EXPECT_LT(finest(s.selection()), finest(still.selection())) << "coarser at speed";
+  bool again = false;
+  for(int i = 0; i < 40 && s.moving(); ++i) {
+    t += 0.1;
+    again = s.follow(eye, t) || again;
+  }
+  EXPECT_FALSE(s.moving()) << "stopped within four seconds";
+  EXPECT_TRUE(again) << "selected again as it slowed";
+  EXPECT_EQ(finest(s.selection()), finest(still.selection()));
 }
 
 TEST(WorldStream, AChunkIsItsGroundAndItsWaterAsTheRendererDrawsThem) {

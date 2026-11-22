@@ -410,27 +410,41 @@ that traced a band as traced. A smoke run's log is written line
 by line, and a crash says in it where it happened and on which thread (`app/crash_log.*`: each frame a module and an
 offset, which the linker's `build/bin/Release/figure_viewer.map` names).
 
-The World tab (`app/world_panel.*`, the old app's WorldPanel.svelte) edits the stage's `scene::Backdrop` (`scene/backdrop.*`,
-a scene file's `backdrop` record read and written field by field as the old app did, `io/scene_backdrop.*`, its old
-`raster` keys read too; a stage edit as the light is, not an undo step): none, a meadow or a forest (planted land, kept and
-saved, the plants' to draw) or a planet. The planet is `engine/world` (the old renderer's fv_world*, Vulkan-free: its
-fields' stages, biomes, base map of rain, wear, rivers and lakes, `world/base_map.*`; a planet file's features,
-`world/features.*`, from `resources/planets`, `world/planet.*`; its map, `world/chart.*` and `world/map_view.*`; the bodies'
-light, `world/body_light.*`), made by `Session::setBackdrop` on a worker of its own (`session/session_world.*`,
-`detail::Planet`), the one under way stopped when another is asked for and made again only for what makes its land (the
-waves, wind and bodies are the stage's; a clearing round the props' reach, `world::levelFor`, its quads alone). Its ground
-is streamed for the eye (`world/stream.*`: the old followPlanet's whole cuts of a cube's quadtrees, a batch of quads at a
-time on `core::parallelFor`), each cut a `world::Chunk`'s shared vertex sets (their colours `scene::Vertices::colors`, 8 bits
-a channel, read by the path tracer as glTF's COLOR_0 would be) appended to the draw's scene after its flatten
-(`Session::addPlanet`) with `RenderScene::world` (`scene/world_draw.hpp`), so the GPU shares what a cut keeps and its
-memory is the build's to check. The path tracer meets the sea as the sphere at its level and the lakes' and rivers' meshes
-as its surface (`shaders/world_sea.h`, `world_path.h`: refraction, extinction, the water's single scattering, a shadow ray's
-Fresnel share and caustic), sees the bodies where a ray leaves the scene and their shadow on the sun (`world_sky.h`,
-`world_bodies.h`), all from `PathFrame::world` (`render/world_frame.*`; the water's clock runs in a wind and keeps the view a
-moving one); the ground plane gives way to it. `worldSunThrough` and `worldAir` are where the physical sky's sun and aerial
-perspective come in. Go to (`world::goToSpots`, `Session::goToSpot`, its horizon levelled by the view's roll) and the Map
-(`app/planet_map.*`: the image drawn off the UI thread, `Session::drawPlanetMap`, its marks over it, a click copying a
-latitude and longitude) are the tab's. `--world` exercises a smoke run's planet (samples/00.fvscene stands on one).
+The World tab (`app/world_panel.*`, the old app's WorldPanel.svelte) edits the stage's `scene::Backdrop`
+(`scene/backdrop.*`, a scene file's `backdrop` record read and written field by field as the old app did,
+`io/scene_backdrop.*`, its old `raster` keys read too; a stage edit as the light is, not an undo step): none, a meadow
+or a forest (planted land, kept and saved, the plants' to draw) or a planet. The planet is `engine/world` (the old
+renderer's fv_world*, Vulkan-free: its fields' stages, biomes, base map of rain, wear, rivers and lakes,
+`world/base_map.*`; a planet file's features, `world/features.*`, from `resources/planets`, `world/planet.*`; its map,
+`world/chart.*` and `world/map_view.*`; the bodies' light, `world/body_light.*`), made by `Session::setBackdrop` on a
+worker of its own (`session/session_world.*`, `detail::Planet`), the one under way stopped when another is asked for and
+made again only for what makes its land (the waves, wind and bodies are the stage's; a clearing round the props' reach,
+`world::levelFor`, its quads alone, and one asked while it is made is taken when it is; a planet file read again at
+every backdrop set, made again when it says otherwise). The clearing is the old renderer's Standing: the furthest
+triangle no skin poses between the floor and 25 m over it (`world::standingReach`), measured on the planet's second
+worker once the props have stood still `Planet::kStandStill` (`core::Later`, a debounce), so a drag or a play levels the
+land once it stops. The planet's floor is the scene's lowest point taken as props come and go, not as they pose, play or
+are dragged (the old autoGround). The cut drawn carries the planet it is of (`detail::PlanetCut::world`): the last
+planet stands, with its own sea, until the next one's first cut is whole (`PlanetInfo::Stand::Making` until then,
+`PlanetInfo::made` saying which planet the panel's places and map are of). Its ground is streamed for the eye
+(`world/stream.*`: the old followPlanet's whole cuts of a cube's quadtrees, a batch of quads at a time on
+`core::parallelFor`; an eye that stops is followed where it stands every `Planet::kSpeedStep` until its speed has died
+down, as the old one's every frame), each cut a `world::Chunk`'s shared vertex sets (their colours
+`scene::Vertices::colors`, 8 bits a channel, read by the path tracer as glTF's COLOR_0 would be) appended to the draw's
+scene after its flatten (`Session::addPlanet`) with `RenderScene::world` (`scene/world_draw.hpp`), so the GPU shares
+what a cut keeps and its memory is the build's to check; a cut streamed under the same scene restarts the still but
+keeps Ray Reconstruction's history (`GpuScene::Change::groundStreamed`). The path tracer meets the sea as the sphere at
+its level and the lakes' and rivers' meshes as its surface (`shaders/world_sea.h`, `world_path.h`: refraction, a clear
+crossing for MIS as the old `clearCrossing`, light samples off its reflection's Gaussian-slope lobe,
+`seaReflectionDensity`, the sun's glitter; extinction, the water's single scattering, a shadow ray's Fresnel share and
+caustic), sees the bodies where a ray leaves the scene and their shadow on the sun (`world_sky.h`, `world_bodies.h`;
+under the physical sky alone, `WorldFrame::skyHasWorld`, which takes the sky lane's `Source::Sky` when it is there), all
+from `PathFrame::world` (`render/world_frame.*`; the water's clock runs in a wind and keeps the view a moving one); the
+ground plane gives way to it. `worldSunThrough` and `worldAir` are where the physical sky's sun and aerial perspective
+come in. Go to (`world::goToSpots`, `Session::goToSpot`, its horizon levelled by the view's roll, which a scene file's
+`view.free.up` keeps both ways) and the Map (`app/planet_map.*`: the image drawn off the UI thread,
+`Session::drawPlanetMap`, its marks over it, a click copying a latitude and longitude) are the tab's. `--world`
+exercises a smoke run's planet (samples/00.fvscene stands on one).
 
 ## Conventions for `engine/` and `app/`
 

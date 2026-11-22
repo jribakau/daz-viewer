@@ -329,9 +329,10 @@ void Renderer::setScene(std::shared_ptr<GpuScene> scene, const scene::Bounds& bo
     }
   }
   // the picture changed (nearly always): the still starts over and the network's history goes; a
-  // polish draws the same, traced faster, and the still goes on
+  // polish draws the same, traced faster, and the still goes on; a planet's ground streamed in another cut
+  // under the same scene starts the still over, and the network follows it as it does a light moved
   if(!change.samePicture)
-    lightChanged(true);
+    lightChanged(!change.groundStreamed);
   else
     m_selection.viewChanged();  // each pixel's prop traced against the new TLAS, the same
 }
@@ -1216,7 +1217,7 @@ shaderio::PathFrame Renderer::pathFrame(VkExtent2D extent, glm::vec2 jitter) con
       .pixelTimeSlots = PixelTimeSums::kSlots,
       .wireScale      = 1.0f / std::max(m_stage.look.toneMapExposure(), kLeastWireExposure),
       .flatExposure   = m_stage.look.exposure,
-      .world          = m_worldFrame.frame(m_stage.backdrop, world, sun, ray.eye),
+      .world          = m_worldFrame.frame(m_stage.backdrop, world, sun, ray.eye, WorldFrame::skyHasWorld(env)),
   };
 }
 

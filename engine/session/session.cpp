@@ -541,7 +541,7 @@ void Session::startDraw() {
       m_sentMix      = mix;
       m_sentIsolated = solo;
       m_propBounds   = *perProp;
-      addPlanet(*flattened, bounds);  // the planet's ground under it, as streamed for the eye
+      addPlanet(flattened, bounds, version);  // the planet's ground under it, as streamed for the eye
       m_display.setScene(flattened, bounds, [this, sent, bounds, stats, since](Display::Built built) {
         m_toUi([this, sent, built = std::move(built), bounds, stats, since] {
           sceneDrawn(sent, bounds, stats, since, built);
@@ -604,8 +604,7 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
   // an opened scene is framed once it is drawn, not a version from before it, nor each edit after
   if(version == m_doc.scene && std::exchange(m_frameOnDraw, false))
     frameScene();
-  planetScened();  // level as far as its props reach
-  drawScene();     // the newest version, if one has come since
+  drawScene();  // the newest version, if one has come since
 }
 
 void Session::readUnread() {

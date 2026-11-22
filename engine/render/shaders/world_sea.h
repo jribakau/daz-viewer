@@ -52,6 +52,7 @@ using glm::max;
 using glm::min;
 using glm::normalize;
 using std::cos;
+using std::exp;
 using std::sin;
 using std::sqrt;
 inline float saturate(float x) {
@@ -115,6 +116,31 @@ inline float seaFresnel(float cosTheta, float from, float to) {
   const float rs   = (from * c - to * cosT) / (from * c + to * cosT);
   const float rp   = (to * c - from * cosT) / (to * c + from * cosT);
   return 0.5F * (rs * rs + rp * rp);
+}
+
+/// The water's surface's reflection as a path takes it (world_path.h's worldWaterCross): a slope drawn from
+/// a Gaussian of `variance` per axis (what the footprint averages out of the waves) tilts the waves' normal
+/// `n` (on the side the ray comes from), and the ray is mirrored about the facet so tilted by Fresnel's
+/// share from index `n1` into `n2`, its weight 1. What that sends from `toEye` toward `toLight` (both on
+/// n's side), per steradian: the light it brings back from there per unit of radiance, its cosine in (the
+/// glossy lobe a light sample weighs), which with a weight of 1 is also the density the reflected ray goes
+/// there with (the light sample's MIS partner). The old renderer's waterSurfaceMaterial, its Gaussian
+/// slopes Beckmann's with alpha^2 = 2 variance, lit by its light samples; none for a mirror (no variance),
+/// whose light only its reflected ray finds.
+inline float seaReflectionDensity(float3 n, float variance, float3 toEye, float3 toLight, float n1, float n2) {
+  if(!(variance > 0.0F) || dot(toEye, n) <= 0.0F || dot(toLight, n) <= 0.0F)
+    return 0.0F;
+  const float3 h    = normalize(toEye + toLight);
+  const float  cosH = dot(h, n);
+  const float  vh   = dot(toEye, h);
+  if(cosH <= 0.0F || vh <= 0.0F)
+    return 0.0F;
+  // the facet's slope's density per unit of slope, then per steradian of its normal (1 / cos^3 from the
+  // slopes' plane to the sphere), then the mirror's: 1 / (4 v.h)
+  const float cos2   = cosH * cosH;
+  const float tan2   = (1.0F - cos2) / cos2;
+  const float slopes = exp(-tan2 / (2.0F * variance)) / (2.0F * kSeaPi * variance);
+  return seaFresnel(vh, n1, n2) * slopes / (cos2 * cosH) / (4.0F * vh);
 }
 
 /// Light from the air going `down`, bent into the water through a surface of normal `n` (Snell; from the

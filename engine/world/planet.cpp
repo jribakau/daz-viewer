@@ -8,7 +8,9 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <system_error>
 
@@ -137,6 +139,50 @@ double levelFor(std::optional<double> reach) {
   if(!reach)
     return kClearing;
   return std::max(kClearing, kClearingStep * std::ceil((*reach + kClearingMargin) / kClearingStep));
+}
+
+std::optional<double> standingReach(const scene::RenderScene& scene, double floor, const SkinnedPart& skinned) {
+  std::optional<double>  reach;
+  std::vector<glm::vec3> placed;  // a vertex set as one placement places it, over the floor
+  for(const scene::Placement& p : scene.placements) {
+    if(p.prop == 0 || p.part >= scene.parts.size() || (skinned && skinned(p.prop, p.modelPart)))
+      continue;
+    const scene::Part& part = scene.parts[p.part];
+    if(part.vertices >= scene.vertices.size())
+      continue;
+    const scene::Vertices& v = scene.vertices[part.vertices];
+    if(v.posed)
+      continue;  // a skin's, whatever placed it
+    // its vertices placed, and their box: all of it under the floor, over what levels the land or no
+    // further out than what was found, and its triangles needn't be gone through
+    placed.resize(v.positions.size());
+    glm::vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
+    for(size_t i = 0; i < v.positions.size(); ++i) {
+      placed[i] = glm::vec3(p.toWorld * glm::vec4(v.positions[i], 1.0f)) - glm::vec3(0.0f, float(floor), 0.0f);
+      lo        = glm::min(lo, placed[i]);
+      hi        = glm::max(hi, placed[i]);
+    }
+    if(placed.empty() || hi.y < 0.0f || double(lo.y) > kOverhead)
+      continue;
+    const double furthest =
+        std::hypot(double(std::max(std::abs(lo.x), std::abs(hi.x))), double(std::max(std::abs(lo.z), std::abs(hi.z))));
+    if(reach && furthest <= *reach)
+      continue;
+    const std::span<const uint32_t> indices(part.indices.data(), part.indices.size());
+    for(size_t t = 0; t + 2 < indices.size(); t += 3) {
+      if(indices[t] >= placed.size() || indices[t + 1] >= placed.size() || indices[t + 2] >= placed.size())
+        continue;
+      const glm::vec3& a = placed[indices[t]];
+      const glm::vec3& b = placed[indices[t + 1]];
+      const glm::vec3& c = placed[indices[t + 2]];
+      if(std::max({a.y, b.y, c.y}) < 0.0f || double(std::min({a.y, b.y, c.y})) > kOverhead)
+        continue;  // under the floor, or far over anything that grows
+      // the furthest of it on the plan is a corner
+      for(const glm::vec3* q : {&a, &b, &c})
+        reach = std::max(reach.value_or(0.0), std::hypot(double(q->x), double(q->z)));
+    }
+  }
+  return reach;
 }
 
 std::vector<Spot> goToSpots(const World& w, const Settlement* settlement) {

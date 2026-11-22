@@ -4,6 +4,7 @@
 #include "engine/session/session.hpp"
 #include "engine/session/session_world.hpp"
 
+#include "engine/scene/camera.hpp"
 #include "engine/scene/world_draw.hpp"
 #include "engine/world/base_map.hpp"
 #include "engine/world/parallel.hpp"
@@ -31,12 +32,36 @@ double secondsNow() {
   return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
 }
 
-/// What stands over the floor this high, metres, keeps the planet level under it (the old renderer's
-/// kOverhead): a prop higher up (a bird, a balloon) is no reason to level the land
-constexpr double kOverhead = 25.0;
 /// A planet's lakes and rivers: clear, as smooth as still water, of water's index
 constexpr float kWaterRoughness = 0.02f;
 constexpr float kWaterIor       = 1.33f;
+/// Measuring what stands takes this long or more, ms: said in the log
+constexpr double kStandingSlowMs = 20.0;
+
+/// The clearing a planet of radius `radius` metres is levelled to when `clearing` is asked (world::make's,
+/// withClearing's)
+double levelledOn(const world::World& w, double clearing) {
+  return std::clamp(clearing, world::kClearing, world::mostLevel(w.spec.radius));
+}
+
+/// Whether the props' bounds are where they were
+bool sameBounds(const std::map<uint32_t, scene::Bounds>& a, const std::map<uint32_t, scene::Bounds>& b) {
+  return std::ranges::equal(a, b, [](const auto& x, const auto& y) {
+    return x.first == y.first && x.second.min == y.second.min && x.second.max == y.second.max;
+  });
+}
+
+/// What of `version`'s props a skin poses: a figure, what it wears (world::standingReach leaves them out)
+world::SkinnedPart skinnedIn(std::shared_ptr<const doc::Scene> version) {
+  return [version = std::move(version)](uint32_t prop, uint32_t modelPart) {
+    const doc::Prop* p = version->find(prop);
+    if(!p || !p->model || modelPart >= p->model->parts.size())
+      return false;
+    const scene::Model& m   = *p->model;
+    const uint32_t      set = m.parts[modelPart].vertices;
+    return set < m.vertices.size() && m.vertices[set].skin.has_value();
+  };
+}
 
 }  // namespace
 
@@ -61,8 +86,18 @@ void Planet::stop() {
     m_stop->store(true);
   if(m_mapStop)
     m_mapStop->store(true);
+  m_stillness.stop();
+  wake();
   m_asker.stop();
   m_maker.stop();
+}
+
+void Planet::wake() {
+  // (the generation or the eye changed before: a job about to wait sees it, one waiting is woken)
+  {
+    std::scoped_lock lock(m_eye->mutex);
+  }
+  m_eye->wake.notify_all();
 }
 
 scene::Material Planet::groundMaterial() {
@@ -90,16 +125,23 @@ void Planet::drop() {
   if(!m_key && !m_cut)
     return;
   m_key.reset();
-  ++m_generation;
+  const uint64_t generation = ++m_generation;
+  wake();
   if(m_stop)
     m_stop->store(true);
   m_stop.reset();
   m_world.reset();
   m_file.reset();
+  m_stillness.cancel();
   if(m_cut) {
     m_cut.reset();
     ++m_cutVersion;  // drawn again without it
   }
+  // what the worker holds of it goes too: the chunks it made and the planet they are of, its base map
+  m_maker.post([this, generation] {
+    if(m_generation.load() == generation)
+      m_stream.reset();
+  });
 }
 
 void Planet::want(const scene::Backdrop& backdrop, double clearing, const std::filesystem::path& planets) {
@@ -115,27 +157,39 @@ void Planet::want(const scene::Backdrop& backdrop, double clearing, const std::f
                  .radiusKm = own ? backdrop.radiusKm : 0.0,
                  .sea      = own ? backdrop.sea : 0.0,
                  .relief   = own ? backdrop.relief : 0.0};
-  if(m_key == key && (clearing == m_clearing || m_world)) {
-    // the same planet, level another distance round the figures: its quads made again, nothing else
-    if(clearing != m_clearing) {
-      m_clearing = clearing;
-      m_world    = std::make_shared<const world::World>(world::withClearing(*m_world, clearing));
-      restream(m_world);
+  m_clearing = clearing;
+  m_clearingAsked.store(clearing);
+  if(m_key == key) {
+    // the same planet, level another distance round the figures: its quads made again, nothing else. One
+    // being made is levelled so once it is (the make reads the clearing asked, and the UI levels again
+    // what comes of it when another was asked meanwhile).
+    if(m_world) {
+      const double level = levelledOn(*m_world, clearing);
+      if(level != m_world->spec.clearing) {
+        m_world = std::make_shared<const world::World>(world::withClearing(*m_world, level));
+        restream(m_world);
+      }
     }
     return;
   }
+  m_key = key;
+  make(backdrop, planets);
+}
+
+void Planet::make(const scene::Backdrop& backdrop, const std::filesystem::path& planets) {
   // another planet: the one being made is nobody's, and the cut drawn stays until the new one's is whole
-  m_key      = key;
-  m_clearing = clearing;
   m_world.reset();
   m_file.reset();
   if(m_stop)
     m_stop->store(true);
   m_stop                    = std::make_shared<std::atomic<bool>>(false);
   const uint64_t generation = ++m_generation;
-  m_maker.post([this, backdrop, clearing, planets, generation, stop = m_stop] {
+  const uint64_t planet     = ++m_asking;
+  wake();
+  m_maker.post([this, backdrop, planets, generation, planet, stop = m_stop] {
     if(m_generation.load() != generation)
       return;
+    m_stream.reset();  // the last planet's ground and its base map: the UI keeps what it draws of it
     const auto started = Clock::now();
     PlanetMade made;
     // a planet an author made: its numbers and what it puts on the land; one that can't be read, the
@@ -150,10 +204,13 @@ void Planet::want(const scene::Backdrop& backdrop, double clearing, const std::f
       } else
         made.error = file.error();
     }
-    auto w = std::make_shared<const world::World>(
-        world::make(world::planetSpec(asked, std::move(placed), clearing), {.stop = stop.get()}));
+    world::World baked = world::make(world::planetSpec(asked, std::move(placed), m_clearingAsked.load()), {.stop = stop.get()});
     if(stop->load() || m_generation.load() != generation)
       return;  // of a planet nobody waits for now
+    // level as far as the scene asks by now (its props measured while the base map was baked)
+    if(const double level = levelledOn(baked, m_clearingAsked.load()); level != baked.spec.clearing)
+      baked = world::withClearing(baked, level);
+    auto w     = std::make_shared<const world::World>(std::move(baked));
     made.ms    = msSince(started);
     made.world = w;
     LOGI("Planet: made in %.0f ms (%.0f km in radius, %u map cells a face, %u lakes, %zu river pieces)\n", made.ms,
@@ -164,12 +221,36 @@ void Planet::want(const scene::Backdrop& backdrop, double clearing, const std::f
         return;
       m_world = made.world;
       m_file  = made.file;
+      // asked to be level another distance in the meantime: its quads made so
+      if(const double level = levelledOn(*m_world, m_clearing); level != m_world->spec.clearing) {
+        m_world = std::make_shared<const world::World>(world::withClearing(*m_world, level));
+        restream(m_world);
+      }
       if(m_made)
         m_made(made);
     });
     m_stream           = std::make_shared<world::Stream>(w);
     m_streamGeneration = generation;
+    m_streamPlanet     = planet;
     follow(generation);
+  });
+}
+
+void Planet::readFileAgain(const scene::Backdrop& backdrop, const std::filesystem::path& planets) {
+  // being made, it is being read; failed, it is the seed's own until the file reads
+  if(!m_key || m_key->planet.empty() || !m_world)
+    return;
+  const uint64_t asking = m_asking;
+  m_asker.post([this, backdrop, planets, asking, was = m_file] {
+    auto file = world::readPlanetFile(planets, backdrop.planet);
+    // one that can't be read now leaves the planet that stands; one that says what it said, too
+    if(!file || (was && *file == *was))
+      return;
+    LOGI("Planet: %s's file changed: the planet is made again\n", backdrop.planet.c_str());
+    m_toUi([this, backdrop, planets, asking] {
+      if(m_asking == asking && m_key && m_key->planet == backdrop.planet)
+        make(backdrop, planets);
+    });
   });
 }
 
@@ -177,11 +258,14 @@ void Planet::restream(std::shared_ptr<const world::World> w) {
   // the streaming under way is of the planet levelled otherwise: it stops, and its cuts are nobody's (the one
   // drawn stays until the new one is whole)
   const uint64_t generation = ++m_generation;
-  m_maker.post([this, w = std::move(w), generation] {
+  const uint64_t planet     = m_asking;
+  wake();
+  m_maker.post([this, w = std::move(w), generation, planet] {
     if(m_generation.load() != generation)
       return;
     m_stream           = std::make_shared<world::Stream>(w);
     m_streamGeneration = generation;
+    m_streamPlanet     = planet;
     follow(generation);
   });
 }
@@ -194,6 +278,7 @@ void Planet::eyeAt(const glm::dvec3& eye) {
     m_eye->at = eye;
     ++m_eye->version;
   }
+  m_eye->wake.notify_all();
   if(m_world)
     startFollowing();
 }
@@ -222,10 +307,11 @@ void Planet::follow(uint64_t generation) {
     std::scoped_lock lock(m_eye->mutex);
     m_eye->following = true;
   }
-  world::Stream& stream  = *m_stream;
-  const auto     started = Clock::now();
-  bool           told    = !stream.shown().empty();  // the first cut's time, said once
-  uint64_t       seen    = ~uint64_t(0);
+  world::Stream& stream   = *m_stream;
+  const auto     started  = Clock::now();
+  bool           told     = !stream.shown().empty();  // the first cut's time, said once
+  uint64_t       seen     = ~uint64_t(0);
+  auto           followed = Clock::time_point{};
   for(;;) {
     if(m_generation.load() != generation) {
       done();
@@ -238,18 +324,25 @@ void Planet::follow(uint64_t generation) {
       eye     = m_eye->at;
       version = m_eye->version;
     }
-    if(version != seen) {
+    // the eye moved; or it stopped, its speed still in the selection, which dies down a step at a time as
+    // the old renderer's every frame did, so the cut comes back to the eye as fine as it stands
+    if(version != seen || (stream.moving() && Clock::now() - followed >= kSpeedStep)) {
       stream.follow(eye, secondsNow());
-      seen = version;
+      seen     = version;
+      followed = Clock::now();
     }
     std::vector<world::Quad> ask = stream.wanted();
     if(ask.empty()) {
-      // nothing wanted: done, unless the eye moved meanwhile
-      std::scoped_lock lock(m_eye->mutex);
-      if(m_eye->version == seen) {
+      // nothing wanted: done, unless the eye moved meanwhile or stands with a speed still
+      std::unique_lock lock(m_eye->mutex);
+      if(m_eye->version != seen)
+        continue;
+      if(!stream.moving()) {
         m_eye->following = false;
         return;
       }
+      m_eye->wake.wait_until(lock, followed + kSpeedStep,
+                             [&] { return m_eye->version != seen || m_generation.load() != generation; });
       continue;
     }
     std::vector<world::Chunk> chunks(ask.size());
@@ -270,7 +363,9 @@ void Planet::follow(uint64_t generation) {
 }
 
 void Planet::handCut(uint64_t generation) {
-  auto cut = std::make_shared<PlanetCut>();
+  auto cut    = std::make_shared<PlanetCut>();
+  cut->world  = m_stream->planet();
+  cut->planet = m_streamPlanet;
   cut->chunks.reserve(m_stream->shown().size());
   for(const auto& [quad, chunk] : m_stream->shown()) {
     cut->chunks.push_back(chunk);
@@ -287,14 +382,19 @@ void Planet::handCut(uint64_t generation) {
   });
 }
 
-void Planet::addTo(scene::RenderScene& scene, float floor) {
+void Planet::addTo(scene::RenderScene& scene, float lowest, const std::vector<uint32_t>& props) {
   m_drawnVersion = m_cutVersion;
-  m_floor        = floor;
-  if(!m_cut || m_cut->chunks.empty() || !m_world)
+  // the floor, taken again when other props draw: not as they pose, play or are dragged
+  if(m_floorFor != props) {
+    m_floorFor = props;
+    m_floor    = lowest;
+  }
+  if(!m_cut || m_cut->chunks.empty())
     return;
-  const world::World& w      = *m_world;
-  const glm::dvec3    lift   = glm::dvec3(0.0, double(floor), 0.0);
-  const auto          ground = uint32_t(scene.materials.size());
+  const std::shared_ptr<const world::World>& of     = m_cut->world;
+  const world::World&                        w      = *of;
+  const glm::dvec3                           lift   = glm::dvec3(0.0, double(m_floor), 0.0);
+  const auto                                 ground = uint32_t(scene.materials.size());
   scene.materials.push_back(groundMaterial());
   const auto water = uint32_t(scene.materials.size());
   scene.materials.push_back(waterMaterial());
@@ -313,16 +413,44 @@ void Planet::addTo(scene::RenderScene& scene, float floor) {
   }
   auto draw            = std::make_shared<scene::WorldDraw>();
   draw->centre         = w.frame.centre + lift;
-  draw->floor          = double(floor);
+  draw->floor          = double(m_floor);
   draw->radius         = w.spec.radius;
   draw->groundMaterial = ground;
   draw->waterMaterial  = water;
   draw->albedo         = w.albedo;
-  draw->waterAt        = [world = m_world, lift](const glm::dvec3& point) {
+  draw->waterAt        = [world = of, lift](const glm::dvec3& point) {
     const double level = world::inlandWaterOver(*world, point - lift);
     return level > world::kDry ? level : scene::WorldDraw::kNoWater;
   };
   scene.world = std::move(draw);
+}
+
+void Planet::standing(std::shared_ptr<const scene::RenderScene> scene,
+                      world::SkinnedPart                        skinned,
+                      const std::map<uint32_t, scene::Bounds>&  bounds,
+                      std::function<void()>                     stood) {
+  // no prop moved since it was last measured, or asked to be: another cut of the ground drawn, a light
+  if(m_standingFor && sameBounds(*m_standingFor, bounds))
+    return;
+  m_standingFor        = bounds;
+  const uint64_t asked = ++m_standingAsked;
+  const double   floor = double(m_floor);
+  // measured once it stands still: a drag, or a play, levels the land once it stops
+  m_stillness.after(kStandStill,
+                    [this, scene = std::move(scene), skinned = std::move(skinned), asked, floor, stood = std::move(stood)] {
+                      m_asker.post([this, scene, skinned, asked, floor, stood] {
+                        const auto                  started = Clock::now();
+                        const std::optional<double> reach   = world::standingReach(*scene, floor, skinned);
+                        if(const double ms = msSince(started); ms >= kStandingSlowMs)
+                          LOGI("Planet: what stands in the scene measured in %.0f ms\n", ms);
+                        m_toUi([this, reach, asked, stood] {
+                          if(asked != m_standingAsked || reach == m_reach)
+                            return;  // moved again since, or reaching as far as it did
+                          m_reach = reach;
+                          stood();
+                        });
+                      });
+                    });
 }
 
 void Planet::drawMap(const world::ChartView& view, std::function<void(world::PlanetMap)> done) {
@@ -390,11 +518,13 @@ Session::PlanetInfo Session::planet() const {
   PlanetInfo info;
   if(!m_planet || !m_planet->asked())
     return info;
-  info.stand  = m_planet->cut() && m_planet->world() ? PlanetInfo::Stand::Ready : PlanetInfo::Stand::Making;
+  info.stand  = m_planet->ready() ? PlanetInfo::Stand::Ready : PlanetInfo::Stand::Making;
   info.makeMs = m_planetMadeMs;
   info.error  = m_planetError;
   if(const auto& w = m_planet->world()) {
+    info.made     = m_planet->asking();
     info.radiusKm = w->spec.radius / 1000.0;
+    info.levelM   = w->spec.clearing;
     info.site     = world::latitudeLongitudeOf(w->frame.site);
   }
   if(const auto& file = m_planet->file())
@@ -425,17 +555,14 @@ void Session::goToSpot(const world::Spot& spot) {
   scene::CameraView to    = m_camera.view();
   to.eye                  = glm::vec3(view.eye + floor);
   to.target               = glm::vec3(view.target + floor);
-  // leaning so its horizon is the planet's there, level: the roll that takes the upright view's up to the
-  // planet's, about the line of sight
-  const glm::dvec3 forward = glm::normalize(view.target - view.eye);
-  const glm::dvec3 upright = glm::normalize(glm::dvec3(0.0, 1.0, 0.0) - forward * forward.y);
-  glm::dvec3       wanted  = view.up - forward * glm::dot(view.up, forward);
-  to.rollDeg               = 0.0f;
-  if(glm::length(wanted) > 1e-9 && std::abs(forward.y) < 1.0 - 1e-9) {
-    wanted                 = glm::normalize(wanted);
-    const glm::dvec3 right = glm::cross(forward, upright);
-    to.rollDeg = float(std::atan2(glm::dot(wanted, right), glm::dot(wanted, upright)) * 180.0 / 3.14159265358979323846);
-  }
+  // leaning so its horizon is the planet's there, level: the roll of a camera whose up is the planet's
+  // (as scene::viewThrough reads a camera's, cameraToWorld's the other way)
+  const glm::vec3 forward = glm::normalize(to.target - to.eye);
+  glm::mat4       camera(1.0f);
+  camera[1]  = glm::vec4(glm::vec3(view.up), 0.0f);
+  camera[2]  = glm::vec4(-forward, 0.0f);
+  camera[3]  = glm::vec4(to.eye, 1.0f);
+  to.rollDeg = scene::viewThrough(camera, glm::distance(to.eye, to.target), to.lens).rollDeg;
   setView(to);
 }
 
@@ -450,6 +577,7 @@ void Session::planetWanted() {
         m_toUi, [this](const detail::PlanetMade& made) { planetMade(made); }, [this] { planetCutChanged(); });
   const bool was = m_planet->asked();
   m_planet->want(m_doc.stage.backdrop, planetClearing(), m_planetsFolder);
+  m_planet->readFileAgain(m_doc.stage.backdrop, m_planetsFolder);
   if(m_planet->asked())
     m_planet->eyeAt(glm::dvec3(m_camera.view().eye) - glm::dvec3(0.0, double(m_planet->floor()), 0.0));
   if(!m_planet->asked()) {
@@ -466,6 +594,12 @@ void Session::planetMade(const detail::PlanetMade& made) {
   m_planetError  = made.error;
   if(!made.error.empty())
     m_errors.push_back(made.error + ": the planet's seed stands in");
+  // a planet file's site that is not dry land gives way to the seed's own: said, or its author never
+  // learns the figures stand elsewhere (the old renderer's)
+  if(const auto& features = made.world->spec.features;
+     features && features->site && glm::length(*features->site - made.world->frame.site) > 1e-9)
+    m_notices.push_back({.about = Notice::About::World,
+                         .text = "The planet file's site is not on dry land: the figures stand where the planet's seed puts them"});
   // a planet an author made: its seed, radius, sea and hills are the file's, which the World tab shows
   // and a save writes (the old renderer's readPlanetFile)
   if(made.file) {
@@ -489,23 +623,26 @@ void Session::planetCutChanged() {
 }
 
 double Session::planetClearing() const {
-  // as far as what stands in the scene over the floor reaches from where the figures stand, its bounds'
-  // corners on the plan of the floor
-  const float           floor = m_planet ? m_planet->floor() : 0.0f;
-  std::optional<double> reach;
-  for(const auto& [prop, bounds] : m_propBounds) {
-    if(bounds.empty() || double(bounds.min.y) > double(floor) + kOverhead)
-      continue;
-    const double x = std::max(std::abs(double(bounds.min.x)), std::abs(double(bounds.max.x)));
-    const double z = std::max(std::abs(double(bounds.min.z)), std::abs(double(bounds.max.z)));
-    reach          = std::max(reach.value_or(0.0), std::hypot(x, z));
-  }
-  return world::levelFor(reach);
+  // as far as what stands in the scene reaches from where the figures stand, as last measured
+  return world::levelFor(m_planet ? m_planet->reach() : std::nullopt);
 }
 
-void Session::addPlanet(scene::RenderScene& scene, const scene::Bounds& bounds) {
-  if(m_planet)
-    m_planet->addTo(scene, bounds.empty() ? 0.0f : bounds.min.y);
+void Session::addPlanet(const std::shared_ptr<scene::RenderScene>& scene,
+                        const scene::Bounds&                       bounds,
+                        const std::shared_ptr<const doc::Scene>&   version) {
+  if(!m_planet)
+    return;
+  std::vector<uint32_t> props;
+  props.reserve(m_propBounds.size());
+  for(const auto& [id, drawn] : m_propBounds)
+    props.push_back(id);
+  m_planet->addTo(*scene, bounds.empty() ? 0.0f : bounds.min.y, props);
+  // the planet level as far as what stands in the scene reaches, once it stands still
+  if(m_planet->asked())
+    m_planet->standing(scene, skinnedIn(version), m_propBounds, [this] {
+      if(m_planet->asked())
+        m_planet->want(m_doc.stage.backdrop, planetClearing(), m_planetsFolder);
+    });
 }
 
 bool Session::planetStale() const {
@@ -515,12 +652,6 @@ bool Session::planetStale() const {
 void Session::planetFollows() {
   if(m_planet && m_planet->asked())
     m_planet->eyeAt(glm::dvec3(m_doc.stage.view.eye) - glm::dvec3(0.0, double(m_planet->floor()), 0.0));
-}
-
-void Session::planetScened() {
-  // the scene's props stood where they reach now: the planet is level that far round the figures
-  if(m_planet && m_planet->asked())
-    m_planet->want(m_doc.stage.backdrop, planetClearing(), m_planetsFolder);
 }
 
 }  // namespace fv::session

@@ -158,6 +158,7 @@ public:
       Wardrobe,     ///< something put on a figure or taken off (putOn)
       View,         ///< what the view did, or wouldn't (a locked camera looked through)
       Animation,    ///< a DAZ animation put on a figure (openAnimation)
+      World,        ///< the World tab's planet (setBackdrop)
     };
     About       about = About::Open;  ///< what it is about
     std::string text;                 ///< what to say, a sentence
@@ -338,15 +339,17 @@ public:
   struct PlanetInfo {
     enum class Stand : uint8_t {
       Off,     ///< none asked for
-      Making,  ///< being made, or its first cut
+      Making,  ///< being made, or its first cut (the last planet's drawn meanwhile)
       Ready,   ///< drawn
     };
     Stand       stand    = Stand::Off;
+    uint64_t    made     = 0;    ///< which planet is made, 0 none yet: another number is another planet
     double      makeMs   = 0.0;  ///< the last planet's, its base map and site
     double      radiusKm = 0.0;
-    glm::dvec2  site{0.0};      ///< where the figures stand on it, latitude and longitude
-    std::string name;           ///< its planet file's; empty for a seed's own
-    uint32_t    quads     = 0;  ///< of the cut drawn
+    double      levelM   = 0.0;  ///< how far round the figures its ground is level, metres
+    glm::dvec2  site{0.0};       ///< where the figures stand on it, latitude and longitude
+    std::string name;            ///< its planet file's; empty for a seed's own
+    uint32_t    quads     = 0;   ///< of the cut drawn
     uint64_t    triangles = 0;
     uint64_t    meshBytes = 0;  ///< the cut's meshes, as uploaded
     std::string error;          ///< why its planet file couldn't be read
@@ -705,16 +708,17 @@ private:
   void planetWanted();
   void planetMade(const detail::PlanetMade& made);
   void planetCutChanged();
-  /// How far round the figures the planet is level: as far as the props drawn reach over the floor
+  /// How far round the figures the planet is level: as far as what stands in the scene reaches, as measured
   double planetClearing() const;
-  /// Adds the planet's cut to a scene to draw, on its floor (the bounds' lowest point)
-  void addPlanet(scene::RenderScene& scene, const scene::Bounds& bounds);
+  /// Adds the planet's cut to `scene`, the flattening of `version` with `bounds`, on its floor; and has
+  /// what stands in it measured once it stands still
+  void addPlanet(const std::shared_ptr<scene::RenderScene>& scene,
+                 const scene::Bounds&                       bounds,
+                 const std::shared_ptr<const doc::Scene>&   version);
   /// Whether the planet's cut changed since it was drawn
   bool planetStale() const;
   /// The view moved: the planet's ground follows it
   void planetFollows();
-  /// A scene was drawn: the planet is level as far as its props reach
-  void planetScened();
   void stopPlanet();
 
   void openModel(const std::filesystem::path& path);

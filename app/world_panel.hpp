@@ -84,8 +84,9 @@ private:
   QLabel*                             m_fullSky     = nullptr;
   size_t                              m_builtBodies = ~size_t(0);
   std::vector<world::Spot>            m_spotList;
-  std::optional<scene::Backdrop>      m_spotsFor;  // the planet Go to's places were listed for
+  std::optional<uint64_t>             m_spotsFor;  // the planet Go to's places were listed for (PlanetInfo::made)
   bool                                m_spotsReady = false;
+  uint64_t                            m_madeShown  = 0;  // the planet the places and the map are of
   PlanetMapDialog*                    m_mapDialog  = nullptr;
 };
 

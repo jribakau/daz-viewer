@@ -5,6 +5,7 @@
 
 #include "engine/session/session.hpp"
 
+#include "engine/scene/camera.hpp"
 #include "engine/scene/world_draw.hpp"
 
 #include <gtest/gtest.h>
@@ -16,6 +17,7 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <string>
 
 using fv::scene::Backdrop;
 using fv::scene::Stage;
@@ -111,6 +113,8 @@ TEST(SessionWorld, APlanetIsMadeOffTheUiThreadAndDrawnUnderTheScene) {
   EXPECT_GT(info.triangles, 0u);
   EXPECT_GT(info.meshBytes, 0u);
   EXPECT_DOUBLE_EQ(info.radiusKm, 2.0);
+  EXPECT_DOUBLE_EQ(info.levelM, fv::world::kClearing) << "nothing stands in the scene";
+  EXPECT_GT(info.made, 0u);
   EXPECT_GT(told, 0);
   // its ground and water are the scene's parts, drawn with two materials of its own
   const auto& scene = *display.scenes.back();
@@ -132,16 +136,19 @@ TEST(SessionWorld, APlanetIsMadeOffTheUiThreadAndDrawnUnderTheScene) {
   session.setBackdrop(calmer);
   EXPECT_EQ(display.stages.back().backdrop.waves, 0.1);
   EXPECT_EQ(session.planet().stand, Session::PlanetInfo::Stand::Ready);
+  EXPECT_EQ(session.planet().made, info.made) << "the same planet";
   EXPECT_EQ(display.scenes.size(), scenes);
 
-  // another seed: another planet, the one drawn standing until it is whole
+  // another seed: another planet, the one drawn standing until it is whole, and making until then
   Backdrop other = calmer;
   other.seed     = 6;
   session.setBackdrop(other);
   EXPECT_EQ(session.planet().stand, Session::PlanetInfo::Stand::Making);
+  EXPECT_EQ(session.planet().made, 0u) << "none made of it yet";
   ASSERT_TRUE(ui.runUntil(
       [&] { return session.planet().stand == Session::PlanetInfo::Stand::Ready && display.scenes.size() > scenes; }));
   EXPECT_TRUE(display.onPlanet());
+  EXPECT_GT(session.planet().made, info.made) << "another planet";
 
   // none: drawn again without it
   Backdrop none = other;
@@ -187,6 +194,19 @@ TEST(SessionWorld, APlanetFilesNumbersComeIntoTheBackdrop) {
   const auto nook = std::ranges::find_if(spots, [](const fv::world::Spot& s) { return s.name == "Nook"; });
   session.goToSpot(*nook);
   EXPECT_GT(glm::length(display.stages.back().view.eye), 30.0f) << "over the place, some 40 m off, not the figures";
+  // over the hill, two degrees east and north of the figures: the view leans so that its horizon is the
+  // planet's there, its up the planet's vertical about the line of sight
+  const auto hill = std::ranges::find_if(spots, [](const fv::world::Spot& s) { return s.name == "the hill"; });
+  session.goToSpot(*hill);
+  const fv::scene::CameraView& view    = display.stages.back().view;
+  const glm::vec3              forward = glm::normalize(view.target - view.eye);
+  fv::world::World             planet;  // what the planet's up there is of: its centre and radius (the floor at 0)
+  planet.frame.centre      = display.scenes.back()->world->centre;
+  planet.spec.radius       = display.scenes.back()->world->radius;
+  const glm::vec3 vertical = glm::vec3(fv::world::viewUp(planet, glm::dvec3(view.eye)));
+  const glm::vec3 level    = glm::normalize(vertical - forward * glm::dot(vertical, forward));
+  EXPECT_GT(std::abs(view.rollDeg), 0.3f) << "the planet's vertical leans there";
+  EXPECT_GT(glm::dot(glm::vec3(fv::scene::cameraToWorld(view)[1]), level), std::cos(0.1f * 3.14159265f / 180.0f));
 
   // its map, off the UI thread
   fv::world::PlanetMap map;
@@ -198,6 +218,50 @@ TEST(SessionWorld, APlanetFilesNumbersComeIntoTheBackdrop) {
   ASSERT_EQ(map.marks.features.size(), 1u);
   ASSERT_EQ(map.marks.places.size(), 1u);
   EXPECT_NEAR(map.site.x, 10.0, 1e-6) << "the file's site, dry land";
+  EXPECT_TRUE(session.takeNotices().empty()) << "nothing to say of it";
+
+  // the file edited since: read again as the backdrop is next set (here the waves), and the planet made again
+  std::ofstream(planets / "tiny.json", std::ios::binary) << R"({"name": "Tiny", "seed": 9, "radius": 3, "sea": 0.4, "relief": 0.5, "site": [10, 20],
+            "features": [{"kind": "peak", "name": "the hill", "at": [12, 22], "width": 0.4, "height": 200},
+                         {"kind": "peak", "name": "the other hill", "at": [8, 18], "width": 0.4, "height": 150}],
+            "places": [{"kind": "place", "name": "Nook", "at": [10.5, 20.5], "place": "hut"}]})";
+  const uint64_t was    = session.planet().made;
+  Backdrop       calmer = session.document().stage.backdrop;
+  calmer.waves          = 0.3;
+  session.setBackdrop(calmer);
+  ASSERT_TRUE(ui.runUntil(
+      [&] { return session.planet().made != was && session.planet().stand == Session::PlanetInfo::Stand::Ready; }));
+  fv::world::PlanetMap edited;
+  session.drawPlanetMap({.width = 64, .height = 32}, [&](fv::world::PlanetMap drawn) { edited = std::move(drawn); });
+  ASSERT_TRUE(ui.runUntil([&] { return !edited.rgb.empty() || !edited.error.empty(); }));
+  EXPECT_EQ(edited.marks.features.size(), 2u);
+  // and set again with the file as it is: nothing made again
+  const uint64_t remade = session.planet().made;
+  calmer.waves          = 0.4;
+  session.setBackdrop(calmer);
+  ui.runUntil([] { return false; }, 300ms);
+  EXPECT_EQ(session.planet().made, remade);
+}
+
+TEST(SessionWorld, APlanetFilesSiteThatIsntDryLandIsSaid) {
+  const std::filesystem::path planets = folderOf("wet");
+  // a deep sea over the site the file asks for
+  std::ofstream(planets / "wet.json", std::ios::binary) << R"({"name": "Wet", "seed": 4, "radius": 3, "sea": 0.5, "site": [10, 20],
+            "features": [{"kind": "sea", "at": [10, 20], "width": 2, "amount": 4}]})";
+  UiQueue     ui;
+  FakeDisplay display;
+  Session     session(display, ui.poster());
+  session.show();
+  session.setPlanetsFolder(planets);
+  Backdrop b = smallPlanet();
+  b.planet   = "wet";
+  session.setBackdrop(b);
+  ASSERT_TRUE(ui.runUntil([&] { return display.onPlanet(); }));
+  const std::vector<Session::Notice> notices = session.takeNotices();
+  ASSERT_EQ(notices.size(), 1u);
+  EXPECT_EQ(notices[0].about, Session::Notice::About::World);
+  EXPECT_NE(notices[0].text.find("not on dry land"), std::string::npos) << notices[0].text;
+  EXPECT_GT(glm::length(session.planet().site - glm::dvec2(10.0, 20.0)), 0.1) << "the seed's own site";
 }
 
 TEST(SessionWorld, TheBackdropIsSavedAndReadBack) {
@@ -223,6 +287,7 @@ TEST(SessionWorld, TheBackdropIsSavedAndReadBack) {
   ASSERT_TRUE(ui.runUntil([&] { return display.onPlanet(); }));
   // the triangle stands on it: its bounds' lowest point is the planet's floor
   EXPECT_GT(display.scenes.back()->parts.size(), 1u);
+  EXPECT_EQ(display.scenes.back()->world->floor, 0.0);
   const std::filesystem::path path = folder / "planet.fvscene";
   ASSERT_EQ(session.save(path), "");
   EXPECT_FALSE(session.modified());
@@ -234,4 +299,54 @@ TEST(SessionWorld, TheBackdropIsSavedAndReadBack) {
   again.open(path);
   ASSERT_TRUE(ui2.runUntil([&] { return display2.onPlanet(); }));
   EXPECT_EQ(again.document().stage.backdrop, b);
+}
+
+TEST(SessionWorld, TheFloorStaysAsAPropMovesAndTheLandIsLevelAsFarAsItReachesOnceItStandsStill) {
+  const std::filesystem::path folder      = folderOf("reach");
+  const float                 positions[] = {0, 0, 0, 1, 0, 0, 0, 2, 0};
+  std::ofstream(folder / "triangle.bin", std::ios::binary).write(reinterpret_cast<const char*>(positions), sizeof(positions));
+  std::ofstream(folder / "triangle.gltf", std::ios::binary) << R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+  "nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+  "buffers": [{"uri": "triangle.bin", "byteLength": 36}], "bufferViews": [{"buffer": 0, "byteLength": 36}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 2, 0]}]})";
+  UiQueue     ui;
+  FakeDisplay display;
+  Session     session(display, ui.poster());
+  session.show();
+  session.open(folder / "triangle.gltf");
+  ASSERT_TRUE(ui.runUntil([&] { return !display.scenes.empty() && !display.scenes.back()->parts.empty(); }));
+  session.setBackdrop(smallPlanet());
+  ASSERT_TRUE(ui.runUntil([&] { return display.onPlanet(); }));
+  // a metre out: level ten metres round once measured, a moment after it stood still
+  ASSERT_TRUE(ui.runUntil([&] { return session.planet().levelM == 10.0; }));
+  const uint64_t made = session.planet().made;
+  // moved 30 m out and 2 m down: the planet stays where it stood (the floor is taken as props come and go),
+  // and once it stands still the land is level that far, the same planet's quads made again
+  const uint32_t       id = session.document().scene->props.at(0).id;
+  fv::scene::Transform moved;
+  moved.translation = glm::vec3(30.0f, -2.0f, 0.0f);
+  const size_t sent = display.scenes.size();
+  session.setPlacement(id, moved);
+  ASSERT_TRUE(ui.runUntil([&] { return display.scenes.size() > sent; }));
+  ASSERT_TRUE(display.onPlanet());
+  EXPECT_EQ(display.scenes.back()->world->floor, 0.0) << "the planet doesn't move with the prop";
+  ASSERT_TRUE(ui.runUntil([&] { return session.planet().levelM == 40.0; }));
+  EXPECT_EQ(session.planet().made, made);
+  EXPECT_EQ(display.scenes.back()->world->floor, 0.0);
+
+  // another planet asked for: while it is made, the one that stands is drawn with its own sea under it
+  Backdrop larger = session.document().stage.backdrop;
+  larger.radiusKm = 3.0;
+  session.setBackdrop(larger);
+  ASSERT_EQ(session.planet().stand, Session::PlanetInfo::Stand::Making);
+  moved.translation   = glm::vec3(31.0f, -2.0f, 0.0f);
+  const size_t before = display.scenes.size();
+  session.setPlacement(id, moved);
+  ASSERT_TRUE(ui.runUntil([&] { return display.scenes.size() > before; }));
+  ASSERT_TRUE(display.onPlanet()) << "not dropped while the next is made";
+  if(session.planet().stand == Session::PlanetInfo::Stand::Making)
+    EXPECT_NEAR(display.scenes.back()->world->radius, 2000.0, 1e-9) << "the last planet's cut, with its own sea";
+  ASSERT_TRUE(ui.runUntil([&] {
+    return session.planet().stand == Session::PlanetInfo::Stand::Ready && display.scenes.back()->world->radius > 2500.0;
+  }));
 }

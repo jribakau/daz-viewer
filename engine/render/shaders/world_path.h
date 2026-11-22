@@ -1,9 +1,9 @@
 // A path through a planet's water and under its sky (path_trace.slang's tracePath, the old renderer's
-// gltf_pathtrace.slang and pathtrace_functions.h.slang groundWaterInScatter): where the path is, in the
-// air or in which water, what a crossing of the water's surface does to it, the light the water scatters
-// toward it on its way, what a shadow ray keeps through the water, and the bodies it sees where it leaves
-// the scene. Slang alone: it reads the path tracer's light samples and shadow rays, and is included after
-// them.
+// gltf_pathtrace.slang and pathtrace_functions.h.slang groundWaterInScatter and waterSurfaceMaterial): where
+// the path is, in the air or in which water, what a crossing of the water's surface does to it and the light
+// samples taken off its reflection, the light the water scatters toward it on its way, what a shadow ray
+// keeps through the water, and the bodies it sees where it leaves the scene. Slang alone: it reads the path
+// tracer's light samples, its shadow rays and addLight, and is included after them.
 #ifndef FV_WORLD_PATH_H
 #define FV_WORLD_PATH_H
 
@@ -94,42 +94,156 @@ float2 worldSlopeDraw(float variance, inout uint seed) {
   return float2(r * cos(phi), r * sin(phi));
 }
 
-/// A path's ray `ray` meets the surface of the planet's water at `hit` (Hit::water: the sea's sphere, or a
-/// lake's or a river's mesh at `hit.waterLevel`): it reflects or refracts there, by the share the water's
-/// surface reflects (Fresnel's, through the waves' normal and a slope drawn from what the footprint
-/// averages out), and is then in the water or in the air (g_pathWater). A smooth interface: what it sends
-/// on is an impulse, its weight 1, as a mirror's. A reflection or a refraction the tilted normal would
-/// send to the wrong side of the surface is kept on its side, as the old renderer's faceSided.
-void worldWaterCross(PathFrame frame, Hit hit, inout RayDesc ray, inout uint seed) {
-  const float      level     = hit.water == kHitSea ? 0.0 : hit.waterLevel;
-  const Sea        sea       = worldSeaAt(frame.world, level);
-  const float3     up        = seaUp(sea, hit.pos);
-  const bool       fromAbove = dot(ray.Direction, up) < 0.0;
-  const float      footprint = hit.coneWidth / max(abs(dot(ray.Direction, up)), kMinFootprintCos);
-  const SeaSurface surface   = seaSurfaceAt(sea, hit.pos, footprint);
-  float3           normal    = surface.up;
-  if(surface.variance > 0.0) {
+/// The surface of the planet's water where a path's ray meets it at `hit` (Hit::water: the sea's sphere, or a
+/// lake's or a river's mesh at `hit.waterLevel`), coming along `direction`: the water at that level, which
+/// side the ray comes from, and the waves there as its footprint sees them
+struct WaterFace {
+  float      level;      ///< over the sea, metres: 0 the sea
+  Sea        sea;        ///< the water at that level
+  float3     side;       ///< the planet's vertical turned to the side the ray comes from
+  bool       fromAbove;  ///< it comes down onto the water from the air
+  SeaSurface surface;    ///< the waves' normal (up) and what the footprint averages out of them
+  float3     facing;     ///< the waves' normal turned to the ray's side
+  float      n1, n2;     ///< the indices it goes from and into
+};
+
+WaterFace worldWaterFace(PathFrame frame, Hit hit, float3 direction) {
+  WaterFace face;
+  face.level            = hit.water == kHitSea ? 0.0 : hit.waterLevel;
+  face.sea              = worldSeaAt(frame.world, face.level);
+  const float3 up       = seaUp(face.sea, hit.pos);
+  face.fromAbove        = dot(direction, up) < 0.0;
+  face.side             = face.fromAbove ? up : -up;
+  const float footprint = hit.coneWidth / max(abs(dot(direction, up)), kMinFootprintCos);
+  face.surface          = seaSurfaceAt(face.sea, hit.pos, footprint);
+  face.facing           = face.fromAbove ? face.surface.up : -face.surface.up;
+  face.n1               = face.fromAbove ? 1.0 : kWaterIor;
+  face.n2               = face.fromAbove ? kWaterIor : 1.0;
+  return face;
+}
+
+/// A path's ray `ray` meets the surface of the planet's water at `hit` (`face`): it reflects or refracts
+/// there, by the share the water's surface reflects (Fresnel's, through the waves' normal and a slope drawn
+/// from what the footprint averages out), and is then in the water or in the air (g_pathWater). A smooth
+/// interface: what it sends on has a weight of 1, as a mirror's. A reflection or a refraction the tilted
+/// normal would send to the wrong side of the surface is kept on its side, as the old renderer's
+/// faceSided. `pdf`: the density a reflection went its way with (seaReflectionDensity), the MIS partner of
+/// the light samples taken off it (worldWaterLights); DIRAC where they couldn't find it (a still surface).
+/// @return whether it reflected; a refraction is a clear crossing, whose light the vertex before sampled
+bool worldWaterCross(PathFrame frame, Hit hit, WaterFace face, inout RayDesc ray, inout uint seed, out float pdf) {
+  float3 normal = face.surface.up;
+  if(face.surface.variance > 0.0) {
     float3 along, across;
     orthonormalBasis(normal, along, across);
-    const float2 slope = worldSlopeDraw(surface.variance, seed);
+    const float2 slope = worldSlopeDraw(face.surface.variance, seed);
     normal             = normalize(normal - along * slope.x - across * slope.y);
   }
-  float3 facing = fromAbove ? normal : -normal;  // toward the ray's side
+  float3 facing = face.fromAbove ? normal : -normal;  // toward the ray's side
   if(dot(ray.Direction, facing) >= 0.0)
-    facing = fromAbove ? up : -up;  // a slope steeper than the ray: the level surface's
-  const float n1    = fromAbove ? 1.0 : kWaterIor;
-  const float n2    = fromAbove ? kWaterIor : 1.0;
-  const float share = seaFresnel(dot(-ray.Direction, facing), n1, n2);  // 1 past the critical angle
+    facing = face.side;  // a slope steeper than the ray: the level surface's
+  const float share = seaFresnel(dot(-ray.Direction, facing), face.n1, face.n2);  // 1 past the critical angle
   const bool  back  = rand(seed) < share;
-  float3      dir   = back ? reflect(ray.Direction, facing) : refract(ray.Direction, facing, n1 / n2);
+  float3      dir   = back ? reflect(ray.Direction, facing) : refract(ray.Direction, facing, face.n1 / face.n2);
   // kept to its side of the level surface: a reflection on the ray's, a refraction through it
-  const float3 side = fromAbove ? up : -up;
-  if((back && dot(dir, side) < 0.0) || (!back && dot(dir, side) > 0.0))
-    dir -= 2.0 * side * dot(dir, side);
+  if((back && dot(dir, face.side) < 0.0) || (!back && dot(dir, face.side) > 0.0))
+    dir -= 2.0 * face.side * dot(dir, face.side);
+  dir = normalize(dir);
   if(!back)
-    g_pathWater = fromAbove ? level : kNoWorldWater;
-  ray.Origin    = leaveSurface(hit.pos, back ? side : -side);
-  ray.Direction = normalize(dir);
+    g_pathWater = face.fromAbove ? face.level : kNoWorldWater;
+  pdf = DIRAC;
+  if(back) {
+    const float density = seaReflectionDensity(face.facing, face.surface.variance, -ray.Direction, dir, face.n1, face.n2);
+    if(density > 0.0)
+      pdf = density;
+  }
+  ray.Origin    = leaveSurface(hit.pos, back ? face.side : -face.side);
+  ray.Direction = dir;
+  return back;
+}
+
+/// The light a light sample adds off the water's reflection at `hit` (`face`), along a path of
+/// `throughput` toward the eye along `toEye`: radiance from `toLight`, its light-sample pdf `pdf` (DIRAC for
+/// a point), weighed against the reflected ray that could find it (worldWaterCross; `alone`: none follows,
+/// or none meets the light). A light under the surface is the refraction's, which the vertex before sampled.
+/// Its shadow ray goes `tMax` far, crossing the water as every one does, and is traced only as often as it
+/// can matter to a pixel holding `rest` of light (lightThrough's roulette).
+float3 worldWaterLightThrough(PathFrame  frame,
+                              Hit        hit,
+                              WaterFace  face,
+                              float3     toEye,
+                              float3     throughput,
+                              float3     toLight,
+                              float3     radiance,
+                              float      pdf,
+                              float      tMax,
+                              bool       alone,
+                              float      rest,
+                              inout uint seed) {
+  if(pdf == 0.0 || maxChannel(radiance) <= 0.0 || dot(toLight, face.side) <= 0.0)
+    return float3(0.0);
+  const float density = seaReflectionDensity(face.facing, face.surface.variance, toEye, toLight, face.n1, face.n2);
+  if(!(density > 0.0))
+    return float3(0.0);
+  const float weight = pdf == DIRAC ? 1.0 : (alone ? 1.0 : powerHeuristic(pdf, density)) / pdf;
+  float3      light  = throughput * density * radiance * weight;
+  const float term   = luminance(light);
+  if(term > 0.0 && term < frame.shadowShare * rest) {
+    const float chance = contributionTraceChance(term, rest, frame.shadowShare);
+    if(rand(seed) >= chance)
+      return float3(0.0);
+    light /= chance;
+  }
+  const float3    origin  = leaveSurface(hit.pos, face.side);
+  const ShadowRay shadow  = shadowRayFrom(origin, hit.pos, toLight, tMax, kRayFar);
+  const float     through = visibility(frame, origin, shadow.direction, shadow.tMax, hit.coneWidth, seed);
+  return through > 0.0 ? light * through * worldShadowWater(frame, origin, shadow.direction, shadow.tMax) : float3(0.0);
+}
+
+/// The light samples off the water's surface at `hit` (`face`), as any surface's: the environment's, the
+/// sun's (what the bodies leave of it), one of the lights' and one of the emitters', each through the
+/// reflection's lobe (worldWaterLightThrough), added to `sample` (addLight: `indirect` brought down to the
+/// firefly clamp). The sun's glitter on the waves is found so, as a glossy highlight is, and not only where
+/// a reflected ray happens to meet the sun's disk. `last`: no ray leaves the surface after them.
+void worldWaterLights(PathFrame frame, Hit hit, WaterFace face, float3 toEye, float3 throughput, bool last, bool indirect, float rest, inout uint seed, inout float3 sample) {
+  if(!(face.surface.variance > 0.0))
+    return;  // a mirror: only its reflected ray finds a light
+  if(environmentLights(frame)) {
+    float3       toLight;
+    float        pdf;
+    const float3 radiance = sampleEnvironment(frame, rand3(seed), toLight, pdf);
+    addLight(frame, sample,
+             worldWaterLightThrough(frame, hit, face, toEye, throughput, toLight, radiance, pdf, kRayFar, last, rest, seed),
+             indirect);
+  }
+  if(sunOn(frame)) {
+    float3       toLight;
+    float        pdf;
+    const float3 radiance = sampleSun(frame, float2(rand(seed), rand(seed)), toLight, pdf)
+                            * worldSunThrough(frame.world, hit.pos, toLight, sunAngularRadius(frame));
+    addLight(frame, sample,
+             worldWaterLightThrough(frame, hit, face, toEye, throughput, toLight, radiance, pdf, kRayFar, last, rest, seed),
+             indirect);
+  }
+  if(frame.lightCount > 0) {
+    float     chance;
+    const int picked = pickLight(frame, hit.pos, face.side, rand(seed), chance);
+    if(picked >= 0) {
+      float3       toLight;
+      float        pdf, tMax;
+      const float3 radiance =
+          sampleLight(frame.lightProfiles, frame.lights[picked], hit.pos, float2(rand(seed), rand(seed)), toLight, pdf, tMax);
+      addLight(frame, sample,
+               worldWaterLightThrough(frame, hit, face, toEye, throughput / chance, toLight, radiance, pdf, tMax, true, rest, seed),
+               indirect);
+    }
+  }
+  if(frame.emitterCount > 0) {
+    float3       toLight;
+    float        pdf, tMax;
+    const float3 radiance = sampleEmitter(frame, hit.pos, rand3(seed), toLight, pdf, tMax);
+    addLight(frame, sample,
+             worldWaterLightThrough(frame, hit, face, toEye, throughput, toLight, radiance, pdf, tMax, last, rest, seed), indirect);
+  }
 }
 
 /// What a ray from `origin` along `dir` that leaves the scene sees beyond it: one of the planet's other

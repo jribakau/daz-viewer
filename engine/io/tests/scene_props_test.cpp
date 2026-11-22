@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
 
+#include <cmath>
 #include <fstream>
 #include <string>
 
@@ -217,6 +218,36 @@ TEST(SceneProps, TheFreeViewAndTheCameraLookedThroughAreWrittenEachWhereItChange
   ASSERT_TRUE(fv::io::writeSceneFile(path, moved));
   EXPECT_EQ(jsonOf(path)["view"]["active"], "p:2");
   EXPECT_EQ(jsonOf(path)["view"]["free"]["position"], Json::parse("[1, 1, 6]"));
+}
+
+// A free view that leans (Go to levels the view on a planet's far side) is written with its up as the old
+// app wrote the camera's (its lookat's up), and read back leaning as much; one the old app wrote with a
+// planet's up there, not across the line of sight, leans as that up does about it
+TEST(SceneProps, AFreeViewThatLeansIsWrittenWithItsUpAndReadBackLeaning) {
+  const SceneFile file = readSceneFile(writeFile("lit.fvscene", kLitScene));
+  ASSERT_TRUE(file.ok()) << file.error;
+  SceneSave leaning              = saveOf(file);
+  leaning.activeCamera           = "";
+  leaning.stage.view.rollDeg     = 34.0f;
+  const std::filesystem::path at = writeFile("leaning.fvscene", "");
+  ASSERT_TRUE(fv::io::writeSceneFile(at, leaning));
+  const Json      up = jsonOf(at)["view"]["free"]["up"];
+  const glm::vec3 written(up[0].get<float>(), up[1].get<float>(), up[2].get<float>());
+  EXPECT_NEAR(glm::distance(written, glm::vec3(fv::scene::cameraToWorld(leaning.stage.view)[1])), 0.0f, 1e-5f);
+  const SceneFile again = readSceneFile(at);
+  ASSERT_TRUE(again.ok() && again.freeView) << again.error;
+  EXPECT_NEAR(again.freeView->rollDeg, 34.0f, 1e-3f);
+  // upright, +Y as before
+  SceneSave upright          = leaning;
+  upright.stage.view.rollDeg = 0.0f;
+  upright.stage.view.eye     = {0, 1, 7};
+  ASSERT_TRUE(fv::io::writeSceneFile(at, upright));
+  EXPECT_EQ(jsonOf(at)["view"]["free"]["up"], Json::parse("[0, 1, 0]"));
+
+  const SceneFile old = readSceneFile(writeFile("old.fvscene", R"({"version": 3,
+  "view": {"free": {"position": [0, 1, 4], "target": [0, 1, 0], "up": [0.3, 1, 0.2]}}})"));
+  ASSERT_TRUE(old.ok() && old.freeView) << old.error;
+  EXPECT_NEAR(old.freeView->rollDeg, glm::degrees(std::atan2(-0.3f, 1.0f)), 1e-3f);
 }
 
 TEST(SceneProps, TheMixIsWrittenWholeWhereItChanged) {

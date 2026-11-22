@@ -117,6 +117,10 @@ public:
     /// Its settling hair is the version before's, and nothing it collides with moved: it stays as far
     /// as it settled; otherwise the hair is put back as drawn and settles anew
     bool settleKept = false;
+    /// It draws what the version before drew but for a planet's ground, streamed in another cut (every
+    /// prop's instance where it stood, the materials, their images and the lights the same): the still
+    /// starts over, and Ray Reconstruction's history goes on, as it does when a light moves
+    bool groundStreamed = false;
   };
 
   /// Bytes to write into one of the scene's buffers, at `offset`; or, with `image`, a level of one of
@@ -345,8 +349,9 @@ private:
   std::shared_ptr<Replaced>               m_replaced;
   HitOwners                               m_hitOwners;  // each instance's geometries' owners, for a pick
   std::shared_ptr<const scene::WorldDraw> m_world;      // its scene's planet
-  Stats                                   m_stats;
-  Change                                  m_change;
+  uint64_t m_look = 0;  // what it draws but a planet's ground, hashed (Change::groundStreamed)
+  Stats    m_stats;
+  Change   m_change;
 };
 
 }  // namespace fv::render

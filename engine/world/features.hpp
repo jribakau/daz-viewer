@@ -150,6 +150,7 @@ struct PlanetFile {
   std::optional<double> relief;
   Features              features;
   Settlement            settlement;
+  bool                  operator==(const PlanetFile&) const = default;
 };
 
 /// Throws std::invalid_argument saying what is wrong and where

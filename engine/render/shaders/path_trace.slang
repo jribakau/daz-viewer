@@ -1111,8 +1111,6 @@ float3 sampleEmitter(PathFrame frame, float3 pos, float3 xi, out float3 toLight,
   return material.emissive.rgb * readTexture(material.emissiveTexture, uv, 0.0).rgb * opacity;
 }
 
-#include "world_path.h"  // a path through a planet's water and under its sky
-
 // --- a path
 
 // Light added to a sample: indirect light brought down to the firefly clamp
@@ -1123,6 +1121,8 @@ void addLight(PathFrame frame, inout float3 sample, float3 light, bool indirect)
     light *= frame.fireflyClamp / brightest;
   sample += light;
 }
+
+#include "world_path.h"  // a path through a planet's water and under its sky
 
 // The light a light sample adds to the pixel through the BSDF at `hit`, along a path of `throughput`
 // toward the eye along `toEye`: a direction toward the light and its radiance, `pdf` its light-sample
@@ -1460,13 +1460,17 @@ float3 tracePath(PathFrame frame, uint2 pixel, float rest, inout uint seed, out 
     mat.roughness = maxRoughness;
 #endif
 
-    // a planet's water's surface: the path reflects off it or goes through, an impulse, and nothing is lit
-    // at it (what it reflects of the sun and the sky is what the reflected ray meets)
+    // a planet's water's surface: lit off its reflection where the waves spread it (the sun's glitter), then
+    // the path reflects off it or goes through. Through it is a clear crossing: the light beyond is what the
+    // vertex before sampled too (its shadow rays cross the water), and is weighed against that vertex's samples
     if(hit.water != kHitNoWater)
     {
-      worldWaterCross(frame, hit, ray, seed);
+      const WaterFace face = worldWaterFace(frame, hit, ray.Direction);
+      worldWaterLights(frame, hit, face, toEye, throughput, last, indirect, rest, seed, sample);
+      float reflected;
+      if(worldWaterCross(frame, hit, face, ray, seed, reflected))
+        lastPdf = reflected;
       coneWidth = hit.coneWidth;
-      lastPdf   = DIRAC;
       depth++;
       continue;
     }

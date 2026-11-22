@@ -28,11 +28,22 @@ public:
 
   /// Whether the water moves: a planet stands under the scene and the wind blows over it
   static bool moves(const scene::Backdrop& backdrop, const scene::WorldDraw* world);
+  /// Whether the sky has the planet's other bodies in it (the old renderer's skyHasWorld): the physical
+  /// sky's alone, whose sun's disk they cover and whose air they are seen through. Under a studio, a
+  /// photograph or a colour none is seen, nor dims the sun: the same scene file drew none there.
+  template <class Environment>
+  static bool skyHasWorld(const Environment& environment) {
+    // (the physical sky is the sky lane's Source::Sky: until the two meet there is none, and no body shows)
+    if constexpr(requires { Environment::Source::Sky; })
+      return environment.source == Environment::Source::Sky;
+    else
+      return false;
+  }
   /// The water's moment goes on by `seconds` (a frame's, while it moves)
   void advance(double seconds);
   /// What a frame draws of the planet `world` (none: no planet) the backdrop `backdrop` describes, lit by
-  /// `sun`, seen from `eye`
-  shaderio::GpuWorld frame(const scene::Backdrop& backdrop, const scene::WorldDraw* world, const scene::Sun& sun, const glm::vec3& eye);
+  /// `sun`, seen from `eye`; its bodies where the sky has them (`bodiesSeen`: skyHasWorld), else none
+  shaderio::GpuWorld frame(const scene::Backdrop& backdrop, const scene::WorldDraw* world, const scene::Sun& sun, const glm::vec3& eye, bool bodiesSeen);
 
 private:
   /// What the bodies' light was last summed for

@@ -27,7 +27,8 @@ void WorldFrame::advance(double seconds) {
 shaderio::GpuWorld WorldFrame::frame(const scene::Backdrop&  backdrop,
                                      const scene::WorldDraw* world,
                                      const scene::Sun&       sun,
-                                     const glm::vec3&        eye) {
+                                     const glm::vec3&        eye,
+                                     bool                    bodiesSeen) {
   shaderio::GpuWorld g{};
   g.sea            = glm::vec4(0.0f, 0.0f, 0.0f, shaderio::kNoWorldWater);
   g.waterMaterial  = shaderio::kNoWorldMaterial;
@@ -56,7 +57,7 @@ shaderio::GpuWorld WorldFrame::frame(const scene::Backdrop&  backdrop,
 
   // the bodies, where the figures (the scene's origin, on its floor) see them
   const glm::dvec3 origin(0.0, world->floor, 0.0);
-  const size_t     count = std::min(backdrop.bodies.size(), size_t(shaderio::kWorldBodies));
+  const size_t     count = bodiesSeen ? std::min(backdrop.bodies.size(), size_t(shaderio::kWorldBodies)) : 0;
   g.bodyCount            = uint32_t(count);
   world::light::Sky sky;
   for(size_t i = 0; i < count; ++i) {

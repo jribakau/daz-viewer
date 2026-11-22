@@ -35,6 +35,24 @@ static_assert(uint32_t(scene::Material::Alpha::Opaque) == shaderio::kAlphaOpaque
               && uint32_t(scene::Material::Alpha::Mask) == shaderio::kAlphaMask
               && uint32_t(scene::Material::Alpha::Blend) == shaderio::kAlphaBlend);
 
+/// FNV-1a over what is given it: what a version draws, to tell it from the version before (GpuScene::m_look)
+struct LookHash {
+  uint64_t value = 14695981039346656037ull;
+  void     add(const void* data, size_t bytes) {
+    const auto* p = static_cast<const unsigned char*>(data);
+    for(size_t i = 0; i < bytes; ++i)
+      value = (value ^ p[i]) * 1099511628211ull;
+  }
+  template <class T>
+  void add(const T& item) {
+    add(&item, sizeof(T));
+  }
+  template <class T>
+  void add(const std::vector<T>& items) {
+    add(items.data(), items.size() * sizeof(T));
+  }
+};
+
 constexpr VkBufferUsageFlags2 kGeometryUsage = VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT
                                                | VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT
                                                | VK_BUFFER_USAGE_2_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -1437,6 +1455,35 @@ std::string GpuScene::plan(const Device&                   device,
   // What the props hidden drew, of the version drawn's and what they kept before, for when they show again
   pending.hidden     = hiddenOf(scene, drawn.get(), hidden.get(), this);
   m_stats.hiddenKept = pending.hidden ? uint32_t(pending.hidden->geometries.size()) : 0;
+
+  // What it draws but a planet's ground (the placements no prop placed): its materials, their images, its
+  // lights, its settling hair and every prop's instance where it stands. The same as the version drawn's
+  // with a planet under both: only the ground was streamed in another cut.
+  LookHash look;
+  look.add(materials);
+  for(const std::shared_ptr<const scene::Image>& image : scene.images)
+    look.add(image.get());
+  look.add(lights.lights);
+  look.add(lights.profiles);
+  look.add(m_settle.get());
+  for(const BlasLayout::Instance& instance : layout.instances) {
+    const uint32_t blas = m_blasOf[instance.blas];
+    if(blas & kSettleBit) {
+      look.add(instance.toWorld);
+      continue;
+    }
+    if(m_blases[blas]->prop == 0)
+      continue;
+    look.add(m_blases[blas]->prop);
+    look.add(instance.toWorld);
+    for(const Blas::Part& part : m_blases[blas]->content) {
+      look.add(part.geometry);
+      look.add(part.list);
+      look.add(part.opaque);
+    }
+  }
+  m_look                  = look.value;
+  m_change.groundStreamed = drawn && !polish && m_world && drawn->m_world && m_look == drawn->m_look;
   return {};
 }
 

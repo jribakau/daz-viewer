@@ -326,3 +326,55 @@ TEST(WorldSea, ItsWavesTravelDownwind) {
   EXPECT_EQ(seaSwellAt(float2(1.0f, 2.0f), 0.0f, 1.0f, 1.0f).slope.x, now.slope.x);
   seaWaterMotion(0.0f, kSeaCalmHeading);
 }
+
+// The water's reflection's lobe, which a light sample off it weighs (seaReflectionDensity), is the density
+// its reflected rays go with: drawn as the path draws them (a slope from the footprint's Gaussian, the
+// mirror about it by Fresnel's share), they land as often as it says; and it is the old renderer's
+// Beckmann lobe with alpha^2 = 2 variance, times Fresnel, over 4 v.h
+TEST(WorldSea, ItsReflectionsLobeIsWhereItsRaysGo) {
+  const float3 n        = float3(0.0f, 1.0f, 0.0f);
+  const float  variance = 0.01f;
+  const float3 toEye    = glm::normalize(float3(std::sin(1.0f), std::cos(1.0f), 0.0f));  // 57 degrees off the normal
+  // the old renderer's: Beckmann's distribution of alpha^2 = 2 variance, Fresnel's share, the mirror's 1 / (4 v.h)
+  const auto beckmann = [&](float3 toLight) {
+    const float3 h      = glm::normalize(toEye + toLight);
+    const float  c      = glm::dot(h, n);
+    const float  alpha2 = 2.0f * variance;
+    const float  d      = std::exp(-(1.0f - c * c) / (c * c) / alpha2) / (kSeaPi * alpha2 * c * c * c * c);
+    const float  vh     = glm::dot(toEye, h);
+    return seaFresnel(vh, 1.0f, kWaterIor) * d * c / (4.0f * vh);
+  };
+  const float3 mirror = float3(-toEye.x, toEye.y, toEye.z);
+  const float3 aside  = glm::normalize(mirror + float3(0.05f, 0.02f, 0.12f));
+  for(const float3 l : {mirror, aside})
+    EXPECT_NEAR(seaReflectionDensity(n, variance, toEye, l, 1.0f, kWaterIor), beckmann(l), 1e-4f * beckmann(l));
+  EXPECT_EQ(seaReflectionDensity(n, 0.0f, toEye, mirror, 1.0f, kWaterIor), 0.0f) << "a mirror's only its ray finds";
+  EXPECT_EQ(seaReflectionDensity(n, variance, toEye, -mirror, 1.0f, kWaterIor), 0.0f) << "under the surface";
+
+  // the path's draws (world_path.h's worldWaterCross), counted into a cone about each direction
+  uint32_t   state = 7u;
+  const auto next  = [&state] {
+    state = state * 747796405u + 2891336453u;
+    return (float(state >> 8) + 0.5f) / 16777216.0f;
+  };
+  constexpr int   kDraws = 4000000;
+  constexpr float kCone  = 0.02f;  // radians, half across
+  int             in[2]  = {0, 0};
+  const float3    along = float3(1.0f, 0.0f, 0.0f), across = float3(0.0f, 0.0f, 1.0f);
+  for(int i = 0; i < kDraws; ++i) {
+    const float  r      = std::sqrt(-2.0f * std::log(next()) * variance);
+    const float  phi    = 2.0f * kSeaPi * next();
+    const float3 facing = glm::normalize(n - along * (r * std::cos(phi)) - across * (r * std::sin(phi)));
+    const float  vh     = glm::dot(toEye, facing);
+    if(vh <= 0.0f || next() >= seaFresnel(vh, 1.0f, kWaterIor))
+      continue;  // refracted
+    const float3 l = 2.0f * vh * facing - toEye;
+    in[0] += glm::dot(l, mirror) > std::cos(kCone) ? 1 : 0;
+    in[1] += glm::dot(l, aside) > std::cos(kCone) ? 1 : 0;
+  }
+  const float cone = 2.0f * kSeaPi * (1.0f - std::cos(kCone));  // steradians
+  EXPECT_NEAR(float(in[0]) / (float(kDraws) * cone), seaReflectionDensity(n, variance, toEye, mirror, 1.0f, kWaterIor),
+              0.06f * seaReflectionDensity(n, variance, toEye, mirror, 1.0f, kWaterIor));
+  EXPECT_NEAR(float(in[1]) / (float(kDraws) * cone), seaReflectionDensity(n, variance, toEye, aside, 1.0f, kWaterIor),
+              0.1f * seaReflectionDensity(n, variance, toEye, aside, 1.0f, kWaterIor));
+}

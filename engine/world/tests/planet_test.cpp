@@ -6,9 +6,12 @@
 
 #include "engine/world/chart.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -92,6 +95,72 @@ TEST(WorldPlanet, ItIsLevelAFewMetresPastWhatStandsInTheScene) {
   EXPECT_EQ(W::levelFor(6.0), 10.0);
   EXPECT_EQ(W::levelFor(7.0), 20.0);
   EXPECT_EQ(W::levelFor(43.0), 50.0);
+}
+
+// What stands in the scene reaches as far as its furthest triangle over the floor, as the old renderer's
+// Standing read it from the triangles as fed: not by its box's corners, nor what a skin poses, nor what is
+// under the floor or high over it, nor the planet's own ground
+TEST(WorldPlanet, WhatStandsReachesAsFarAsItsTrianglesOverTheFloor) {
+  using fv::scene::Placement;
+  fv::scene::RenderScene scene;
+  const auto             part = [&](std::vector<glm::vec3> positions, bool posed = false) {
+    fv::scene::Vertices v;
+    v.positions = std::move(positions);
+    v.posed     = posed;
+    std::vector<uint32_t> indices(v.positions.size());
+    for(uint32_t i = 0; i < indices.size(); ++i)
+      indices[i] = i;
+    scene.vertices.push_back(std::move(v));
+    scene.parts.push_back({.vertices = uint32_t(scene.vertices.size() - 1),
+                           .indices  = fv::scene::SharedVector<uint32_t>(std::move(indices))});
+    return uint32_t(scene.parts.size() - 1);
+  };
+  const auto at = [](glm::vec3 t) { return glm::translate(glm::mat4(1.0f), t); };
+  // an L of two planks along x and along z, 10 m each: its box's corner is 14 m out, its triangles 10
+  const uint32_t ell = part({{0, 1, 0}, {10, 1, 0}, {10, 1.1f, 0.1f}, {0, 1, 0}, {0, 1, 10}, {0.1f, 1.1f, 10}});
+  scene.placements.push_back({.part = ell, .toWorld = at({0, 2, 0}), .prop = 1});
+  EXPECT_NEAR(*W::standingReach(scene, 2.0, {}), std::hypot(10.0, 0.1), 1e-4);
+  // high over the floor, under it, the planet's, a skin's: none further
+  const uint32_t far = part({{40, 0, 0}, {41, 0, 0}, {40, 1, 0}});
+  scene.placements.push_back({.part = far, .toWorld = at({0, 2.0f + 30.0f, 0}), .prop = 2});
+  scene.placements.push_back({.part = far, .toWorld = at({0, -5, 0}), .prop = 3});
+  scene.placements.push_back({.part = far, .toWorld = at({0, 2, 0}), .prop = 0});
+  scene.placements.push_back({.part = part({{60, 2, 0}, {61, 2, 0}, {60, 3, 0}}, true), .prop = 4});
+  scene.placements.push_back({.part = far, .toWorld = at({0, 2, 0}), .prop = 5, .modelPart = 7});
+  const W::SkinnedPart skinned = [](uint32_t prop, uint32_t modelPart) { return prop == 5 && modelPart == 7; };
+  EXPECT_NEAR(*W::standingReach(scene, 2.0, skinned), std::hypot(10.0, 0.1), 1e-4);
+  // one reaching up into the band from under the floor stands there
+  scene.placements.push_back({.part = part({{0, -1, 20}, {1, -1, 20}, {0, 0.5f, 20}}), .toWorld = at({0, 2, 0}), .prop = 6});
+  EXPECT_NEAR(*W::standingReach(scene, 2.0, skinned), std::hypot(1.0, 20.0), 1e-4);
+  EXPECT_EQ(W::levelFor(W::standingReach(scene, 2.0, skinned)), 30.0);
+  EXPECT_FALSE(W::standingReach(fv::scene::RenderScene{}, 0.0, {})) << "nothing stands";
+}
+
+// Measuring what stands goes through every triangle of a rigid prop that could reach further: a million of
+// them in tens of milliseconds, on the planet's second worker. Under a CPU cap it reads high.
+TEST(WorldPlanet, WhatStandsIsMeasuredQuickly) {
+  constexpr uint32_t    kSide = 708;  // 708 x 708 quads: a million triangles
+  fv::scene::Vertices   v;
+  std::vector<uint32_t> indices;
+  for(uint32_t j = 0; j <= kSide; ++j)
+    for(uint32_t i = 0; i <= kSide; ++i)
+      v.positions.emplace_back(float(i) * 0.1f - 35.0f, 0.5f, float(j) * 0.1f - 35.0f);
+  for(uint32_t j = 0; j < kSide; ++j)
+    for(uint32_t i = 0; i < kSide; ++i) {
+      const uint32_t a = j * (kSide + 1) + i;
+      indices.insert(indices.end(), {a, a + 1, a + kSide + 1, a + 1, a + kSide + 2, a + kSide + 1});
+    }
+  fv::scene::RenderScene scene;
+  scene.vertices.push_back(std::move(v));
+  scene.parts.push_back({.vertices = 0, .indices = fv::scene::SharedVector<uint32_t>(std::move(indices))});
+  scene.placements.push_back({.part = 0, .prop = 1});
+  const auto                  started = std::chrono::steady_clock::now();
+  const std::optional<double> reach   = W::standingReach(scene, 0.0, {});
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  std::printf("[ standing ] %zu triangles measured in %.1f ms\n", scene.parts[0].triangleCount(), ms);
+  ASSERT_TRUE(reach);
+  EXPECT_NEAR(*reach, std::hypot(35.8, 35.8), 1e-3);
+  EXPECT_LT(ms, 2000.0);
 }
 
 TEST(WorldPlanet, GoToListsWhereTheFiguresStandWhatTheFileNamesAndTheNearestOfEachBiome) {

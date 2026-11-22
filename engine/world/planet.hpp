@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/scene/backdrop.hpp"
+#include "engine/scene/scene.hpp"
 #include "engine/world/chart.hpp"
 #include "engine/world/features.hpp"
 #include "engine/world/world.hpp"
@@ -9,6 +10,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +52,18 @@ Spec planetSpec(const scene::Backdrop& backdrop, std::shared_ptr<const Features>
 inline constexpr double kClearingStep   = 10.0;
 inline constexpr double kClearingMargin = 4.0;
 double                  levelFor(std::optional<double> reach);
+
+/// What stands over the floor no higher than this, metres, keeps the land level under it (the old
+/// renderer's kOverhead): a prop higher up (a bird, a balloon) is no reason to level the land
+inline constexpr double kOverhead = 25.0;
+/// Whether a placement of a scene is posed by a skin (a figure, what it wears): by what placed it, its prop
+/// (scene::Placement::prop) and the part of its model (Placement::modelPart)
+using SkinnedPart = std::function<bool(uint32_t prop, uint32_t modelPart)>;
+/// How far what stands in `scene` reaches from where the figures stand, on the plan, metres: the furthest
+/// point of a triangle that is anywhere between the floor (`floor`, the scene's height) and kOverhead over it,
+/// of the parts placed by a prop (not the planet's own) that no skin poses (`skinned`). The old renderer's
+/// Standing, read from the triangles as fed: a skinned mesh it left out. None where nothing stands.
+std::optional<double> standingReach(const scene::RenderScene& scene, double floor, const SkinnedPart& skinned);
 
 /// A place Go to goes to: where the figures stand (kind "home"), what the planet file names (a "place",
 /// a "region", a feature by its kind), or the nearest ground of a biome ("ground"), with how far it is

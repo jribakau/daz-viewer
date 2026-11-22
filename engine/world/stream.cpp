@@ -80,6 +80,9 @@ bool Stream::follow(const glm::dvec3& eye, double seconds) {
       m_velocity = glm::dvec3(0.0);
     else if(dt > 1e-4)
       m_velocity += ((eye - m_eyeWas) / dt - m_velocity) * (1.0 - std::exp(-dt / kEyeSpeedOver));
+    // standing, and all but stopped: stopped
+    if(step == 0.0 && glm::length(m_velocity) < kEyeStill)
+      m_velocity = glm::dvec3(0.0);
   }
   m_eyeWas   = eye;
   m_eyeWasAt = seconds;

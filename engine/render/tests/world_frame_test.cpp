@@ -41,11 +41,11 @@ Backdrop planetBackdrop() {
 TEST(WorldFrame, NoneWithoutAPlanet) {
   WorldFrame               frame;
   const WorldDraw          w    = planet();
-  const shaderio::GpuWorld none = frame.frame(Backdrop{}, &w, fv::scene::Sun{}, glm::vec3(0.0f));
+  const shaderio::GpuWorld none = frame.frame(Backdrop{}, &w, fv::scene::Sun{}, glm::vec3(0.0f), true);
   EXPECT_EQ(none.seaTop.w, 0.0f);
   EXPECT_EQ(none.waterMaterial, shaderio::kNoWorldMaterial);
   EXPECT_EQ(none.bodyCount, 0u);
-  EXPECT_EQ(frame.frame(planetBackdrop(), nullptr, fv::scene::Sun{}, glm::vec3(0.0f)).seaTop.w, 0.0f);
+  EXPECT_EQ(frame.frame(planetBackdrop(), nullptr, fv::scene::Sun{}, glm::vec3(0.0f), true).seaTop.w, 0.0f);
 }
 
 TEST(WorldFrame, ItsSeaStandsByThePlanetsTopAndItsWavesGoDownwind) {
@@ -54,7 +54,7 @@ TEST(WorldFrame, ItsSeaStandsByThePlanetsTopAndItsWavesGoDownwind) {
   Backdrop        b    = planetBackdrop();
   b.waves              = 0.4;
   b.windFrom           = 90.0;  // from +x, the sun's azimuth 90
-  shaderio::GpuWorld g = frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f, 1.7f, 4.0f));
+  shaderio::GpuWorld g = frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f, 1.7f, 4.0f), true);
   EXPECT_EQ(g.seaTop.w, 20000.0f);
   EXPECT_NEAR(g.seaTop.y, -2.5f, 1e-3f) << "3 m under the floor";
   EXPECT_FLOAT_EQ(g.sea.x, 0.4f);
@@ -67,13 +67,13 @@ TEST(WorldFrame, ItsSeaStandsByThePlanetsTopAndItsWavesGoDownwind) {
   // a calm: the water stands, however long it has been
   EXPECT_FALSE(WorldFrame::moves(b, &w));
   frame.advance(3.0);
-  EXPECT_EQ(frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f)).sea.z, 0.0f);
+  EXPECT_EQ(frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f), true).sea.z, 0.0f);
   // a wind: its clock runs, wrapped
   b.wind = 20.0;
   EXPECT_TRUE(WorldFrame::moves(b, &w));
-  EXPECT_FLOAT_EQ(frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f)).sea.z, 3.0f);
+  EXPECT_FLOAT_EQ(frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f), true).sea.z, 3.0f);
   frame.advance(WorldFrame::kClockWrap);
-  EXPECT_NEAR(frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f)).sea.z, 3.0f, 1e-6f);
+  EXPECT_NEAR(frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f), true).sea.z, 3.0f, 1e-6f);
 }
 
 TEST(WorldFrame, TheBodiesStandWhereTheFiguresSeeThemLitByThePlanet) {
@@ -85,7 +85,7 @@ TEST(WorldFrame, TheBodiesStandWhereTheFiguresSeeThemLitByThePlanet) {
   fv::scene::Sun sun;
   sun.azimuthDeg             = 0.0f;  // behind the first, so it sees the planet's sunlit face
   sun.elevationDeg           = 10.0f;
-  const shaderio::GpuWorld g = frame.frame(b, &w, sun, glm::vec3(0.0f));
+  const shaderio::GpuWorld g = frame.frame(b, &w, sun, glm::vec3(0.0f), true);
   ASSERT_EQ(g.bodyCount, 2u);
   // the first straight ahead (+z) on the figures' horizon, 200 km off
   EXPECT_NEAR(g.bodyPlace[0].z, 200000.0f, 1.0f);
@@ -97,15 +97,39 @@ TEST(WorldFrame, TheBodiesStandWhereTheFiguresSeeThemLitByThePlanet) {
   EXPECT_GT(g.bodyFill[0].x, 0.0f);
   EXPECT_GE(g.bodyFill[1].x, 0.0f);
   // summed once: the same frame again gives the same light
-  EXPECT_EQ(frame.frame(b, &w, sun, glm::vec3(0.0f)).bodyFill[0].x, g.bodyFill[0].x);
+  EXPECT_EQ(frame.frame(b, &w, sun, glm::vec3(0.0f), true).bodyFill[0].x, g.bodyFill[0].x);
+}
+
+// The bodies are the physical sky's (the old renderer's skyHasWorld): under a studio, a photograph or a
+// colour none is drawn, nor dims the sun
+TEST(WorldFrame, TheBodiesAreSeenUnderThePhysicalSkyAlone) {
+  WorldFrame      frame;
+  const WorldDraw w = planet();
+  Backdrop        b = planetBackdrop();
+  b.bodies          = {BackdropBody{}};
+  EXPECT_EQ(frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f), false).bodyCount, 0u);
+  EXPECT_EQ(frame.frame(b, &w, fv::scene::Sun{}, glm::vec3(0.0f), true).bodyCount, 1u);
+  for(const auto source : {fv::scene::Environment::Source::Studio, fv::scene::Environment::Source::Image,
+                           fv::scene::Environment::Source::Plain, fv::scene::Environment::Source::None}) {
+    fv::scene::Environment environment;
+    environment.source = source;
+    EXPECT_FALSE(WorldFrame::skyHasWorld(environment));
+  }
+  // an environment that has a physical sky, as the sky's lane gives it
+  struct Skied {
+    enum class Source { Studio, Sky };
+    Source source = Source::Studio;
+  };
+  EXPECT_FALSE(WorldFrame::skyHasWorld(Skied{}));
+  EXPECT_TRUE(WorldFrame::skyHasWorld(Skied{.source = Skied::Source::Sky}));
 }
 
 TEST(WorldFrame, ThePathsStartInTheLakeTheEyeIsIn) {
   WorldFrame frame;
   WorldDraw  w = planet();
   w.waterAt    = [](const glm::dvec3& p) { return p.y < 0.0 ? 12.0 : WorldDraw::kNoWater; };
-  EXPECT_EQ(frame.frame(planetBackdrop(), &w, fv::scene::Sun{}, glm::vec3(0.0f, 1.0f, 0.0f)).sea.w, shaderio::kNoWorldWater);
-  EXPECT_EQ(frame.frame(planetBackdrop(), &w, fv::scene::Sun{}, glm::vec3(0.0f, -1.0f, 0.0f)).sea.w, 12.0f);
+  EXPECT_EQ(frame.frame(planetBackdrop(), &w, fv::scene::Sun{}, glm::vec3(0.0f, 1.0f, 0.0f), true).sea.w, shaderio::kNoWorldWater);
+  EXPECT_EQ(frame.frame(planetBackdrop(), &w, fv::scene::Sun{}, glm::vec3(0.0f, -1.0f, 0.0f), true).sea.w, 12.0f);
   // a step under a hand's breadth isn't looked at again
-  EXPECT_EQ(frame.frame(planetBackdrop(), &w, fv::scene::Sun{}, glm::vec3(0.0f, -1.0f, 0.05f)).sea.w, 12.0f);
+  EXPECT_EQ(frame.frame(planetBackdrop(), &w, fv::scene::Sun{}, glm::vec3(0.0f, -1.0f, 0.05f), true).sea.w, 12.0f);
 }
