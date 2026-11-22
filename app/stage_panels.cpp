@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -72,6 +73,8 @@ const Range kAmount{.min = 0.0, .max = 1.0, .step = 0.05};
 const Range kBloom{.min = 0.0, .max = Look::kMostBloom, .step = 0.005, .decimals = 3};
 // the light presets' buttons to a row, as wide as the panel's sliders keep it
 constexpr int kPresetColumns = 3;
+// how many of the scene's lights the Lights list shows before it scrolls: a rig's key, fill and rim and more
+constexpr int kLightsRows = 9;
 // where the last HDR image was chosen from, for the next (QSettings)
 constexpr char kImageFolderKey[] = "light/imageFolder";
 // the user's own light presets (QSettings: light_presets.hpp's JSON)
@@ -209,7 +212,7 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   lights->addRow(addRow);
   m_lights = new QListWidget;
   m_lights->setToolTip(tr("The scene's lights: choose one to edit it here, as in the Scene tab"));
-  m_lights->setMaximumHeight(m_lights->fontMetrics().height() * kPresetColumns * kPresetColumns);
+  m_lights->setMaximumHeight(m_lights->fontMetrics().height() * kLightsRows);
   lights->addRow(m_lights);
   connect(m_lights, &QListWidget::currentRowChanged, this, [this](int row) {
     if(row >= 0 && size_t(row) < m_listedLights.size())
@@ -248,32 +251,41 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
         return image.empty() ? tr("Load…") : QString::fromStdWString(image.filename().wstring());
       },
       [this] { chooseImage(); });
-  // the samples' HDRIs, as the old app's picker offered them
-  std::vector<std::filesystem::path> samples;
-  std::error_code                    unreadable;
-  if(!m_sampleImages.empty())
-    for(const auto& entry : std::filesystem::directory_iterator(m_sampleImages, unreadable))
-      if(entry.is_regular_file(unreadable) && entry.path().extension() == ".hdr")
-        samples.push_back(entry.path());
-  std::ranges::sort(samples);
-  QStringList sampleNames;
+  // the samples' HDRIs, every one under the samples folder as the old app's picker offered them; an image
+  // of none of them by its own name, after them
+  const std::vector<std::filesystem::path> samples =
+      sampleImagesIn(m_sampleImages.empty() ? std::filesystem::path() : m_sampleImages.parent_path());
+  auto* sampleBox = new QComboBox;
   for(const std::filesystem::path& sample : samples)
-    sampleNames << QString::fromStdWString(sample.stem().wstring());
-  m_controls.choice(
-      environment, tr("Samples"), tr("The HDR images that come with Figure Viewer, a place's light each"), sampleNames,
-      [now, samples] {
-        const auto found = std::ranges::find(samples, now().environment.image);
-        return now().environment.source == Source::Image && found != samples.end() ? int(found - samples.begin()) : -1;
-      },
-      [this, samples](int i) {
-        Surroundings surroundings       = m_session.document().stage.surroundings;
-        surroundings.environment.source = Source::Image;
-        surroundings.environment.image  = samples[size_t(i)];
-        m_session.setSurroundings(surroundings);  // drawn once it is read: the session calls back
-        m_controls.refresh();
-      });
-  if(samples.empty())
-    environment->setRowVisible(environment->rowCount() - 1, false);
+    sampleBox->addItem(QString::fromStdWString(sample.filename().wstring()), QString::fromStdWString(sample.wstring()));
+  sampleBox->setToolTip(tr("The HDR images that come with Figure Viewer, a place's light each"));
+  environment->addRow(tr("Samples"), sampleBox);
+  environment->labelForField(sampleBox)->setToolTip(sampleBox->toolTip());
+  const int samplesRow = environment->rowCount() - 1;
+  connect(sampleBox, &QComboBox::activated, this, [this, samples](int i) {
+    if(size_t(i) >= samples.size())
+      return;  // the image loaded, which isn't one of them
+    Surroundings surroundings       = m_session.document().stage.surroundings;
+    surroundings.environment.source = Source::Image;
+    surroundings.environment.image  = samples[size_t(i)];
+    m_session.setSurroundings(surroundings);  // drawn once it is read: the session calls back
+    m_controls.refresh();
+  });
+  m_controls.onRefresh([environment, samplesRow, sampleBox, samples, now] {
+    const QSignalBlocker         quiet(sampleBox);
+    const std::filesystem::path& image = now().environment.image;
+    const bool                   shown = now().environment.source == Source::Image && !image.empty();
+    const auto                   found = std::ranges::find(samples, image);
+    // the one past the samples is the image loaded that isn't one of them
+    while(sampleBox->count() > int(samples.size()))
+      sampleBox->removeItem(sampleBox->count() - 1);
+    if(shown && found == samples.end())
+      sampleBox->addItem(QString::fromStdWString(image.filename().wstring()), QString::fromStdWString(image.wstring()));
+    sampleBox->setCurrentIndex(!shown                 ? -1 :
+                               found != samples.end() ? int(found - samples.begin()) :
+                                                        int(samples.size()));
+    environment->setRowVisible(samplesRow, !samples.empty() || shown);
+  });
   m_controls.color(
       environment, tr("Colour"), tr("The plain environment's colour"), [now] { return now().environment.plainColor; },
       change([](Surroundings& s, glm::vec3 c) { s.environment.plainColor = c; }),
@@ -305,6 +317,8 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
   m_controls.color(
       sun, tr("Colour"), tr("The sun's colour"), [now] { return now().sun.color; },
       change([](Surroundings& s, glm::vec3 c) { s.sun.color = c; }), sunOn);
+  addTemperatureChoice(
+      m_controls, sun, [now] { return now().sun.color; }, change([](Surroundings& s, glm::vec3 c) { s.sun.color = c; }), sunOn);
   m_controls.slider(
       sun, tr("Size"),
       tr("How wide the light is, seen from the figure, which sets how soft its shadows are: the real sun is 0.53°, a "
@@ -380,6 +394,10 @@ LightPanel::LightPanel(session::Session& session, QWidget* parent)
     onlyWhileShown();
     m_controls.color(
         mix, tr("Tint"), tr("The colour this group's light is multiplied by"), [level] { return level().tint; },
+        change([group](Surroundings& s, glm::vec3 c) { s.mix[group].tint = c; }), [level] { return level().on; });
+    onlyWhileShown();
+    addTemperatureChoice(
+        m_controls, mix, [level] { return level().tint; },
         change([group](Surroundings& s, glm::vec3 c) { s.mix[group].tint = c; }), [level] { return level().on; });
     onlyWhileShown();
   }
@@ -696,13 +714,21 @@ CameraPanel::CameraPanel(session::Session& session, QWidget* parent)
 
 void CameraPanel::refresh() {
   const QSignalBlocker quiet(m_looks);
-  m_looks->clear();
-  m_looks->addItem(tr("Perspective (free view)"), 0u);
+  // listed again only when the cameras are others: every edit's tick is a document change
+  std::vector<std::pair<QString, uint32_t>> looks{{tr("Perspective (free view)"), 0u}};
   for(const doc::Prop& prop : m_session.document().scene->props)
     if(prop.camera)
-      m_looks->addItem(prop.camera->locked ? tr("%1 (locked)").arg(QString::fromStdString(prop.name)) :
-                                             QString::fromStdString(prop.name),
-                       prop.id);
+      looks.emplace_back(prop.camera->locked ? tr("%1 (locked)").arg(QString::fromStdString(prop.name)) :
+                                               QString::fromStdString(prop.name),
+                         prop.id);
+  bool same = m_looks->count() == int(looks.size());
+  for(int i = 0; same && i < m_looks->count(); ++i)
+    same = m_looks->itemText(i) == looks[size_t(i)].first && m_looks->itemData(i).toUInt() == looks[size_t(i)].second;
+  if(!same) {
+    m_looks->clear();
+    for(const auto& [text, id] : looks)
+      m_looks->addItem(text, id);
+  }
   m_looks->setCurrentIndex(std::max(m_looks->findData(m_session.viewCamera()), 0));
   m_controls.refresh();
 }

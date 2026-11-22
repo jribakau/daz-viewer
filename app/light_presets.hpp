@@ -22,11 +22,17 @@ struct LightPreset {
   QString            tip;    ///< what it shows
   scene::Environment environment;
   scene::Sun         sun;
+  /// One of the app's own: its HDRI is matched by its file's name, wherever it lies (a saved one's by its
+  /// path)
+  bool builtIn = false;
 
   /// `surroundings` lit as this preset lights them, on their own ground, through their own mix
   scene::Surroundings on(scene::Surroundings surroundings) const;
-  /// Whether `surroundings` are lit as this preset lights them, whatever their ground and mix
-  bool lights(const scene::Surroundings& surroundings) const { return on(surroundings) == surroundings; }
+  /// Whether `surroundings` are lit as this preset lights them, judged on what shows (the old app's
+  /// lookMatches): each number within a float's saving of it, and not what doesn't show (a sun's colour,
+  /// size and place when it is off, a background colour not in use, the turn of a plain colour or of
+  /// none), whatever their ground and mix
+  bool lights(const scene::Surroundings& surroundings) const;
 };
 
 /// The presets, in the order the Light tab shows them, by group: Outdoor, Studio, Checks. Those of an
@@ -36,6 +42,10 @@ std::vector<LightPreset> lightPresets(const std::filesystem::path& images);
 /// The samples' HDRIs (samples/hdri) where they are from `from` (the app's folder) or a folder above
 /// it, as they are from a build in the repository; empty when there are none
 std::filesystem::path findSampleImages(const std::filesystem::path& from);
+
+/// The HDR images (.hdr in any case; an OpenEXR isn't read yet) in `samples` and up to three folders
+/// below it, by path (the old app's discoverSamples): what the Light tab's Samples picker offers
+std::vector<std::filesystem::path> sampleImagesIn(const std::filesystem::path& samples);
 
 /// A set-up of the user's own, saved from the Light tab (the old app's saved light presets): its name and
 /// the environment and sun it puts on, an HDR image by its path

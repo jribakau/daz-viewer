@@ -19,8 +19,8 @@ namespace fv::app {
 
 /// A light's colour by its temperature, as the old app's swatches named them (color.ts LIGHTS)
 struct LightTemperature {
-  float       kelvin = 0.0f;
-  const char* name   = "";
+  float       kelvin = 0.0f;  ///< its temperature, kelvin
+  const char* name   = "";    ///< what the old app's swatch called it ("Halogen"), in English
 };
 /// The temperatures a light's colour is offered at, warmest first
 inline constexpr std::array<LightTemperature, 9> kLightTemperatures = {{{1900.0f, "Candle"},
@@ -35,6 +35,15 @@ inline constexpr std::array<LightTemperature, 9> kLightTemperatures = {{{1900.0f
 
 /// The temperature of kLightTemperatures `color` (linear) is, by its place there; -1 for a colour of none
 int temperatureOf(const glm::vec3& color);
+
+/// Adds a Temperature row to `form` (the old app's colour swatches of a light's temperature, under a
+/// colour): the one of kLightTemperatures the colour get() gives is, if any; choosing one sets that
+/// colour (`set`, linear)
+void addTemperatureChoice(Controls&                      controls,
+                          QFormLayout*                   form,
+                          std::function<glm::vec3()>     get,
+                          std::function<void(glm::vec3)> set,
+                          std::function<bool()>          enabled = {});
 
 /// `light` made a light of `type`: a point's and a spot's size the same sphere, a directional light's
 /// the old app's (its 5 cm radius read as a sun's: sharp) going to one and its 5 cm sphere coming back

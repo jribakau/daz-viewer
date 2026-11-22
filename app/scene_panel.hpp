@@ -14,6 +14,7 @@
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QMenu;
 class QPushButton;
 class QTreeWidgetItem;
@@ -42,7 +43,7 @@ public:
   /// Shows the document again: its version, its selection
   void refresh();
   /// Adds what is done to the props chosen to `menu` (the Edit menu): duplicate, group, ungroup, rename,
-  /// hide or show, remove, each with its key
+  /// hide or show, remove, and choosing every prop (Ctrl+A, from anywhere), each with its key
   void addToEditMenu(QMenu* menu);
   /// Fills `menu` with what can be added to the scene (the Add button's, the old app's)
   void fillAddMenu(QMenu* menu);
@@ -65,8 +66,13 @@ private:
   void rowEdited(QTreeWidgetItem* item, int column);
   /// The list's menu at `at` (the list's pixels)
   void showRowMenu(const QPoint& at);
-  /// Adds a model file (.gltf, .glb) chosen in a dialog
+  /// Adds the model files chosen in a dialog, several at once: a glTF (.gltf, .glb), a DAZ file of the
+  /// content library (.duf, .dsf) as the Library adds one
   void addModelFile();
+  /// Chooses every prop in the list (the old app's Select every prop)
+  void chooseAll();
+  /// Chooses prop `id` alone in the list
+  void chooseOnly(uint32_t id);
   /// Starts renaming the row of the prop selected
   void startRename();
   /// Removes the props chosen
@@ -103,6 +109,7 @@ private:
   QLabel*      m_summary   = nullptr;
   QComboBox*   m_allParent = nullptr;
   QPushButton* m_allShown  = nullptr;
+  QListWidget* m_members   = nullptr;  // each of them, a click choosing it alone
 };
 
 }  // namespace fv::app

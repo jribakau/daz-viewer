@@ -85,6 +85,7 @@ private:
   bool      m_gizmoDrag = false;
   glm::vec2 m_gizmoAt{0.0f};
   QTimer    m_gizmoSend;
+  QTimer    m_wheelEnd;  // the wheel's turns as one gesture, ended once it rests
 };
 
 }  // namespace fv::app

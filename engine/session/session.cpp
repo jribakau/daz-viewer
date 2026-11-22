@@ -159,8 +159,9 @@ bool drawnAlike(const doc::Scene& a, const doc::Scene& b) {
 }
 
 // Whether `b` goes on from `a` as a drag goes: the same props, standing in the same parents and shown as
-// they were, but placed elsewhere, a figure reshaped (another model of the same figure) or a material's
-// value moved. `a` drawn on the way to `b` shows the drag going.
+// they were, but placed elsewhere, a figure reshaped (another model of the same figure), a light's light
+// changed (its model made again of it) or a material's value moved. `a` drawn on the way to `b` shows
+// the drag going.
 bool onTheWay(const doc::Scene& a, const doc::Scene& b) {
   if(a.props.size() != b.props.size())
     return false;
@@ -168,7 +169,7 @@ bool onTheWay(const doc::Scene& a, const doc::Scene& b) {
     const doc::Prop &p = a.props[i], &q = b.props[i];
     if(p.id != q.id || p.parent != q.parent || p.shown != q.shown || p.settleHair != q.settleHair || p.hiddenItems != q.hiddenItems)
       return false;
-    if(p.model != q.model && !(p.figure && p.figure == q.figure))
+    if(p.model != q.model && !(p.figure && p.figure == q.figure) && !(p.light && q.light))
       return false;
   }
   return true;
@@ -345,7 +346,9 @@ void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
   pruneMaterialSources();
   m_file        = std::move(file);
   m_stageEdited = false;
-  m_viewCamera  = 0;  // the free view, unless the file looks through a camera of its own (adoptViewCamera)
+  // the view stays where it is (the file's), and looks through the camera the document does (documentChanged)
+  m_viewCamera      = 0;
+  m_viewCameraAhead = false;
   m_viewCameraSynced.reset();
   m_frameOnDraw  = !std::exchange(m_keepNextView, false);  // a scene file's view holds
   m_versionSince = Clock::now();
@@ -514,12 +517,14 @@ void Session::startDraw() {
       // the way, the newest after it, so a drag shows even while its versions come faster than they
       // draw; anything else (an undo, an open) goes in place of it
       std::shared_ptr<const doc::Scene> sent = version;
-      if(!mix.sameInScene(m_doc.stage.surroundings.mix) || solo != isolated()) {
-        // the light mix, or what is isolated, changed meanwhile: drawn again with it
+      if(solo != isolated()) {
+        // what is isolated changed meanwhile: drawn again with it
         m_drawing.reset();
         drawScene();
         return;
       }
+      // a light mix changed meanwhile (a slider dragged) is drawn after this, as a version edited since
+      // is: this shows on the way (m_sentMix says it was drawn with the mix before)
       if(version != m_doc.scene) {
         if(drawnAlike(*version, *m_doc.scene))
           sent = m_doc.scene;
@@ -769,6 +774,8 @@ void Session::openSceneFile(const std::filesystem::path& path) {
                                                                .fileId     = prop.id});
       const bool           read = prop.kind == io::SceneProp::Kind::Daz || prop.kind == io::SceneProp::Kind::Model;
       if(read && !prop.shown) {
+        if(prop.kind == io::SceneProp::Kind::Daz)
+          out.kindName = detail::dazKindName(prop.kindName, prop.asset, nullptr);  // by its place alone, not read
         unread[i] = std::make_shared<const Unread>(Unread{.prop = prop, .subdivision = file.subdivision, .fileName = name});
         continue;
       }
@@ -784,7 +791,8 @@ void Session::openSceneFile(const std::filesystem::path& path) {
                                          name, prop.name));
           continue;
         }
-        Read loaded = takeAsset(loadedAssets[nextAsset++], prop, name);
+        Read loaded  = takeAsset(loadedAssets[nextAsset++], prop, name);
+        out.kindName = detail::dazKindName(prop.kindName, prop.asset, loaded.figure.get());
         if(!loaded.problem.empty())
           problems.push_back(std::move(loaded.problem));
         if(!loaded.notice.empty())
@@ -827,11 +835,21 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       }
       for(std::string& notice : notices)
         m_notices.push_back({.about = Notice::About::Open, .text = std::move(notice)});
+      writeViewCamera();  // a gesture's move of the camera looked through, before the view goes elsewhere
       File opened{.path = path, .opened = path, .json = file.json};
+      for(const io::SceneProp& prop : file.props)
+        opened.ids.taken.insert(prop.id);
       takeSceneFile(file, opened);
       // a file that lists props is the document; one that lists none sets the stage alone (and what
       // the open stopped of the document goes on)
       if(file.props.empty()) {
+        // looking through a camera, its view is the free view's to go back to: the camera stays looked
+        // through, where it stands
+        if(file.view && m_viewCamera != 0) {
+          m_freeView = m_doc.stage.view;
+          m_viewCameraSynced.reset();
+          followViewCamera();
+        }
         stageEdited();
         drawScene();
         return;
@@ -859,15 +877,18 @@ void Session::openSceneFile(const std::filesystem::path& path) {
       // the view through the camera it looks through, which a save keeps; its free view to go back to
       const auto active = file.activeCamera.empty() ? byFileId.end() : byFileId.find(file.activeCamera);
       std::optional<scene::CameraView> free;
-      if(active != byFileId.end() && file.freeView) {
-        OrbitCamera upright;
-        upright.setView(*file.freeView);
-        free        = upright.view();
-        opened.view = free;  // the free view as the file gives it, which a save writes over
+      if(active != byFileId.end()) {
+        scene->viewCamera = active->second;
+        if(file.freeView) {
+          OrbitCamera upright;
+          upright.setView(*file.freeView);
+          free        = upright.view();
+          opened.view = free;  // the free view as the file gives it, which a save writes over
+        }
       }
       takeOpened(std::move(scene), std::move(opened));
-      if(active != byFileId.end())
-        adoptViewCamera(active->second, free.value_or(m_doc.stage.view));
+      if(free && m_viewCamera != 0)
+        m_freeView = *free;
     });
   });
 }
@@ -918,7 +939,7 @@ void Session::addDazAsset(const std::string& file, const std::string& kindName) 
         keepMaterialSource(id, model, figure, std::move(source));
       scene->props.push_back({.id       = id,
                               .kind     = doc::Prop::Kind::Daz,
-                              .kindName = kindName,
+                              .kindName = detail::dazKindName({}, file, figure.get(), kindName),
                               .name     = name,
                               .source   = std::filesystem::path(std::u8string(file.begin(), file.end())),
                               .model    = std::move(model),
@@ -960,6 +981,7 @@ bool Session::modified() const {
 }
 
 std::string Session::save(const std::filesystem::path& path) {
+  writeViewCamera();  // a gesture's move of the camera looked through, saved with it
   io::SceneSave save{.original        = m_file.json,
                      .stage           = m_doc.stage,
                      .wasLook         = m_file.look,
@@ -974,24 +996,20 @@ std::string Session::save(const std::filesystem::path& path) {
     environment.image               = m_environmentWanted.image;
     environment.source              = m_environmentWanted.source;
   }
-  // each prop by its id in the file; one no file has yet takes one of its own the others haven't
+  // each prop by its id in the file; one no file has yet takes one of its own no record has had
   const std::vector<doc::Prop>&   props = m_doc.scene->props;
-  std::set<std::string>           taken;
+  RecordIds                       ids   = m_file.ids;
   std::map<uint32_t, std::string> fileIds;
   for(const doc::Prop& prop : props)
     if(!prop.fileId.empty())
-      taken.insert(prop.fileId);
-  for(const doc::Prop& prop : props) {
-    std::string id = prop.fileId;
-    for(uint32_t n = prop.id; id.empty() || (prop.fileId.empty() && taken.contains(id)); ++n)
-      id = std::format("p:{}", n);
-    taken.insert(id);
-    fileIds[prop.id] = id;
-  }
+      ids.taken.insert(prop.fileId);
+  for(const doc::Prop& prop : props)
+    fileIds[prop.id] = ids.of(prop);
   for(const doc::Prop& prop : props) {
     const auto     parent = fileIds.find(prop.parent);
     io::SceneProp& saved  = save.props.emplace_back(
         io::SceneProp{.id        = fileIds[prop.id],
+                      .copyOf    = prop.copyOf,
                       .parent    = parent == fileIds.end() ? std::string() : parent->second,
                       .kind      = io::SceneProp::Kind(prop.kind),
                       .kindName  = prop.kindName,
@@ -1040,7 +1058,8 @@ std::string Session::save(const std::filesystem::path& path) {
                    .json         = *written,
                    .look         = save.stage.look,
                    .surroundings = save.stage.surroundings,
-                   .view         = save.stage.view};
+                   .view         = save.stage.view,
+                   .ids          = std::move(ids)};
   m_saved       = m_doc.scene;
   m_stageEdited = false;
   documentChanged();
@@ -1057,6 +1076,7 @@ void Session::setShown(uint32_t id, bool shown) {
 }
 
 void Session::setPlacement(uint32_t id, const scene::Transform& placement) {
+  writeViewCamera();  // the camera looked through, where the view took it, first
   const doc::Prop* prop = m_doc.scene->find(id);
   if(!prop || prop->placement == placement)
     return;
@@ -1363,6 +1383,7 @@ void Session::reshaped(uint32_t                                   id,
 }
 
 void Session::undo() {
+  writeViewCamera();  // a gesture's move of the camera looked through is the step undone
   if(std::shared_ptr<const doc::Scene> before = m_history.undo(m_doc.scene)) {
     ++m_jumps;
     setScene(std::move(before));
@@ -1371,6 +1392,7 @@ void Session::undo() {
 }
 
 void Session::redo() {
+  writeViewCamera();
   if(std::shared_ptr<const doc::Scene> after = m_history.redo(m_doc.scene)) {
     ++m_jumps;
     setScene(std::move(after));
@@ -1383,7 +1405,7 @@ void Session::orbit(float dx, float dy) {
     return;
   m_camera.orbit(dx, dy);
   viewMoved();
-  moveViewCamera(ViewMove::Drag);
+  moveViewCamera(ViewMove::Gesture);
 }
 
 void Session::pan(float dx, float dy) {
@@ -1391,7 +1413,7 @@ void Session::pan(float dx, float dy) {
     return;
   m_camera.pan(dx, dy, m_viewSize.x, m_viewSize.y, m_framing);
   viewMoved();
-  moveViewCamera(ViewMove::Drag);
+  moveViewCamera(ViewMove::Gesture);
 }
 
 void Session::dolly(float steps) {
@@ -1399,7 +1421,7 @@ void Session::dolly(float steps) {
     return;
   m_camera.dolly(steps);
   viewMoved();
-  moveViewCamera(ViewMove::Wheel);
+  moveViewCamera(ViewMove::Gesture);
 }
 
 void Session::setView(const scene::CameraView& view) {

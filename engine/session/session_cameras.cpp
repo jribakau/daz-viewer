@@ -5,8 +5,6 @@
 #include "engine/scene/color.hpp"
 #include "engine/session/session_props.hpp"
 
-#include <glm/gtc/matrix_transform.hpp>
-
 #include <algorithm>
 #include <format>
 
@@ -19,75 +17,56 @@ constexpr glm::vec4 kCameraMarker   = glm::vec4(0.85f, 0.88f, 0.92f, 0.9f);
 constexpr float     kLightOpacity   = 0.95f;
 constexpr glm::vec4 kSelectedMarker = glm::vec4(1.0f, 0.62f, 0.2f, 1.0f);
 // A camera's marker's shape when the view's is not known yet: a 35 mm still's
-constexpr float    kStillAspect = 1.5f;
-constexpr float    kByteMax     = 255.0f;
-constexpr int      kRedShift = 16, kGreenShift = 8;
-constexpr uint32_t kByte = 0xff;
-
-const glm::vec3 kUp(0.0f, 1.0f, 0.0f);
+constexpr float kStillAspect = 1.5f;
 
 // The view through a camera standing at `world`: from its eye down its -Z, at the point its target
-// distance ahead, through its lens
+// distance ahead, through its lens, leaning as it leans
 scene::CameraView cameraView(const glm::mat4& world, const doc::PropCamera& camera) {
-  const glm::vec3 eye(world[3]);
-  const glm::vec3 back(world[2]);
-  const glm::vec3 forward = glm::length(back) > 0.0f ? -glm::normalize(back) : glm::vec3(0.0f, 0.0f, -1.0f);
-  return {.eye = eye, .target = eye + forward * camera.targetDistance, .lens = camera.lens};
+  return scene::viewThrough(world, camera.targetDistance, camera.lens);
 }
 
-// A colour of 8-bit sRGB in 0xrrggbb as the picture has it, 0 to 1 a channel
-glm::vec3 encoded(uint32_t rgb) {
-  return glm::vec3(float((rgb >> kRedShift) & kByte), float((rgb >> kGreenShift) & kByte), float(rgb & kByte)) / kByteMax;
+// The camera prop `scene` looks through, if it has it; 0 for the free view
+uint32_t viewCameraOf(const doc::Scene& scene) {
+  const doc::Prop* prop = scene.viewCamera == 0 ? nullptr : scene.find(scene.viewCamera);
+  return prop && prop->camera ? prop->id : 0;
 }
 }  // namespace
 
 void Session::lookThrough(uint32_t id) {
   const doc::Prop* prop = id == 0 ? nullptr : m_doc.scene->find(id);
-  if(id == m_viewCamera || (id != 0 && (!prop || !prop->camera)))
+  if(id == viewCameraOf(*m_doc.scene) || (id != 0 && (!prop || !prop->camera)))
     return;
-  if(m_viewCamera == 0)
-    m_freeView = m_camera.view();  // where the free view is left, to come back to
-  m_viewCamera    = id;
-  m_lockedNoticed = false;
-  m_viewCameraSynced.reset();
-  if(id == 0) {
-    m_camera.setView(m_freeView);
-    viewMoved();
-  }
-  documentChanged();  // the view follows the camera (followViewCamera), and what shows it reads it again
-}
-
-void Session::adoptViewCamera(uint32_t id, const scene::CameraView& free) {
-  const doc::Prop* prop = m_doc.scene->find(id);
-  if(!prop || !prop->camera)
-    return;
-  // the view is the file's through it already, kept upright: it stays as it is until the camera moves
-  m_viewCamera       = id;
-  m_freeView         = free;
-  m_lockedNoticed    = false;
-  m_viewCameraSynced = *prop->camera;
-  m_viewCameraWorld  = doc::toWorld(*m_doc.scene, *prop);
-  documentChanged();
+  auto scene        = std::make_shared<doc::Scene>(*m_doc.scene);
+  scene->viewCamera = id;
+  // the view follows the camera (followViewCamera), and what shows it reads it again
+  edit(std::move(scene), prop ? std::format("Look through {}", prop->name) : std::string("Free view"));
 }
 
 void Session::followViewCamera() {
-  if(m_viewCamera == 0)
-    return;
-  const doc::Prop* prop = m_doc.scene->find(m_viewCamera);
-  if(!prop || !prop->camera) {
-    // gone (an undo, a removal): back to the free view
-    m_viewCamera = 0;
+  // another camera, or the free view (an undo, an open, a removal): where the free view is left, to come
+  // back to
+  if(const uint32_t wanted = viewCameraOf(*m_doc.scene); wanted != m_viewCamera) {
+    if(m_viewCamera == 0)
+      m_freeView = m_camera.view();
+    m_viewCamera      = wanted;
+    m_lockedNoticed   = false;
+    m_viewCameraAhead = false;
     m_viewCameraSynced.reset();
-    m_camera.setView(m_freeView);
-    viewMoved();
-    return;
+    if(wanted == 0) {
+      m_camera.setView(m_freeView);
+      viewMoved();
+      return;
+    }
   }
-  const glm::mat4 world = doc::toWorld(*m_doc.scene, *prop);
-  if(m_viewCameraSynced && *m_viewCameraSynced == *prop->camera && world == m_viewCameraWorld)
+  if(m_viewCamera == 0 || m_viewCameraAhead)
+    return;  // the free view; or the view ahead of its camera, which goes where it is once the gesture ends
+  const doc::Prop& prop  = *m_doc.scene->find(m_viewCamera);
+  const glm::mat4  world = doc::toWorld(*m_doc.scene, prop);
+  if(m_viewCameraSynced && *m_viewCameraSynced == *prop.camera && world == m_viewCameraWorld)
     return;
-  m_viewCameraSynced = *prop->camera;
+  m_viewCameraSynced = *prop.camera;
   m_viewCameraWorld  = world;
-  m_camera.setView(cameraView(world, *prop->camera));
+  m_camera.setView(cameraView(world, *prop.camera));
   viewMoved();
 }
 
@@ -103,15 +82,31 @@ bool Session::viewLocked() {
 }
 
 void Session::moveViewCamera(ViewMove move) {
+  if(m_viewCamera == 0)
+    return;
+  // a gesture's moves go into the document once it ends, so a drag's many moves make one version, not
+  // one each that every panel reads again
+  m_viewCameraAhead = true;
+  if(move == ViewMove::Jump)
+    writeViewCamera();
+}
+
+void Session::endViewGesture() {
+  writeViewCamera();
+  ++m_viewGesture;
+}
+
+void Session::writeViewCamera() {
+  if(!std::exchange(m_viewCameraAhead, false))
+    return;
   const doc::Prop* prop = m_viewCamera == 0 ? nullptr : m_doc.scene->find(m_viewCamera);
   if(!prop || !prop->camera)
     return;
-  // where the view is, upright, in what it stands in; its target as far ahead as the view's
+  // where the view is, leaning as it leans, in what it stands in; its target as far ahead as the view's
   const scene::CameraView view     = m_camera.view();
   const doc::Prop*        parent   = prop->parent == doc::kNoParent ? nullptr : m_doc.scene->find(prop->parent);
   const glm::mat4         toParent = parent ? doc::toWorld(*m_doc.scene, *parent) : glm::mat4(1.0f);
-  const glm::mat4         world    = glm::inverse(glm::lookAt(view.eye, view.target, kUp));
-  const glm::mat4         local    = glm::inverse(toParent) * world;
+  const glm::mat4         local    = glm::inverse(toParent) * scene::cameraToWorld(view);
   doc::Prop               moved    = *prop;
   moved.placement.translation      = glm::vec3(local[3]);
   glm::mat3 turn(local);
@@ -127,12 +122,8 @@ void Session::moveViewCamera(ViewMove move) {
   // the view is where the camera is now: it doesn't follow it back
   m_viewCameraSynced = *moved.camera;
   m_viewCameraWorld  = doc::toWorld(*version, *version->find(moved.id));
-  // a drag is one step, the wheel's turns within the merge window one, anything else one of its own
-  const std::string kind = move == ViewMove::Drag  ? std::format("view {} {}", moved.id, m_viewGesture) :
-                           move == ViewMove::Wheel ? std::format("view {} wheel", moved.id) :
-                                                     std::string();
-  edit(std::move(version), std::format("Move {}", moved.name), kind,
-       move == ViewMove::Drag ? doc::History::Merge::Gesture : doc::History::Merge::Window);
+  edit(std::move(version), std::format("Move {}", moved.name), std::format("view {} {}", moved.id, m_viewGesture),
+       doc::History::Merge::Gesture);
 }
 
 bool Session::setViewCameraLens(const scene::Lens& lens) {
@@ -178,7 +169,7 @@ void Session::updateMarkers() {
                                     light.type == scene::Light::Type::Directional ? Kind::DirectionalLight :
                                                                                     Kind::PointLight;
         marker.cone               = light.outerCone;
-        marker.color              = glm::vec4(encoded(scene::srgbFromLinear(light.color)), kLightOpacity);
+        marker.color              = glm::vec4(scene::srgbChannels(scene::srgbFromLinear(light.color)), kLightOpacity);
       }
       if(prop.id == m_selected)
         marker.color = kSelectedMarker;

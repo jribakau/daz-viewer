@@ -3,6 +3,7 @@
 #include "engine/session/session.hpp"
 
 #include "engine/core/cancel.hpp"
+#include "engine/daz/editable.hpp"
 #include "engine/io/gltf_import.hpp"
 #include "engine/session/session_props.hpp"
 
@@ -28,11 +29,33 @@ constexpr glm::vec3 kNewLightAbove     = glm::vec3(0.0f, 1.5f, 0.0f);
 constexpr float     kNewLightTowardEye = 1.0f;
 // A light aimed this near straight up or down takes -Z for its up, as the old renderer's prop.aim did
 constexpr float kNearlyVertical = 0.999f;
+// A placement's angles as typed stay where its turn moved less than this (1 - |dot| of the two turns'
+// quaternions): a float's rounding, not a turn
+constexpr float kSameTurn = 1e-6f;
 // What a scene file names what it adds
 constexpr char kCameraKind[] = "camera";
 constexpr char kLightKind[]  = "light";
 constexpr char kGroupKind[]  = "group";
 constexpr char kModelKind[]  = "model";
+// A record id a save gives a prop no file had: "p:" and a number, as the old app's
+constexpr char kRecordIdFormat[] = "p:{}";
+// What a DAZ prop may be treated as, as a scene file names its kind (the old renderer's DAZ PropKinds),
+// and the library folders that say which (classifyDaz's), lower case, with the prefix a Genesis
+// figure's root bone has ("Genesis9", "Genesis8Female")
+constexpr std::string_view kCharacter = "character", kCreature = "creature", kVehicle = "vehicle", kSet = "set", kProp = "prop";
+constexpr std::string_view kDazKinds[]      = {kCharacter, kCreature, kVehicle, kSet, kProp};
+constexpr std::string_view kPeopleFolder    = "people";
+constexpr std::string_view kAnimalsFolder   = "animals";
+constexpr std::string_view kVehiclesFolder  = "vehicles";
+constexpr std::string_view kSetFolders[]    = {"environments", "scenes"};
+constexpr std::string_view kGenesisRootBone = "genesis";
+
+std::string lowerCase(std::string_view text) {
+  std::string out(text);
+  for(char& c : out)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
+  return out;
+}
 
 const glm::vec3 kUp(0.0f, 1.0f, 0.0f);
 
@@ -106,7 +129,7 @@ void moveInto(const doc::Scene& scene, doc::Prop& prop, uint32_t parent) {
   const glm::mat4  world  = doc::toWorld(scene, prop);
   scene::Transform placed = transformOf(glm::inverse(worldOf(scene, parent)) * world);
   // a placement's angles as typed, where they still say its turn
-  if(std::abs(glm::dot(placed.rotation, prop.placement.rotation)) >= 1.0f - 1e-6f && prop.parent == parent)
+  if(std::abs(glm::dot(placed.rotation, prop.placement.rotation)) >= 1.0f - kSameTurn && prop.parent == parent)
     placed.eulerDeg = prop.placement.eulerDeg;
   prop.placement = placed;
   prop.parent    = parent;
@@ -151,6 +174,24 @@ bool isolatedIn(const doc::Scene& scene, const doc::Prop& prop, const std::vecto
   return std::ranges::any_of(isolated, [&](uint32_t id) { return doc::standsIn(scene, prop.id, id); });
 }
 
+std::string dazKindName(const std::string& kindName, const std::string& asset, const daz::EditableFigure* figure, const std::string& hint) {
+  if(std::ranges::contains(kDazKinds, std::string_view(kindName)))
+    return kindName;
+  // its library path's first folder
+  const std::string path = lowerCase(asset);
+  const size_t      from = path.find_first_not_of("/\\");
+  const std::string top = from == std::string::npos ? std::string() : path.substr(from, path.find_first_of("/\\", from) - from);
+  if(top == kPeopleFolder || (figure && lowerCase(figure->rootBone()).starts_with(kGenesisRootBone)))
+    return std::string(kCharacter);
+  if(top == kAnimalsFolder)
+    return std::string(kCreature);
+  if(top == kVehiclesFolder)
+    return std::string(kVehicle);
+  if(std::ranges::contains(kSetFolders, std::string_view(top)))
+    return std::string(kSet);
+  return std::string(std::ranges::contains(kDazKinds, std::string_view(hint)) ? std::string_view(hint) : kProp);
+}
+
 std::map<uint32_t, scene::Bounds> boundsByProp(const scene::RenderScene& scene) {
   std::map<uint32_t, scene::Bounds> out;
   // each vertex set once for each place it stands (RenderScene::bounds')
@@ -177,23 +218,38 @@ void Session::editSelecting(std::shared_ptr<const doc::Scene> next, std::string 
     select(selecting, std::nullopt);
 }
 
+std::string Session::RecordIds::of(const doc::Prop& prop) {
+  if(!prop.fileId.empty())
+    return prop.fileId;
+  if(const auto had = given.find(prop.id); had != given.end())
+    return had->second;
+  std::string id;
+  for(uint32_t n = prop.id; id.empty() || taken.contains(id); ++n)
+    id = std::format(kRecordIdFormat, n);
+  taken.insert(id);
+  given.emplace(prop.id, id);
+  return id;
+}
+
 void Session::newDocument() {
+  writeViewCamera();
+  // what was being read stops (an undo reads a hidden prop again once it shows), and nothing is isolated
   leaveDocumentLoads();
-  m_unread.clear();
   m_reading.clear();
-  // the stage at its defaults: the look, the light, and the view's lens; the empty stage framed once drawn
-  m_doc.stage.look = {};
-  takeSurroundings({});
-  scene::CameraView view = m_camera.view();
-  view.lens              = {};
-  m_camera.setView(view);
-  m_keepNextView = false;
-  m_viewCamera   = 0;
-  takeOpened(std::make_shared<const doc::Scene>(), {});
-  viewMoved();
-  m_display.setStage(m_doc.stage);
-  if(m_stageListener)
-    m_stageListener();
+  m_isolated.clear();
+  m_keepNextView = false;  // what is added next is framed, as on an empty stage
+  const bool had = !m_doc.scene->props.empty();
+  if(had) {
+    // the camera looked through goes with the rest: back to the free view
+    auto cleared = std::make_shared<doc::Scene>();
+    edit(std::move(cleared), "Clear the scene");
+  }
+  // a document of no file: a save asks where, and what was saved isn't this
+  m_file        = {};
+  m_saved       = m_doc.scene;
+  m_stageEdited = false;
+  drawScene();  // nothing isolated: the empty scene, or what an undo brings back, drawn whole
+  documentChanged();
 }
 
 void Session::addModel(const std::filesystem::path& path) {
@@ -277,6 +333,7 @@ uint32_t Session::addLight(scene::Light::Type type) {
 }
 
 uint32_t Session::addGroup(std::vector<uint32_t> members) {
+  writeViewCamera();  // the camera looked through, where the view took it, first
   const doc::Scene&           before = *m_doc.scene;
   const std::vector<uint32_t> roots  = outermost(before, members);
   // at their bottom middle, else where the view looks
@@ -302,6 +359,7 @@ uint32_t Session::addGroup(std::vector<uint32_t> members) {
 }
 
 void Session::ungroup(uint32_t id) {
+  writeViewCamera();
   const doc::Scene& before = *m_doc.scene;
   const doc::Prop*  group  = before.find(id);
   if(!group || group->kind != doc::Prop::Kind::Group)
@@ -319,6 +377,7 @@ void Session::ungroup(uint32_t id) {
 }
 
 void Session::removeProps(std::vector<uint32_t> ids) {
+  writeViewCamera();
   const doc::Scene&  before = *m_doc.scene;
   std::set<uint32_t> going;
   for(const uint32_t id : ids)
@@ -326,21 +385,15 @@ void Session::removeProps(std::vector<uint32_t> ids) {
       going.insert(id);
   if(going.empty())
     return;
-  if(going.contains(m_viewCamera))
-    lookThrough(0);
-  // what stood in one that goes stays where it is in the world, in the nearest of its parents left
+  // what stood in one that goes stays where it is in the world, in the world (the old app's removeProp);
+  // the camera looked through going, the free view, in the same step
   auto scene = std::make_shared<doc::Scene>(before);
-  for(doc::Prop& prop : scene->props) {
-    if(going.contains(prop.id) || !going.contains(prop.parent))
-      continue;
-    uint32_t parent = prop.parent;
-    for(size_t depth = 0; parent != doc::kNoParent && going.contains(parent) && depth <= before.props.size(); ++depth) {
-      const doc::Prop* up = before.find(parent);
-      parent              = up ? up->parent : doc::kNoParent;
-    }
-    moveInto(*scene, prop, parent);
-  }
+  for(doc::Prop& prop : scene->props)
+    if(!going.contains(prop.id) && going.contains(prop.parent))
+      moveInto(*scene, prop, doc::kNoParent);
   std::erase_if(scene->props, [&](const doc::Prop& prop) { return going.contains(prop.id); });
+  if(going.contains(scene->viewCamera))
+    scene->viewCamera = 0;
   edit(std::move(scene), std::format("Remove {}", namesOf(before, std::vector<uint32_t>(going.begin(), going.end()))));
 }
 
@@ -351,14 +404,19 @@ std::vector<uint32_t> Session::duplicateProps(std::vector<uint32_t> ids) {
     return {};
   auto                  scene = std::make_shared<doc::Scene>(before);
   std::vector<uint32_t> copies;
+  std::set<uint32_t>    copied;  // each once, through a loop of parents a file may hold too
   // a copy of `from` in `parent`, then of what stands in it in the copy: its model, what reshapes it and
   // what its materials are made from shared, a hidden one read once it is shown as the original would be
   const auto copy = [&](const auto& self, const doc::Prop& from, uint32_t parent) -> uint32_t {
+    copied.insert(from.id);
     doc::Prop made = from;
     made.id        = m_nextPropId++;
     made.parent    = parent;
     made.name      = uniqueName(*scene, from.name);
-    made.fileId.clear();  // a record of its own in the file
+    // a record of its own in the file, made from its original's, as the original's file had it
+    const auto given = m_file.ids.given.find(from.id);
+    made.copyOf = !from.fileId.empty() ? from.fileId : given != m_file.ids.given.end() ? given->second : from.copyOf;
+    made.fileId.clear();
     if(const auto sources = m_materialSources.find(from.id); sources != m_materialSources.end())
       m_materialSources[made.id] = sources->second;
     if(const auto unread = m_unread.find(from.id); unread != m_unread.end())
@@ -369,7 +427,7 @@ std::vector<uint32_t> Session::duplicateProps(std::vector<uint32_t> ids) {
     const uint32_t id = made.id;
     scene->props.push_back(std::move(made));
     for(const doc::Prop& child : before.props)
-      if(child.parent == from.id)
+      if(child.parent == from.id && !copied.contains(child.id))
         self(self, child, id);
     return id;
   };
@@ -393,11 +451,13 @@ void Session::renameProp(uint32_t id, std::string name) {
 }
 
 void Session::setParent(std::vector<uint32_t> ids, uint32_t parent) {
+  writeViewCamera();
   const doc::Scene& before = *m_doc.scene;
   if(parent != doc::kNoParent && !before.find(parent))
     return;
+  // what stands in another of them goes with it, not out of it
   std::vector<uint32_t> moving;
-  for(const uint32_t id : ids) {
+  for(const uint32_t id : outermost(before, ids)) {
     const doc::Prop* prop = before.find(id);
     // not into itself, nor into what stands in it: a loop
     if(prop && prop->parent != parent && !(parent != doc::kNoParent && doc::standsIn(before, parent, id)))
@@ -445,6 +505,7 @@ void Session::setKindName(uint32_t id, std::string kindName) {
 }
 
 void Session::aimAt(uint32_t id, uint32_t target) {
+  writeViewCamera();
   const doc::Scene& scene = *m_doc.scene;
   const doc::Prop*  prop  = scene.find(id);
   const doc::Prop*  at    = scene.find(target);
@@ -476,6 +537,7 @@ void Session::setLight(uint32_t id, const doc::PropLight& light) {
 }
 
 void Session::setCamera(uint32_t id, const doc::PropCamera& camera) {
+  writeViewCamera();  // its move with the view first, or this would take it back
   const doc::Prop* prop = m_doc.scene->find(id);
   if(!prop || !prop->camera || *prop->camera == camera)
     return;
@@ -498,6 +560,23 @@ std::optional<scene::Bounds> Session::propBounds(uint32_t id) const {
   return bounds.empty() ? std::nullopt : std::optional(bounds);
 }
 
+std::set<uint32_t> Session::propsDrawn() const {
+  // each prop's parent by id, once, so each drawn prop's way up is a lookup a step
+  const doc::Scene&            scene = *m_doc.scene;
+  std::map<uint32_t, uint32_t> parentOf;
+  for(const doc::Prop& prop : scene.props)
+    parentOf.emplace(prop.id, prop.parent);
+  std::set<uint32_t> drawn;
+  for(const auto& [id, bounds] : m_propBounds) {
+    uint32_t at = id;
+    // up to one counted already, or the world; a loop of parents ends the walk
+    for(size_t depth = 0;
+        at != doc::kNoParent && depth <= scene.props.size() && parentOf.contains(at) && drawn.insert(at).second; ++depth)
+      at = parentOf[at];
+  }
+  return drawn;
+}
+
 void Session::setIsolated(std::vector<uint32_t> ids) {
   std::erase_if(ids, [this](uint32_t id) { return !hasProp(id); });
   if(ids == m_isolated)
@@ -516,8 +595,15 @@ std::vector<uint32_t> Session::isolated() const {
   return left;
 }
 
-void Session::frameProp(uint32_t id) {
-  const std::optional<scene::Bounds> bounds = propBounds(id);
+void Session::frameProps(const std::vector<uint32_t>& ids) {
+  std::optional<scene::Bounds> bounds;
+  for(const uint32_t id : ids)
+    if(const std::optional<scene::Bounds> drawn = propBounds(id)) {
+      if(!bounds)
+        bounds = scene::Bounds{};
+      bounds->add(drawn->min);
+      bounds->add(drawn->max);
+    }
   if(!bounds || !(m_viewSize.x > 0.0f && m_viewSize.y > 0.0f))
     return;
   // from where the view looks, near enough that it fills the picture as a fit of the scene would

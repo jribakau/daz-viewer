@@ -55,7 +55,7 @@ library's files (a Morphs folder's index, what an item's vertices are fitted by)
 cache folder (`daz/disk_cache.*`; `%LOCALAPPDATA%/Figure Viewer/Figure Viewer/cache/daz`), checked against the files'
 sizes and times: bump `kIndexCacheVersion` (`daz/morph.cpp`) or `kBindingCacheVersion` (`daz/editable.cpp`) whenever
 the same files would be indexed or fitted otherwise. A scene file's view
-through its active camera prop is its view, kept upright.
+through its active camera prop is its view, leaning as the camera leans (`scene::CameraView::rollDeg`, `scene::viewThrough`).
 Tests that read the real library run only when `FV_DAZ_LIBRARY` names it.
 File › Save Image (`app/image_saver.*`) saves the picture shown, cropped to the frame guide: `Viewport::capture` copies it in the
 next frame's commands and hands it back once the frame timeline passes it (`render/readback.*`), the saver's thread encodes
@@ -232,24 +232,39 @@ show them in a smoke run and log what they say.
 A camera prop carries its lens, its orbit (`targetDistance`) and its lock (`doc::PropCamera`), a light prop its light and its
 light-mix group (`doc::PropLight`, its model made of it: `session/session_props.*`'s `lightModel`), read and written over a
 scene file's records field by field as the old app wrote them (`io/scene_props.*`; what this app doesn't read, a light's
-linking, a camera's flash, kept). `Session::lookThrough` (`session/session_cameras.cpp`) has the view look through one:
-the view's moves then move it, a drag one undo step (`endViewGesture`, the viewport's release), unless it is locked (the
-moves refused, said once); its lens is the Camera tab's; the document changing it (an undo, a parent moved) moves the
-view after it, and a turntable's frames go through `showView`, which moves no camera. A scene file's `view.active` is
-looked through as it opens and saved back, its free view kept apart. Cameras and lights show as the old renderer's line
+linking, a camera's flash, kept). The camera the view looks through is the document's (`doc::Scene::viewCamera`):
+`Session::lookThrough` (`session/session_cameras.cpp`) is an undo step ("Look through Wide", "Free view", the old app's),
+and the view follows the version it is (`followViewCamera`, the free view kept where it was left). The view's moves then
+move it, leaning as it leans (`scene::cameraToWorld`), unless it is locked (the moves refused, said once): a drag or the
+wheel's turns until they rest (the viewport's release, its `m_wheelEnd`) move the view alone and are written once it
+ends (`endViewGesture`, `writeViewCamera`: one version, one undo step), and anything that reads or edits the camera
+first (an undo, a save, its lens, a lock) writes them first. The document changing it (an undo, a parent moved) moves
+the view after it, and a turntable's frames go through `showView`, which moves no camera. A scene file's `view.active`
+is looked through as it opens and saved back, its free view kept apart; a file that only sets the stage, opened through
+a camera, is the free view to go back to. Cameras and lights show as the old renderer's line
 helpers (`scene/markers.*`: a frustum, a star, a cone, an arrow, a size held on the screen), drawn by the gizmo pass after
 the capture's copy (`GizmoPass::setMarkers`, a dispatch over each marker's pixels); a click within 14 px of one's anchor
 picks its prop on the CPU before the GPU's pick (View › Camera and light markers). What has no model counts in
 `drawnAlike` only through what stands in it, so a camera moved draws no new scene. The Scene tab (`app/scene_panel.*`,
-its list `app/prop_tree.*`) adds, copies (sharing the model and what reshapes it), removes, groups, renames, re-parents by
-drag (each where it stands in the world: `Session::setParent`), aims, isolates (`Session::setIsolated`: drawn alone, not
-an edit nor saved) and treats props as another DAZ kind; the Light tab's
-Lights section and the Scene tab's Light share `app/light_fields.*`. The light mix (`scene::LightMix`, in
+its list `app/prop_tree.*`) adds (several model files at once, a .duf of the content library as the Library does),
+copies (sharing the model and what reshapes it; a loop of parents copied once), removes (what stood in one into the
+world, as the old app's removeProp), groups, renames, re-parents by drag (each where it stands in the world, what stands
+in another of them going with it: `Session::setParent`), aims, isolates (`Session::setIsolated`: drawn alone, not an
+edit nor saved), lists the props chosen (a click chooses one alone) and treats props as another DAZ kind; a DAZ prop a
+file names no DAZ kind of (a version 2 file's "figure"), or one added, is taken as the old renderer's classifyDaz took
+it (`detail::dazKindName`: its library folder, a Genesis rig; the Library's reading making a prop more exact). A save
+gives a prop no file had a record id none of the file's records has had (`Session::RecordIds`, kept with the file), so it
+never lands on a removed prop's record, and a copy's record starts from a copy of its original's (`doc::Prop::copyOf`,
+`io::SceneProp::copyOf`), so a copy of one not read yet keeps its wardrobe, dials and what else its file had. The Light
+tab's Lights section and the Scene tab's Light share `app/light_fields.*`. The light mix (`scene::LightMix`, in
 `Surroundings`, a file's `lighting.mix`) scales the sky and the sun in the renderer's path frame (an image's tint in
 `envColor`), and the lamps by group and the glow as the session flattens (`detail::mixLights`, `mixGlow`: a change of
-those draws the scene again). The user's light presets are kept in the settings (`light/presets`, `SavedLightPreset`).
-File › New (`Session::newDocument`) empties the document and puts the stage at its defaults. `--cameras` adds a camera and
-a light in a smoke run, looks through and orbits the camera, locks it, mixes the light and undoes it all.
+those draws the scene again, a drag's steps drawn on the way as a light's are, `onTheWay`). A preset lights the scene
+judged on what shows, within a float's saving (`LightPreset::lights`, the old app's lookMatches); the user's are kept in
+the settings (`light/presets`, `SavedLightPreset`). File › New (`Session::newDocument`) takes every prop out, an undo
+step, the stage as it was, the document of no file. View › Frame (F) frames the props chosen, else the scene (Shift+F),
+Numpad 5 is the free view, Ctrl+A chooses every prop. `--cameras` adds a camera and a light in a smoke run, looks
+through and orbits the camera, locks it, mixes the light and undoes it all.
 
 ## Conventions for `engine/` and `app/`
 

@@ -1,5 +1,6 @@
-// Cameras through the session: looking through one, the view's moves moving it (one step a drag), a
-// locked one holding still, its lens the Camera tab's, a scene file's active camera, and the markers
+// Cameras through the session: looking through one (an undo step), the view's moves moving it (one step
+// a drag, written once it ends), a locked one holding still, one that leans looked through leaning, its
+// lens the Camera tab's, a scene file's active camera, and the markers
 #include "engine/session/session.hpp"
 
 #include "engine/scene/gizmo.hpp"
@@ -129,22 +130,55 @@ TEST(SessionCameras, ASceneFileLooksThroughItsActiveCameraAndASaveKeepsItAndTheF
   EXPECT_FLOAT_EQ(shot.session.document().stage.view.lens.focalLengthMm, 50.0f);
   shot.session.lookThrough(shot.wide);
   EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, glm::vec3(0, 1, 4)), 0.0f, 1e-5f);
-  EXPECT_FALSE(shot.session.history().canUndo());  // looking through isn't an edit
+  EXPECT_EQ(shot.session.history().undoLabel(), "Look through Wide");  // each an undo step, as the old app's
+}
+
+TEST(SessionCameras, LookingThroughAnotherIsAnUndoStepAndAChangeToSave) {
+  Shot shot;
+  EXPECT_FALSE(shot.session.modified());
+  shot.session.lookThrough(0);
+  EXPECT_EQ(shot.session.history().undoLabel(), "Free view");
+  EXPECT_TRUE(shot.session.modified());
+  EXPECT_EQ(shot.session.document().scene->viewCamera, 0u);
+  // undone: through the camera again, where it stands; redone: the free view where it was left
+  shot.session.undo();
+  EXPECT_EQ(shot.session.viewCamera(), shot.wide);
+  EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, glm::vec3(0, 1, 4)), 0.0f, 1e-5f);
+  EXPECT_FALSE(shot.session.modified());
+  shot.session.redo();
+  EXPECT_EQ(shot.session.viewCamera(), 0u);
+  EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, glm::vec3(3, 2, 3)), 0.0f, 1e-4f);
+  // the file says so once saved
+  const std::filesystem::path path = folder() / "free.fvscene";
+  ASSERT_EQ(shot.session.save(path), "");
+  std::ifstream in(path, std::ios::binary);
+  EXPECT_TRUE(Json::parse(in)["view"]["active"].is_null());
 }
 
 TEST(SessionCameras, TheViewsMovesMoveTheCameraLookedThroughADragOneStep) {
   Shot           shot;
-  const uint32_t wide = shot.wide;
+  const uint32_t wide  = shot.wide;
+  const auto     edits = shot.session.document().scene;
   shot.session.orbit(30.0f, 0.0f);
   shot.session.orbit(30.0f, 10.0f);
+  // the view moves; the document waits for the drag to end
+  EXPECT_GT(glm::distance(shot.session.document().stage.view.eye, glm::vec3(0, 1, 4)), 0.5f);
+  EXPECT_EQ(shot.session.document().scene, edits);
+  EXPECT_FALSE(shot.session.history().canUndo());
+  shot.session.endViewGesture();
   const glm::vec3 moved = shot.at(wide);
   EXPECT_GT(glm::distance(moved, glm::vec3(0, 1, 4)), 0.5f);
   EXPECT_NEAR(glm::distance(moved, shot.session.document().stage.view.eye), 0.0f, 1e-4f);
   // still looking at what the view orbits, as far ahead
   EXPECT_NEAR(shot.prop(wide).camera->targetDistance, 4.0f, 1e-4f);
   EXPECT_EQ(shot.session.history().undoLabel(), "Move Wide");
-  shot.session.endViewGesture();
   shot.session.orbit(30.0f, 0.0f);  // another drag: another step
+  shot.session.endViewGesture();
+  // the wheel's turns until it rests: one more
+  shot.session.dolly(1.0f);
+  shot.session.dolly(1.0f);
+  shot.session.endViewGesture();
+  shot.session.undo();
   shot.session.undo();
   EXPECT_NEAR(glm::distance(shot.at(wide), moved), 0.0f, 1e-4f);
   shot.session.undo();  // the first drag, whole
@@ -156,7 +190,78 @@ TEST(SessionCameras, TheViewsMovesMoveTheCameraLookedThroughADragOneStep) {
   // the free view moves on its own
   shot.session.lookThrough(0);
   shot.session.orbit(30.0f, 0.0f);
+  shot.session.endViewGesture();
+  EXPECT_EQ(shot.session.history().undoLabel(), "Free view");
+}
+
+TEST(SessionCameras, AMoveNotYetWrittenGoesBeforeAnEditOfTheCameraAnUndoOrASave) {
+  Shot shot;
+  shot.session.orbit(30.0f, 0.0f);  // the drag goes on
+  fv::doc::PropCamera camera = *shot.prop(shot.wide).camera;
+  camera.locked              = true;
+  shot.session.setCamera(shot.wide, camera);
+  EXPECT_EQ(shot.session.history().undoLabel(), "Lock Wide");
+  const glm::vec3 moved = shot.at(shot.wide);
+  EXPECT_GT(glm::distance(moved, glm::vec3(0, 1, 4)), 0.5f);  // its move kept under the lock
+  shot.session.undo();
+  EXPECT_EQ(shot.session.history().undoLabel(), "Move Wide");
+  shot.session.undo();
   EXPECT_FALSE(shot.session.history().canUndo());
+  // an undo in the middle of a drag undoes the drag so far
+  shot.session.orbit(30.0f, 0.0f);
+  shot.session.undo();
+  EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, glm::vec3(0, 1, 4)), 0.0f, 1e-4f);
+  EXPECT_EQ(shot.session.history().redoLabel(), "Move Wide");
+  // and a save writes where it went
+  shot.session.orbit(30.0f, 0.0f);
+  ASSERT_EQ(shot.session.save(folder() / "moved.fvscene"), "");
+  EXPECT_NEAR(glm::distance(shot.at(shot.wide), shot.session.document().stage.view.eye), 0.0f, 1e-4f);
+}
+
+TEST(SessionCameras, ACameraThatLeansIsLookedThroughLeaningAndKeepsItsLeanAsTheViewMoves) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  // a Dutch angle: 15 degrees about its own Z
+  session.open(writeText("dutch.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "camera", "name": "Dutch", "parent": null, "visible": true,
+     "transform": {"t": [0, 1, 4], "r": [0, 0, 0.1305262, 0.9914449], "s": [1, 1, 1]}, "camera": {"targetDistance": 4}}],
+  "view": {"active": "p:1", "free": {"position": [3, 2, 3], "target": [0, 1, 0], "up": [0, 1, 0]}}})"));
+  ASSERT_TRUE(ui.runNext());
+  const uint32_t dutch = session.viewCamera();
+  ASSERT_NE(dutch, 0u);
+  EXPECT_NEAR(session.document().stage.view.rollDeg, 15.0f, 1e-3f);
+  const auto leanOf = [&] {
+    const fv::doc::Scene& scene = *session.document().scene;
+    return fv::scene::viewThrough(fv::doc::toWorld(scene, *scene.find(dutch)), 1.0f, {}).rollDeg;
+  };
+  session.orbit(40.0f, 10.0f);
+  session.endViewGesture();
+  EXPECT_NEAR(session.document().stage.view.rollDeg, 15.0f, 1e-3f);
+  EXPECT_NEAR(leanOf(), 15.0f, 1e-2f);  // written back leaning
+  // the free view stands upright
+  session.lookThrough(0);
+  EXPECT_FLOAT_EQ(session.document().stage.view.rollDeg, 0.0f);
+}
+
+TEST(SessionCameras, AFileThatOnlySetsTheStageOpenedThroughACameraIsTheFreeViewToGoBackTo) {
+  Shot            shot;
+  const glm::vec3 eye = shot.session.document().stage.view.eye;
+  shot.session.open(writeText("light.fvscene", R"({"version": 3, "lighting": {"envIntensity": 2},
+  "view": {"free": {"position": [-5, 1, 0], "target": [0, 1, 0], "up": [0, 1, 0]}}})"));
+  // the shot's draw on its way, then the file read
+  while(shot.ui.runNext(500ms)) {
+  }
+  // still through the camera, which didn't move, the view with it
+  EXPECT_EQ(shot.session.viewCamera(), shot.wide);
+  EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, eye), 0.0f, 1e-5f);
+  EXPECT_NEAR(glm::distance(shot.at(shot.wide), glm::vec3(0, 1, 4)), 0.0f, 1e-6f);
+  EXPECT_FALSE(shot.session.history().canUndo());
+  EXPECT_FLOAT_EQ(shot.session.document().stage.surroundings.environment.intensity, 2.0f);
+  // and the file's view is where the free view is
+  shot.session.lookThrough(0);
+  EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, glm::vec3(-5, 1, 0)), 0.0f, 1e-4f);
 }
 
 TEST(SessionCameras, ALockedCameraHoldsTheViewStillAndSaysSoOnce) {
@@ -202,6 +307,11 @@ TEST(SessionCameras, RemovingTheCameraLookedThroughGoesBackToTheFreeView) {
   shot.session.removeProps({shot.wide});
   EXPECT_EQ(shot.session.viewCamera(), 0u);
   EXPECT_NEAR(glm::distance(shot.session.document().stage.view.eye, glm::vec3(3, 2, 3)), 0.0f, 1e-4f);
+  // one step: undone, it is back and looked through
+  EXPECT_EQ(shot.session.history().undoLabel(), "Remove Wide");
+  shot.session.undo();
+  EXPECT_EQ(shot.session.viewCamera(), shot.wide);
+  EXPECT_FALSE(shot.session.history().canUndo());
 }
 
 TEST(SessionCameras, TheCamerasAndLightsAreMarkersAndAClickNearOnePicksItsProp) {
@@ -231,14 +341,18 @@ TEST(SessionCameras, TheCamerasAndLightsAreMarkersAndAClickNearOnePicksItsProp) 
 
 TEST(SessionCameras, AViewsDragThroughACameraKeepsUpWithThePointer) {
   Shot          shot;
-  constexpr int kMoves = 500;
-  const auto    start  = std::chrono::steady_clock::now();
+  int           changes = 0;  // what the panels would read again
+  constexpr int kMoves  = 500;
+  shot.session.setDocumentListener([&] { ++changes; });
+  const auto start = std::chrono::steady_clock::now();
   for(int move = 0; move < kMoves; ++move)
     shot.session.orbit(1.0f, 0.5f);
+  shot.session.endViewGesture();
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / kMoves;
-  std::printf("[ measure ] a move of the view through a camera (a version of the document, one step) in %.3f ms\n", ms);
+  std::printf("[ measure ] a move of the view through a camera, its drag written once it ends, in %.4f ms\n", ms);
+  EXPECT_EQ(changes, 1);  // the drag's end, not each move
   EXPECT_EQ(shot.session.history().undoLabel(), "Move Wide");
   shot.session.undo();
   EXPECT_FALSE(shot.session.history().canUndo());  // the whole drag, one step
-  EXPECT_LT(ms, 1.0);
+  EXPECT_LT(ms, 0.1);
 }

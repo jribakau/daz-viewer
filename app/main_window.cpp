@@ -32,6 +32,7 @@
 #include <QMessageBox>
 #include <QLabel>
 #include <QMenuBar>
+#include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
 
@@ -81,10 +82,13 @@ constexpr int   kTimingPollMs = 100;
 constexpr char kSmokeValueStep[] = "Roughness";
 constexpr int  kLibraryWidth     = 560;   // px, the Library's before it is ever resized: four cards across
 constexpr int  kNoticeMs         = 6000;  // how long a notice (what a shape preset did) stays in the status bar
-// --cameras: how far it drags the view, pixels (a fifth of a turn), and the steps it undoes after: the
-// lock, the move, the light and the camera
-constexpr float kCameraSmokeOrbit = 240.0f;
-constexpr int   kCameraSmokeSteps = 4;
+// --cameras: how far it drags the view, pixels (a fifth of a turn); the light mix it sets, the lamps a
+// stop up and the sky a warm tint; and the steps it undoes after: the free view, the lock, the move, the
+// look through, the light and the camera
+constexpr float     kCameraSmokeOrbit = 240.0f;
+constexpr float     kCameraSmokeStops = 1.0f;
+constexpr glm::vec3 kCameraSmokeTint  = glm::vec3(1.0f, 0.8f, 0.6f);
+constexpr int       kCameraSmokeSteps = 6;
 
 // The frame guide's aspect as last chosen (View › Frame guide); none until one is
 float savedFrameAspect() {
@@ -279,7 +283,9 @@ void MainWindow::buildMenus() {
   buildEditMenu(menuBar()->addMenu(tr("&Edit")));
 
   QMenu* view = menuBar()->addMenu(tr("&View"));
-  view->addAction(tr("&Frame the scene"), QKeySequence(Qt::Key_F), this, [this] { m_session->frameScene(); });
+  // the selection, else everything (the old app's F); everything (Shift+F)
+  view->addAction(tr("&Frame the selection, or everything"), QKeySequence(Qt::Key_F), this, [this] { frameChosen(); });
+  view->addAction(tr("Frame &all"), QKeySequence(Qt::SHIFT | Qt::Key_F), this, [this] { m_session->frameScene(); });
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
   m_overlays->addToMenu(view);
   addCameraActions(view, *m_session, [this](const QString& said) { statusBar()->showMessage(said, kNoticeMs); });
@@ -305,9 +311,26 @@ void MainWindow::buildEditMenu(QMenu* menu) {
   m_scenePanel->addToEditMenu(menu);
 }
 
+void MainWindow::frameChosen() {
+  const std::vector<uint32_t> chosen = m_scenePanel->chosen();
+  if(chosen.empty())
+    m_session->frameScene();
+  else
+    m_session->frameProps(chosen);
+}
+
 void MainWindow::newDocument() {
-  if(!settleChanges())
-    return;
+  // everything out of the scene, an undo step: asked first, as the old app asked
+  if(!m_unattended && !m_session->document().scene->props.empty()) {
+    const QString unsaved = m_session->modified() ? tr(" It has changes that weren't saved.") : QString();
+    QMessageBox   ask(QMessageBox::Warning, tr("New scene"), tr("Remove everything from the scene?%1").arg(unsaved),
+                      QMessageBox::Cancel, this);
+    QPushButton*  clear = ask.addButton(tr("Clear"), QMessageBox::AcceptRole);
+    ask.setDefaultButton(clear);
+    ask.exec();
+    if(ask.clickedButton() != clear)
+      return;
+  }
   m_session->newDocument();
   updateStatus();
 }
@@ -570,10 +593,13 @@ void MainWindow::camerasWhenDrawn() {
         *camera = m_session->addCamera();
         m_session->addLight(scene::Light::Type::Spot);
         LOGI("Cameras: %s\n", history.undoLabel().c_str());
-        // looking through it, the view's drag moves it
+        // looking through it, the view's drag moves it once it ends
         m_session->lookThrough(*camera);
+        LOGI("Cameras: %s\n", history.undoLabel().c_str());
         const glm::vec3 before = where();
         m_session->orbit(kCameraSmokeOrbit, 0.0f);
+        if(where() != before)
+          LOGE("Cameras: the camera looked through moved before the drag ended\n");
         m_session->endViewGesture();
         const float moved = glm::distance(where(), before);
         if(moved > 0.0f)
@@ -582,8 +608,8 @@ void MainWindow::camerasWhenDrawn() {
           LOGE("Cameras: the camera looked through didn't move with the view\n");
         // the light mix: the lamps a stop up, the sky tinted
         scene::Surroundings mixed     = m_session->document().stage.surroundings;
-        mixed.mix[Group::Lamps].stops = 1.0f;
-        mixed.mix[Group::Sky].tint    = glm::vec3(1.0f, 0.8f, 0.6f);
+        mixed.mix[Group::Lamps].stops = kCameraSmokeStops;
+        mixed.mix[Group::Sky].tint    = kCameraSmokeTint;
         m_session->setSurroundings(mixed);
         break;
       }
@@ -594,6 +620,7 @@ void MainWindow::camerasWhenDrawn() {
         m_session->setCamera(*camera, locked);
         const glm::vec3 before = where();
         m_session->orbit(kCameraSmokeOrbit, 0.0f);
+        m_session->endViewGesture();
         if(where() != before)
           LOGE("Cameras: the locked camera moved with the view\n");
         else
@@ -603,7 +630,7 @@ void MainWindow::camerasWhenDrawn() {
       }
       case 2: {
         m_session->setSurroundings({});
-        // the lock, the move, the light and the camera taken back
+        // the free view, the lock, the move, the look through, the light and the camera taken back
         for(int i = 0; i < kCameraSmokeSteps && history.canUndo(); ++i) {
           LOGI("Cameras: undo %s\n", history.undoLabel().c_str());
           m_session->undo();

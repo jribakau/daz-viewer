@@ -3,6 +3,7 @@
 #include "engine/session/session.hpp"
 
 #include "engine/io/scene_file.hpp"
+#include "engine/session/session_props.hpp"
 
 #include <gtest/gtest.h>
 #include <json.hpp>  // nlohmann's, from nvpro_core2's third_party
@@ -224,7 +225,8 @@ TEST(SessionProps, ACopySharesItsModelAndAGroupsHoldsCopiesOfWhatStandsInIt) {
   ASSERT_EQ(scene.props.size(), 5u);
   const fv::doc::Prop& rig2 = *scene.find(copies[0]);
   EXPECT_EQ(rig2.name, "Rig 2");
-  EXPECT_TRUE(rig2.fileId.empty());  // a record of its own in the file
+  EXPECT_TRUE(rig2.fileId.empty());  // a record of its own in the file, made from its original's
+  EXPECT_EQ(rig2.copyOf, "p:1");
   const fv::doc::Prop& tri2 = scene.props.back();
   EXPECT_EQ(tri2.name, "Tri 2");
   EXPECT_EQ(tri2.parent, rig2.id);
@@ -401,7 +403,7 @@ TEST(SessionProps, AnIsolatedPropAndWhatStandsInItAreDrawnAloneUntilItGoes) {
   EXPECT_EQ(display.scenes.back().scene->lights.size(), 1u);
 }
 
-TEST(SessionProps, ANewDocumentIsEmptyItsStageAtItsDefaults) {
+TEST(SessionProps, ANewDocumentTakesThePropsOutAnUndoBringsThemBackAndTheStageStays) {
   FakeDisplay display;
   UiQueue     ui;
   Session     session(display, ui.poster());
@@ -413,16 +415,240 @@ TEST(SessionProps, ANewDocumentIsEmptyItsStageAtItsDefaults) {
   fv::scene::Lens lens;
   lens.focalLengthMm = 85.0f;
   session.setLens(lens);
+  fv::scene::Surroundings surroundings = session.document().stage.surroundings;
+  surroundings.environment.intensity   = 2.0f;
+  surroundings.mix.levels[0].stops     = 1.0f;
+  session.setSurroundings(surroundings);
+  session.setIsolated({idOf(session, "Lamp")});
+  drawNext(display, ui);
+  const auto before = session.document().scene;
 
   session.newDocument();
   EXPECT_TRUE(session.document().scene->props.empty());
-  EXPECT_FALSE(session.history().canUndo());
+  EXPECT_EQ(session.history().undoLabel(), "Clear the scene");
   EXPECT_FALSE(session.modified());
-  EXPECT_TRUE(session.scenePath().empty());
-  EXPECT_EQ(session.document().stage.look, fv::scene::Look{});
-  EXPECT_EQ(session.document().stage.surroundings, fv::scene::Surroundings{});
-  EXPECT_EQ(session.document().stage.view.lens, fv::scene::Lens{});
-  // the empty stage drawn, and framed
+  EXPECT_TRUE(session.scenePath().empty());  // a save asks where
+  EXPECT_TRUE(session.isolated().empty());
+  // the look, the light and the lens as they were
+  EXPECT_EQ(session.document().stage.look, look);
+  EXPECT_EQ(session.document().stage.surroundings, surroundings);
+  EXPECT_FLOAT_EQ(session.document().stage.view.lens.focalLengthMm, 85.0f);
   drawNext(display, ui);
-  EXPECT_NEAR(session.document().stage.view.target.y, 0.9f, 1e-5f);
+  EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 0u);
+
+  session.undo();
+  EXPECT_EQ(session.document().scene, before);
+  EXPECT_TRUE(session.modified());  // not saved anywhere yet
+  EXPECT_TRUE(session.scenePath().empty());
+  drawNext(display, ui);
+  EXPECT_EQ(display.scenes.back().scene->placedTriangleCount(), 1u);  // nothing isolated
+}
+
+TEST(SessionProps, ACopyOfAPropNotReadYetIsSavedOverACopyOfItsRecord) {
+  FakeDisplay       display;
+  UiQueue           ui;
+  Session           session(display, ui.poster());
+  const std::string triangle = writeTriangle().generic_string();
+  // hidden, so not read: what the app doesn't read of its record (its materials, its nodes, a field of
+  // another app) is the record's alone
+  const std::filesystem::path path = writeText("hidden.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "model", "name": "Tri", "parent": null, "visible": false,
+     "transform": {"t": [0, 0, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]},
+     "source": {"path": ")" + triangle + R"(", "rel": null, "format": "gltf"},
+     "model": {"materials": {"0": {"edits": {"roughness": 0.25}}}}, "nodes": {"0": {"visible": false}}, "custom": 7}]})");
+  session.open(path);
+  ASSERT_TRUE(ui.runNext());
+  const uint32_t tri = idOf(session, "Tri");
+  ASSERT_FALSE(session.document().scene->find(tri)->model);
+  const std::vector<uint32_t> copies = session.duplicateProps({tri});
+  ASSERT_EQ(copies.size(), 1u);
+  fv::scene::Transform moved;
+  moved.translation = {2, 0, 0};
+  session.setPlacement(copies[0], moved);
+  ASSERT_EQ(session.save(path), "");
+
+  std::ifstream in(path, std::ios::binary);
+  const Json    file = Json::parse(in);
+  ASSERT_EQ(file["props"].size(), 2u);
+  const Json& copy = file["props"][1];
+  EXPECT_NE(copy["id"], "p:1");
+  EXPECT_EQ(copy["name"], "Tri 2");
+  EXPECT_EQ(copy["visible"], false);
+  EXPECT_EQ(copy["transform"]["t"], Json::parse("[2, 0, 0]"));
+  EXPECT_EQ(copy["source"], file["props"][0]["source"]);
+  EXPECT_EQ(copy["model"], file["props"][0]["model"]);
+  EXPECT_EQ(copy["nodes"], file["props"][0]["nodes"]);
+  EXPECT_EQ(copy["custom"], 7);
+  // read back: the copy is a prop of its own, from the same file
+  const fv::io::SceneFile again = fv::io::readSceneFile(path);
+  ASSERT_TRUE(again.ok()) << again.error;
+  ASSERT_EQ(again.props.size(), 2u);
+  EXPECT_EQ(again.props[1].file, again.props[0].file);
+  EXPECT_EQ(again.props[1].materials, again.props[0].materials);
+}
+
+TEST(SessionProps, ANewPropIsNeverSavedOverTheRecordOfOneRemovedAndKeepsItsRecordId) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setViewSize(1200.0f, 800.0f);
+  // ids with a gap, as an old app's file has after removals: p:1, p:2, p:3, p:7 (props 1 to 4 here)
+  const std::string triangle = writeTriangle().generic_string();
+  const std::filesystem::path path = writeText("gap.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "group", "name": "A", "parent": null, "visible": true, "transform": {}},
+    {"id": "p:2", "kind": "group", "name": "B", "parent": null, "visible": true, "transform": {}},
+    {"id": "p:3", "kind": "group", "name": "C", "parent": null, "visible": true, "transform": {}},
+    {"id": "p:7", "kind": "model", "name": "Gone", "parent": null, "visible": false, "transform": {},
+     "source": {"path": ")" + triangle + R"(", "rel": null, "format": "gltf"}}]})");
+  session.open(path);
+  ASSERT_TRUE(ui.runNext());
+  session.removeProps({idOf(session, "Gone")});
+  session.addCamera();  // props 5, 6 and 7
+  session.addCamera();
+  const uint32_t third = session.addCamera();
+  ASSERT_EQ(third, 7u);
+  ASSERT_EQ(session.save(path), "");
+  const auto records = [&] {
+    std::ifstream in(path, std::ios::binary);
+    return Json::parse(in)["props"];
+  };
+  Json saved = records();
+  ASSERT_EQ(saved.size(), 6u);
+  EXPECT_NE(saved[5]["id"], "p:7");
+  EXPECT_FALSE(saved[5].contains("source"));  // a camera's record, not the removed model's
+  // saved again, each keeps its id; and a copy of a new one is made from the record it was given
+  const std::vector<std::string> ids = {saved[3]["id"].get<std::string>(), saved[4]["id"].get<std::string>(),
+                                        saved[5]["id"].get<std::string>()};
+  session.duplicateProps({third});
+  EXPECT_EQ(session.document().scene->props.back().copyOf, ids[2]);
+  ASSERT_EQ(session.save(path), "");
+  saved = records();
+  ASSERT_EQ(saved.size(), 7u);
+  for(size_t i = 0; i < ids.size(); ++i)
+    EXPECT_EQ(saved[3 + i]["id"], ids[i]);
+  size_t ofCopysId = 0;
+  for(size_t i = 0; i < saved.size(); ++i)
+    ofCopysId += saved[i]["id"] == saved[6]["id"] ? 1 : 0;
+  EXPECT_EQ(ofCopysId, 1u);
+}
+
+TEST(SessionProps, ACopyThroughALoopOfParentsEnds) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  // A stands in B and B in A: a file may hold it, and it is drawn and listed all the same
+  session.open(writeText("loop.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "group", "name": "A", "parent": "p:2", "visible": true, "transform": {}},
+    {"id": "p:2", "kind": "group", "name": "B", "parent": "p:1", "visible": true, "transform": {}}]})"));
+  ASSERT_TRUE(ui.runNext());
+  const std::vector<uint32_t> copies = session.duplicateProps({idOf(session, "A")});
+  ASSERT_EQ(copies.size(), 1u);
+  EXPECT_EQ(session.document().scene->props.size(), 4u);  // A's copy, and B's in it, each once
+  EXPECT_EQ(session.document().scene->props.back().parent, copies[0]);
+}
+
+TEST(SessionProps, WhatStandsInAnotherOfThePropsMovedGoesWithIt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t rig = idOf(session, "Rig"), tri = idOf(session, "Tri"), lamp = idOf(session, "Lamp");
+  session.setParent({rig, tri}, lamp);
+  EXPECT_EQ(session.history().undoLabel(), "Put Rig in Lamp");
+  EXPECT_EQ(session.document().scene->find(rig)->parent, lamp);
+  EXPECT_EQ(session.document().scene->find(tri)->parent, rig);  // still in its group
+  EXPECT_NEAR(glm::distance(worldPlace(session, tri), glm::vec3(1, 0, 2)), 0.0f, 1e-5f);
+}
+
+TEST(SessionProps, WhatStoodInAPropRemovedStandsInTheWorldAsTheOldAppHadIt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.open(writeText("nested.fvscene", R"({"version": 3, "props": [
+    {"id": "p:1", "kind": "group", "name": "A", "parent": null, "visible": true, "transform": {"t": [1, 0, 0]}},
+    {"id": "p:2", "kind": "group", "name": "B", "parent": "p:1", "visible": true, "transform": {"t": [0, 1, 0]}},
+    {"id": "p:3", "kind": "light", "name": "Lamp", "parent": "p:2", "visible": true, "transform": {"t": [0, 0, 1]},
+     "light": {"type": "point"}}]})"));
+  ASSERT_TRUE(ui.runNext());
+  const uint32_t lamp = idOf(session, "Lamp");
+  session.removeProps({idOf(session, "B")});
+  EXPECT_EQ(session.document().scene->find(lamp)->parent, fv::doc::kNoParent);
+  EXPECT_NEAR(glm::distance(worldPlace(session, lamp), glm::vec3(1, 1, 1)), 0.0f, 1e-5f);
+}
+
+TEST(SessionProps, ALightMixOrALightDraggedWhileTheSceneIsFlattenedIsDrawnOnTheWay) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const uint32_t lamp       = idOf(session, "Lamp");
+  const auto     drawnLight = [&] { return display.scenes.back().scene->lights[0].light.intensity; };
+  using Group               = fv::scene::LightMix::Group;
+  // the mix moved twice while its first flatten is on its way: the first drawn, then the second
+  fv::scene::Surroundings surroundings  = session.document().stage.surroundings;
+  surroundings.mix[Group::Lamps2].stops = 1.0f;
+  session.setSurroundings(surroundings);
+  surroundings.mix[Group::Lamps2].stops = 2.0f;
+  session.setSurroundings(surroundings);
+  drawNext(display, ui);
+  EXPECT_FLOAT_EQ(drawnLight(), 12.0f);
+  drawNext(display, ui);
+  EXPECT_FLOAT_EQ(drawnLight(), 24.0f);
+  // a light's strength likewise
+  fv::doc::PropLight light = *session.document().scene->find(lamp)->light;
+  light.light.intensity    = 10.0f;
+  session.setLight(lamp, light);
+  light.light.intensity = 20.0f;
+  session.setLight(lamp, light);
+  drawNext(display, ui);
+  EXPECT_FLOAT_EQ(drawnLight(), 40.0f);
+  drawNext(display, ui);
+  EXPECT_FLOAT_EQ(drawnLight(), 80.0f);
+}
+
+TEST(SessionProps, ADazPropOfNoKindIsTakenAsTheOldRendererClassifiedIt) {
+  using fv::session::detail::dazKindName;
+  EXPECT_EQ(dazKindName("figure", "People/Genesis 9/Genesis 9.duf", nullptr), "character");
+  EXPECT_EQ(dazKindName("figure", "/Animals/Horse/Horse.duf", nullptr), "creature");
+  EXPECT_EQ(dazKindName("figure", "Vehicles/Car/Car.duf", nullptr), "vehicle");
+  EXPECT_EQ(dazKindName("figure", "Environments/Room/Room.duf", nullptr), "set");
+  EXPECT_EQ(dazKindName("figure", "Scenes/Night.duf", nullptr), "set");
+  EXPECT_EQ(dazKindName("figure", "Props/Chair.duf", nullptr), "prop");
+  EXPECT_EQ(dazKindName("", "Props/Chair.duf", nullptr, "set"), "set");  // the Library's reading of a prop
+  EXPECT_EQ(dazKindName("", "People/Genesis 9/Genesis 9.duf", nullptr, "prop"), "character");
+  // a kind a file names stands
+  EXPECT_EQ(dazKindName("prop", "People/Genesis 9/Genesis 9.duf", nullptr), "prop");
+  EXPECT_EQ(dazKindName("vehicle", "Props/Chair.duf", nullptr), "vehicle");
+}
+
+TEST(SessionProps, AVersion2FilesFigureFromARealLibraryIsTakenAsACharacter) {
+  char*  variable = nullptr;
+  size_t length   = 0;
+  if(_dupenv_s(&variable, &length, "FV_DAZ_LIBRARY") != 0 || !variable)
+    GTEST_SKIP() << "FV_DAZ_LIBRARY names no content folder";
+  const std::filesystem::path root(std::u8string(reinterpret_cast<const char8_t*>(variable)));
+  std::free(variable);
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  session.setContentLibrary({root});
+  // a version 2 file named every DAZ prop a figure
+  session.open(writeText("v2.fvscene", R"({"version": 2, "props": [
+    {"id": "p:1", "kind": "figure", "name": "Genesis 9", "parent": null, "visible": true, "transform": {},
+     "source": {"path": null, "rel": "People/Genesis 9/Genesis 9.duf", "format": "duf"}}]})"));
+  ASSERT_TRUE(ui.runNext(std::chrono::minutes(2)));
+  const fv::doc::Prop& figure = session.document().scene->props.at(0);
+  ASSERT_TRUE(figure.figure);
+  EXPECT_EQ(figure.kindName, "character");
+  // its rig says so wherever it lies
+  EXPECT_EQ(fv::session::detail::dazKindName("figure", "Elsewhere/G9.duf", figure.figure.get()), "character");
+}
+
+TEST(SessionProps, TheFramedAndAimedAtAreWhatDrawsAndWhatHoldsIt) {
+  FakeDisplay display;
+  UiQueue     ui;
+  Session     session(display, ui.poster());
+  openAndDraw(session, display, ui, writeRig());
+  const std::set<uint32_t> drawn = session.propsDrawn();
+  EXPECT_EQ(drawn, (std::set<uint32_t>{idOf(session, "Rig"), idOf(session, "Tri")}));
 }

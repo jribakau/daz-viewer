@@ -13,6 +13,9 @@ namespace {
 // How long a drag of the gizmo's pointer moves wait for the others of the same frame before the last
 // is sent, ms: a mouse reports far faster than a figure is reposed and drawn
 constexpr int kGizmoSendMs = 16;
+// How long the wheel rests before its turns are one gesture ended, ms: a notch's turns come tens of ms
+// apart, and a pause this long reads as done (the history's merge window, which its old moves took)
+constexpr int kWheelPauseMs = int(doc::History::kMergeWindow.count());
 }  // namespace
 
 ViewportWidget::ViewportWidget(render::Device& device, QWidget* parent)
@@ -30,6 +33,12 @@ ViewportWidget::ViewportWidget(render::Device& device, QWidget* parent)
   connect(&m_gizmoSend, &QTimer::timeout, this, [this] {
     if(m_session && m_gizmoDrag)
       m_session->dragGizmo(m_gizmoAt);
+  });
+  m_wheelEnd.setSingleShot(true);
+  m_wheelEnd.setInterval(kWheelPauseMs);
+  connect(&m_wheelEnd, &QTimer::timeout, this, [this] {
+    if(m_session)
+      m_session->endViewGesture();
   });
 }
 
@@ -91,7 +100,7 @@ void ViewportWidget::resizeEvent(QResizeEvent* event) {
 }
 
 // The camera's placeholder controls (session::OrbitCamera): left drag orbits, middle drag pans, the
-// wheel dollies, F frames the scene. A left click (ClickOrDrag) selects what is under it, or nothing;
+// wheel dollies (a pause ends its gesture), F frames (the View menu's). A left click (ClickOrDrag) selects what is under it, or nothing;
 // Esc selects nothing. A left press on a handle of the Pose tab's gizmo drags it instead, the handle
 // under the pointer lit.
 void ViewportWidget::mousePressEvent(QMouseEvent* event) {
@@ -173,8 +182,10 @@ void ViewportWidget::focusOutEvent(QFocusEvent* event) {
 
 void ViewportWidget::wheelEvent(QWheelEvent* event) {
   constexpr float kEighthsOfADegreePerNotch = 120.0f;  // Qt's angleDelta for one notch of a wheel
-  if(m_session)
+  if(m_session) {
     m_session->dolly(float(event->angleDelta().y()) / kEighthsOfADegreePerNotch);
+    m_wheelEnd.start();  // the turns until it pauses are one gesture: the camera looked through moves once
+  }
   event->accept();
 }
 
@@ -185,9 +196,8 @@ void ViewportWidget::leaveEvent(QEvent* event) {
 }
 
 void ViewportWidget::keyPressEvent(QKeyEvent* event) {
-  if(event->key() == Qt::Key_F && m_session)
-    m_session->frameScene();
-  else if(event->key() == Qt::Key_Escape && m_session)
+  // F and Shift+F are the View menu's (the selection, or everything), as its shortcuts come first
+  if(event->key() == Qt::Key_Escape && m_session)
     m_session->setSelected(0);
   else
     QWidget::keyPressEvent(event);

@@ -226,7 +226,7 @@ uint8_t groupOf(const Json* record) {
 }
 
 SceneProp::Camera cameraOf(const Json* record) {
-  SceneProp::Camera camera{.targetDistance = kDefaultCameraTarget};
+  SceneProp::Camera camera{.targetDistance = scene::kDefaultTargetDistance};
   if(!record || !record->is_object())
     return camera;
   if(const auto focalLength = numberOf(member(*record, kFocalLength)); focalLength && *focalLength > 0.0f)

@@ -17,6 +17,7 @@ namespace fv::scene {
 /// part of the scene: no ray meets one and a saved picture hasn't it, but a click near its anchor
 /// (markerAt) picks its prop. It keeps its size on the screen, however far it stands.
 struct Marker {
+  /// What its prop is, which says its shape: a frustum, a star, a cone, an arrow over a ring
   enum class Kind : uint8_t { Camera, PointLight, SpotLight, DirectionalLight };
 
   /// Its size in the world, as a share of its anchor's distance from the eye (the old renderer's)...

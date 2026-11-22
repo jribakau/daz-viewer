@@ -188,9 +188,10 @@ public:
   /// content library (setContentLibrary) as a scene file's DAZ props are, then a new version of the
   /// document's scene with it at the end. A scene that held nothing is framed once it is drawn; one that
   /// did keeps its view. If it can't be read, takeErrors says why and the scene stays as it was. The add
-  /// is an undo step, and the prop is saved as a scene file's DAZ prop of kind `kindName` ("character",
-  /// "set", "prop": io::SceneProp's), by its library path.
-  void addDazAsset(const std::string& file, const std::string& kindName = "prop");
+  /// is an undo step, and the prop is saved as a scene file's DAZ prop of the kind the old renderer took
+  /// it as by its place and its rig (detail::dazKindName: "character", "set", "prop"...), `kindName` (the
+  /// Library's reading of it) making a prop more exact, by its library path.
+  void addDazAsset(const std::string& file, const std::string& kindName = {});
 
   /// The scene file the document was opened from or last saved to; empty for one that has none (a
   /// glTF opened, nothing opened yet), which a save must be told where to put
@@ -419,9 +420,10 @@ public:
                                                                                          std::vector<std::string> keys) const;
 
   // ---- what is in the scene (session_props.cpp)
-  /// An empty document in place of this one, its stage at its defaults and the empty stage framed, the
-  /// free view looked through: what File › New starts from. Its history starts again; what the
-  /// document before was loading stops.
+  /// Takes every prop out of the document (the old app's File › New, "Clear the scene"): an undo step,
+  /// which brings them back. The stage (the look, the light, the lens) stays; the free view is looked
+  /// through, nothing is isolated, what was being read stops, and the document has no file any more, so
+  /// a save asks where.
   void newDocument();
   /// Adds the model file at `path` (.gltf, .glb) to the scene as a new prop at the origin, beside what is
   /// there: imported on the loader, then an undo step, selected. If it can't be read, takeErrors says why.
@@ -443,18 +445,20 @@ public:
   /// world: an undo step, the first of them selected
   void ungroup(uint32_t id);
   /// Removes the props `ids` from the scene: one undo step, which brings them back as they were. What
-  /// stood in one and isn't removed stays where it is in the world, in the nearest of its parents left.
-  /// The camera looked through going, the view goes back to the free view.
+  /// stood in one and isn't removed stays where it is in the world, standing in the world (the old
+  /// app's). The camera looked through going, the view goes back to the free view, in the same step.
   void removeProps(std::vector<uint32_t> ids);
   /// A copy of each of `ids` where it stands, named anew ("Lamp 2"): sharing its model and what reshapes
-  /// it, its edits and dials its own from then on; a group's holding a copy of what stands in it. One undo
-  /// step, the first copy selected.
+  /// it, its edits and dials its own from then on; a group's holding a copy of what stands in it (each
+  /// once, through a loop of parents too). Saved over a copy of its original's record (Prop::copyOf), so
+  /// a copy of one not read yet keeps what its file had. One undo step, the first copy selected.
   /// @return the copies' ids, in the order of `ids`
   std::vector<uint32_t> duplicateProps(std::vector<uint32_t> ids);
   /// Names prop `id` `name` (one of nothing but spaces isn't taken): an undo step
   void renameProp(uint32_t id, std::string name);
   /// Has `ids` stand in `parent` (doc::kNoParent: in the world), each where it stands in the world; one
-  /// that `parent` stands in (or is) stays where it stands: one undo step
+  /// that `parent` stands in (or is) stays where it stands, and one that stands in another of them goes
+  /// with it: one undo step
   void setParent(std::vector<uint32_t> ids, uint32_t parent);
   /// Shows or hides the props `ids`: one undo step
   void setShown(std::vector<uint32_t> ids, bool shown);
@@ -473,8 +477,14 @@ public:
   /// What prop `id` and what stands in it drew, in the world, as the scene was last sent to be drawn;
   /// none for what draws nothing
   std::optional<scene::Bounds> propBounds(uint32_t id) const;
+  /// The props that drew something, or hold one that did, as the scene was last sent to be drawn: those
+  /// propBounds has bounds of
+  std::set<uint32_t> propsDrawn() const;
   /// Frames what prop `id` and what stands in it draw, as F frames the scene
-  void frameProp(uint32_t id);
+  void frameProp(uint32_t id) { frameProps({id}); }
+  /// Frames what the props `ids` and what stands in them draw together (the old app's F with a
+  /// selection); nothing when they draw nothing
+  void frameProps(const std::vector<uint32_t>& ids);
   /// Draws only the props `ids` and what stands in them (the old app's Isolate), the rest kept but not
   /// drawn, nor their markers: not an edit, nor saved. None, or none of them left, draws every prop again.
   void setIsolated(std::vector<uint32_t> ids);
@@ -484,18 +494,20 @@ public:
   // ---- cameras (session_cameras.cpp)
   /// Looks through camera prop `id`, its lens the view's: from then on the view's moves move it, unless it
   /// is locked, when they don't move the view either. 0 goes back to the free view where it was left.
-  /// Not an edit, but saved (a scene file's `view.active`).
+  /// An undo step ("Look through Wide", "Free view": the old app's), saved (a scene file's `view.active`).
   void lookThrough(uint32_t id);
   /// The camera prop looked through; 0 for the free view
   uint32_t viewCamera() const { return m_viewCamera; }
-  /// A drag of the view has ended: the moves of the camera looked through after it are another undo step
-  void endViewGesture() { ++m_viewGesture; }
+  /// A drag of the view, or a turn of the wheel, has ended: the camera looked through goes where the view
+  /// went, one undo step. Until then it moves with the view alone, the document as it was.
+  void endViewGesture();
   /// Stands the view where `view` says, upright, without moving the camera looked through, locked or not:
   /// a turntable's frame, which is put back after
   void showView(const scene::CameraView& view);
   /// Whether the cameras and lights show over the picture as markers a click selects (the old app's
   /// line helpers); the camera looked through never does
   void setMarkersShown(bool shown);
+  /// Whether the markers show (setMarkersShown)
   bool markersShown() const { return m_markersShown; }
 
   const SceneInfo& sceneInfo() const { return m_info; }
@@ -507,6 +519,16 @@ public:
 private:
   struct Unread;  // a prop not read yet, and what reads it
 
+  /// The record ids a scene file's props go by (save): every one the file held as read and every one
+  /// given since, none given twice, and those given to props that had none
+  struct RecordIds {
+    std::set<std::string>           taken;
+    std::map<uint32_t, std::string> given;  // by prop id
+    /// Prop `prop`'s: its file's (doc::Prop::fileId), else the one it was given, else a new one
+    /// ("p:<n>", n from its id on) none has had (session_props.cpp)
+    std::string of(const doc::Prop& prop);
+  };
+
   /// The file the document is saved to, and what it held as it was read or last written
   struct File {
     std::filesystem::path                path;    // the scene file; empty for none
@@ -516,6 +538,7 @@ private:
     std::optional<scene::Look>         look;
     std::optional<scene::Surroundings> surroundings;
     std::optional<scene::CameraView>   view;
+    RecordIds                          ids;  // its records' ids, and those given since
   };
 
   void openModel(const std::filesystem::path& path);
@@ -649,18 +672,21 @@ private:
   /// The view moves while looking through a locked camera: said once a look through, and refused
   /// @return whether the move is refused (session_cameras.cpp)
   bool viewLocked();
-  /// The view has moved (a drag of `gesture`'s, the wheel's, or none: a step of its own): the camera looked
-  /// through, if any, goes where it is, an undo step
-  enum class ViewMove : uint8_t { Drag, Wheel, Jump };
+  /// How the view moved, which says when the camera looked through goes with it
+  enum class ViewMove : uint8_t {
+    Gesture,  ///< a drag or the wheel: once it ends (endViewGesture)
+    Jump,     ///< a standard view, a fit: at once, a step of its own
+  };
+  /// The view has moved: the camera looked through, if any, goes where it is as `move` says, an undo step
   void moveViewCamera(ViewMove move);
+  /// The camera looked through goes where the view went since its last move was written: an undo step
+  void writeViewCamera();
   /// The lens of the camera looked through set to `lens`: an undo step
   /// @return false when the free view is looked through
   bool setViewCameraLens(const scene::Lens& lens);
-  /// The camera looked through has moved or changed in the document (an undo, an edit, its parent
-  /// moved): the view goes with it; gone, back to the free view
+  /// The camera the document looks through (doc::Scene::viewCamera) is another (an undo, an open), or
+  /// has moved or changed (an edit, its parent moved): the view goes with it; gone, back to the free view
   void followViewCamera();
-  /// Looks through camera `id` of the document just opened, the view the file's (`free` its free view)
-  void adoptViewCamera(uint32_t id, const scene::CameraView& free);
   /// The markers of the document's cameras and lights, sent to the display when they changed
   void updateMarkers();
   /// The marker a click at `at` (the view's 0 to 1) picks, its prop; none
@@ -686,16 +712,18 @@ private:
   scene::Environment       m_environmentWanted;  // the environment last asked for, which an image drawn late answers to
   SceneInfo                m_info;
   std::vector<std::string> m_errors;  // failed opens not yet taken
-  // the cameras (session_cameras.cpp): the camera prop looked through (0: the free view), where the free
-  // view was left, the camera as the view last followed it (its world and its own), the view's drags
-  // begun, whether a locked camera's refusal was said this look through, and the markers
+  // the cameras (session_cameras.cpp): the camera prop the view follows (the document's, 0: the free
+  // view), where the free view was left, the camera as the view last followed it (its world and its own),
+  // the view's drags begun, whether the view has moved through it since it was last written, whether a
+  // locked camera's refusal was said this look through, and the markers
   uint32_t                              m_viewCamera = 0;
   scene::CameraView                     m_freeView;
   glm::mat4                             m_viewCameraWorld{1.0f};
   std::optional<doc::PropCamera>        m_viewCameraSynced;
-  uint64_t                              m_viewGesture   = 0;
-  bool                                  m_lockedNoticed = false;
-  bool                                  m_markersShown  = true;
+  uint64_t                              m_viewGesture     = 0;
+  bool                                  m_viewCameraAhead = false;  // the view moved through it, not yet written
+  bool                                  m_lockedNoticed   = false;
+  bool                                  m_markersShown    = true;
   std::vector<scene::Marker>            m_markersSent;
   std::map<uint32_t, scene::Bounds>     m_propBounds;           // what each prop drew, as the scene was last sent
   scene::LightMix                       m_sentMix;              // what the scene last sent was flattened with

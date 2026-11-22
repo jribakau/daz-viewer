@@ -89,7 +89,7 @@ public:
   void setPoseWhenDrawn(std::string bone, std::string kind, std::string axis, float value);
   /// Adds the DAZ content library's file at library path `file` to the scene, as the Library's Add to
   /// scene does (session::Session::addDazAsset), saved as a scene file's prop of kind `kindName`
-  void addDazAsset(const QString& file, const QString& kindName = "prop");
+  void addDazAsset(const QString& file, const QString& kindName = {});
   /// Shows the Library, an unattended run's too (which hides it), so it indexes the content library
   void showLibrary();
   /// Once the scene opened is drawn, and the run's dial and pose after it, puts the DAZ material preset at
@@ -114,8 +114,10 @@ private:
   void buildFrameMenu(QMenu* menu);
   void buildEditMenu(QMenu* menu);
   void openDialog();
-  /// File › New: an empty document, once changes not saved are settled
+  /// File › New: every prop out of the scene (an undo step), once the user says so where it has some
   void newDocument();
+  /// View › Frame (F): the props chosen in the Scene tab, else the selected one, else the scene
+  void frameChosen();
   /// Saves the document to its scene file, or asks where when it has none
   /// @return whether it was saved
   bool save();

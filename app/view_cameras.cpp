@@ -57,6 +57,10 @@ void addCameraActions(QMenu* view, session::Session& session, std::function<void
     const auto at = std::ranges::find(cameras, session.viewCamera(), &doc::Prop::id);
     session.lookThrough(at == cameras.end() ? cameras.front()->id : at + 1 == cameras.end() ? 0 : (*(at + 1))->id);
   });
+  QAction* free = view->addAction(QObject::tr("Back to the &free view"), QKeySequence(Qt::KeypadModifier | Qt::Key_5),
+                                  view, [&session] { session.lookThrough(0); });
+  // never disabled: a menu shown in the free view would leave its key dead once a camera is looked through
+  free->setToolTip(QObject::tr("Leave the camera looked through for the free view, where it was left (Numpad 5)"));
   view->addAction(QObject::tr("&Camera from view"), view, [&session] { session.addCamera(); })
       ->setToolTip(QObject::tr("A camera where the view is now, to come back to it or render from it"));
   QAction* locked = view->addAction(QObject::tr("Loc&ked"));

@@ -25,7 +25,7 @@ std::vector<shaderio::GizmoLineGpu> gizmoLinesGpu(const scene::Gizmo& gizmo, con
 /// A marker's lines, as markerRunsGpu lays them out: a dispatch's, over its own pixels
 struct MarkerRun {
   uint32_t   first = 0;  ///< its first line
-  uint32_t   count = 0;
+  uint32_t   count = 0;  ///< how many lines it has
   glm::uvec2 origin{0};  ///< its first pixel
   glm::uvec2 end{0};     ///< the pixel past its last
 };

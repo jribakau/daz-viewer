@@ -43,22 +43,21 @@ struct Unworn {
 /// A camera prop's: its lens, how far ahead of it down its -Z the point the view orbits is, and whether
 /// looking through it holds it still (a scene file's `camera`)
 struct PropCamera {
-  /// How far ahead the point a camera orbits is when nothing says, metres: a figure across a room
-  static constexpr float kDefaultTargetDistance = 3.0f;
-  /// The nearest it may be, metres (the old renderer's): nearer, the orbit has no room to turn in
+  /// The nearest its target may be, metres (the old renderer's): nearer, the orbit has no room to turn in
   static constexpr float kNearestTarget = 1e-3f;
 
-  scene::Lens lens;
-  float       targetDistance                      = kDefaultTargetDistance;
-  bool        locked                              = false;  ///< the view through it moves, but doesn't move it
-  bool        operator==(const PropCamera&) const = default;
+  scene::Lens lens;  ///< what it looks through: the view's while it is looked through
+  /// How far ahead of it, down its -Z, the point the view through it orbits is, metres
+  float targetDistance                      = scene::kDefaultTargetDistance;
+  bool  locked                              = false;  ///< the view through it moves, but doesn't move it
+  bool  operator==(const PropCamera&) const = default;
 };
 
 /// A light prop's (a scene file's `light`): its light, down its -Z, and its group in the light mix
 /// (scene::LightMix's lamps: 0 to 2)
 struct PropLight {
-  scene::Light light;
-  uint8_t      group                              = 0;
+  scene::Light light;      ///< what it gives, shining down its -Z (its model's one light)
+  uint8_t      group = 0;  ///< its lamp group in the light mix, 0 to 2 (scene::LightMix::lamp)
   bool         operator==(const PropLight&) const = default;
 };
 
@@ -85,6 +84,9 @@ struct Prop {
   scene::NodePose                     pose;  ///< each node's transform in its parent; none: as the file has them
   bool settleHair = false;  ///< its dForce strand hair settles under gravity as it is drawn (a scene file's dForce on)
   std::string fileId;  ///< its record's id in the scene file ("p:3"), which a save writes over; empty for one no file has
+  /// For one no file has yet, copied from one that has: that record's id, which a save starts its own
+  /// record from, so what of it isn't read (yet) is kept; empty for none
+  std::string copyOf;
   /// A DAZ figure's (none for anything else), shared by every version that has them: what shapes and
   /// poses it again; what it is shaped and posed at (its dials, its bones' channels, over its own:
   /// what a save writes and undo goes back to); and what its model and pose were made at, behind
@@ -113,6 +115,8 @@ struct Prop {
 /// whether anything changed.
 struct Scene {
   std::vector<Prop> props;
+  /// The camera prop the view looks through (a scene file's `view.active`), by id; 0 for the free view
+  uint32_t viewCamera = 0;
 
   /// The prop of `id`; none when it has none
   const Prop* find(uint32_t id) const;

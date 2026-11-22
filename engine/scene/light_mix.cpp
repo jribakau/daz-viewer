@@ -1,5 +1,7 @@
 #include "engine/scene/light_mix.hpp"
 
+#include "engine/scene/color.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -23,8 +25,6 @@ constexpr double kBlueLogAdd   = -305.0447927307;
 constexpr double kBlueLogShift = 10.0;
 constexpr double kKneeShift    = 60.0;
 constexpr double kFull         = 255.0;
-constexpr int    kRedShift     = 16;
-constexpr int    kGreenShift   = 8;
 
 uint32_t channel(double value) {
   return uint32_t(std::lround(std::clamp(value, 0.0, kFull)));
@@ -54,7 +54,7 @@ uint32_t kelvinSrgb(float kelvin) {
   const double b = t >= kRedBlueKnee ? kFull :
                    t <= kBlueLeast   ? 0.0 :
                                        kBlueLogMul * std::log(t - kBlueLogShift) + kBlueLogAdd;
-  return (channel(r) << kRedShift) | (channel(g) << kGreenShift) | channel(b);
+  return packRgb8(channel(r), channel(g), channel(b));
 }
 
 }  // namespace fv::scene

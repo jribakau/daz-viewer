@@ -1,14 +1,17 @@
 #include "app/scene_panel.hpp"
 
+#include "app/folders.hpp"
 #include "app/light_fields.hpp"
 #include "app/prop_tree.hpp"
 #include "app/section.hpp"
 #include "engine/daz/editable.hpp"
+#include "engine/daz/library.hpp"
 #include "engine/daz/pose.hpp"
 #include "engine/session/session.hpp"
 
 #include <QAction>
 #include <QComboBox>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -17,7 +20,9 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -27,6 +32,8 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <set>
+#include <span>
 
 namespace fv::app {
 
@@ -39,8 +46,10 @@ const Range   kScale{.min = 0.001, .max = 1000.0, .step = 0.01, .decimals = 3};
 constexpr int kNameColumn = 0;
 constexpr int kKindColumn = 1;
 constexpr int kColumns    = 2;
-// how many props the list shows before it scrolls: a scene's at a glance
-constexpr int kListRows = 10;
+// how many props the list shows before it scrolls: a scene's at a glance; and the Chosen section's list
+// of them, a handful
+constexpr int kListRows    = 10;
+constexpr int kMembersRows = 6;
 // the buttons of several props chosen, to a row
 constexpr int kSeveralColumns = 2;
 // What a DAZ prop may be treated as, as a scene file names its kind (the old app's TREAT_AS), and how
@@ -51,6 +60,10 @@ constexpr const char* kTreatAsShown[] = {QT_TRANSLATE_NOOP("ScenePanel", "Charac
                                          QT_TRANSLATE_NOOP("ScenePanel", "Set"), QT_TRANSLATE_NOOP("ScenePanel", "Prop")};
 // where a model file was last added from, for the next (QSettings)
 constexpr char kModelFolderKey[] = "scene/modelFolder";
+// a model file's extensions Add › Model file takes (the old app's MODEL_EXTENSIONS, but for the OBJ and
+// NIF files no reader reads yet), lower case: a glTF's, and a DAZ file of the content library
+constexpr const char* kGltfExtensions[] = {"gltf", "glb"};
+constexpr const char* kDazExtensions[]  = {"duf", "dsf"};
 // two scales this close along each axis are one scale for all three
 constexpr float kEvenScale = 1e-6f;
 
@@ -92,6 +105,57 @@ QString statsOf(const doc::Prop& prop) {
 
 bool evenScale(const glm::vec3& s) {
   return std::abs(s.x - s.y) < kEvenScale && std::abs(s.y - s.z) < kEvenScale;
+}
+
+// Whether `prop` is sized by its scale: what has surfaces, and a group (the old PropInspector's); a
+// camera's and a light's would change nothing that shows
+bool scalable(const doc::Prop& prop) {
+  using Kind = doc::Prop::Kind;
+  return prop.kind == Kind::Model || prop.kind == Kind::Daz || prop.kind == Kind::Group;
+}
+
+// The props of `scene` that are `ids` or stand in one of them, through a list of each prop's children
+// made once (a loop of parents ends where it closes)
+std::set<uint32_t> withWhatStandsIn(const doc::Scene& scene, const std::vector<uint32_t>& ids) {
+  std::multimap<uint32_t, uint32_t> children;
+  for(const doc::Prop& prop : scene.props)
+    children.emplace(prop.parent, prop.id);
+  std::set<uint32_t>    out;
+  std::vector<uint32_t> next(ids.begin(), ids.end());
+  while(!next.empty()) {
+    const uint32_t id = next.back();
+    next.pop_back();
+    if(!out.insert(id).second)
+      continue;
+    for(auto [at, end] = children.equal_range(id); at != end; ++at)
+      next.push_back(at->second);
+  }
+  return out;
+}
+
+// What a combo box offers: each entry's text and its prop
+using Offered = std::vector<std::pair<QString, uint32_t>>;
+// Fills `box` with `offered`, after `placeholder` (an entry of no prop; empty for none), unless it holds
+// them already
+void offer(QComboBox* box, const QString& placeholder, const Offered& offered) {
+  const int first = placeholder.isEmpty() ? 0 : 1;
+  bool      same  = box->count() == first + int(offered.size()) && (first == 0 || box->itemText(0) == placeholder);
+  for(int i = first; same && i < box->count(); ++i)
+    same = box->itemText(i) == offered[size_t(i - first)].first
+           && box->itemData(i).toUInt() == offered[size_t(i - first)].second;
+  if(same)
+    return;
+  box->clear();
+  if(first == 1)
+    box->addItem(placeholder);
+  for(const auto& [text, id] : offered)
+    box->addItem(text, id);
+}
+
+// Whether `path` names a DAZ file by its extension
+bool isDazFile(const QString& path) {
+  const QString extension = QFileInfo(path).suffix().toLower();
+  return std::ranges::any_of(kDazExtensions, [&](const char* daz) { return extension == QLatin1String(daz); });
 }
 }  // namespace
 
@@ -254,6 +318,8 @@ ScenePanel::ScenePanel(session::Session& session, std::function<void()> showLibr
   m_controls.vector(
       pf, tr("Rotation"), tr("Degrees about X, then Y, then Z"), kTurn, [placed] { return placed().eulerDeg; },
       place([](scene::Transform& placement, glm::vec3 degrees) { placement.setEuler(degrees); }), any);
+  // a camera's or a light's size changes nothing that shows: no scale for them
+  const auto sized = [prop] { return prop() && scalable(*prop()); };
   m_controls.vector(
       pf, tr("Scale"), tr("Its size along each of its axes: 1 as it was made"), kScale,
       [placed] { return placed().scale; }, place([this](scene::Transform& placement, glm::vec3 scale) {
@@ -264,7 +330,8 @@ ScenePanel::ScenePanel(session::Session& session, std::function<void()> showLibr
               scale = glm::vec3(scale[axis]);
         placement.scale = scale;
       }),
-      any);
+      sized);
+  const int scaleRow = pf->rowCount() - 1;
   m_controls.toggle(
       pf, tr("Uniform scale"), tr("One scale for all three axes; ticking it gives all three the X scale"),
       [this, placed] { return m_uniform && evenScale(placed().scale); },
@@ -274,7 +341,12 @@ ScenePanel::ScenePanel(session::Session& session, std::function<void()> showLibr
           place([](scene::Transform& placement, bool) { placement.scale = glm::vec3(placement.scale.x); })(on);
         m_controls.refresh();
       },
-      any);
+      sized);
+  const int uniformRow = pf->rowCount() - 1;
+  m_controls.onRefresh([pf, scaleRow, uniformRow, sized] {
+    pf->setRowVisible(scaleRow, sized());
+    pf->setRowVisible(uniformRow, sized());
+  });
   auto* reset = new QPushButton(tr("Reset"));
   reset->setToolTip(tr("Back to the origin of what it stands in, unturned, at its own size"));
   connect(reset, &QPushButton::clicked, this, [this, prop] {
@@ -359,6 +431,15 @@ ScenePanel::ScenePanel(session::Session& session, std::function<void()> showLibr
     if(parent.isValid())
       m_session.setParent(chosen(), parent.toUInt());
   });
+  m_members = new QListWidget;
+  m_members->setToolTip(tr("Each of them: a click chooses it alone"));
+  m_members->setMaximumHeight(m_members->fontMetrics().height() * kMembersRows);
+  m_several->form()->addRow(m_members);
+  connect(m_members, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+    const uint32_t id = item->data(PropTree::kIdRole).toUInt();
+    // made once the list is done with the click: choosing it alone shows its own inspector
+    QMetaObject::invokeMethod(this, [this, id] { chooseOnly(id); }, Qt::QueuedConnection);
+  });
   column->addStretch();
   refresh();
 }
@@ -372,7 +453,9 @@ std::vector<uint32_t> ScenePanel::chosen() const {
 }
 
 void ScenePanel::fillAddMenu(QMenu* menu) {
-  menu->addAction(tr("Model file…"), this, [this] { addModelFile(); })->setToolTip(tr("A glTF model (.gltf, .glb) beside what is there"));
+  menu->addAction(tr("Model or figure file…"), this, [this] { addModelFile(); })
+      ->setToolTip(tr("Models (.gltf, .glb) and DAZ files of the content library (.duf, .dsf) beside what is there, "
+                      "several at once"));
   if(m_showLibrary)
     menu->addAction(tr("From the Library…"), this, [this] { m_showLibrary(); });
   menu->addSeparator();
@@ -403,6 +486,22 @@ void ScenePanel::addToEditMenu(QMenu* menu) {
   menu->addAction(tr("&Hide or show"), QKeySequence(Qt::Key_H), this, [this] { toggleChosenShown(); });
   menu->addAction(tr("&Isolate, or show everything"), QKeySequence(Qt::Key_I), this, [this] { toggleIsolated(); });
   menu->addAction(tr("Re&move"), QKeySequence::Delete, this, [this] { removeChosen(); });
+  menu->addAction(tr("Select &every prop"), QKeySequence::SelectAll, this, [this] { chooseAll(); });
+}
+
+void ScenePanel::chooseAll() {
+  if(m_items.empty())
+    return;
+  m_list->selectAll();  // the list's choice tells the session and the inspector
+}
+
+void ScenePanel::chooseOnly(uint32_t id) {
+  const auto found = m_items.find(id);
+  if(found == m_items.end())
+    return;
+  m_list->clearSelection();
+  m_list->setCurrentItem(found->second);
+  found->second->setSelected(true);
 }
 
 void ScenePanel::refresh() {
@@ -602,13 +701,38 @@ void ScenePanel::showRowMenu(const QPoint& at) {
 }
 
 void ScenePanel::addModelFile() {
-  QSettings     settings;
-  const QString path = QFileDialog::getOpenFileName(this, tr("Add a model"), settings.value(kModelFolderKey).toString(),
-                                                    tr("glTF (*.gltf *.glb)"));
-  if(path.isEmpty())
+  QSettings  settings;
+  const auto patterns = [](std::span<const char* const> extensions) {
+    QStringList out;
+    for(const char* extension : extensions)
+      out << QStringLiteral("*.%1").arg(QLatin1String(extension));
+    return out.join(QLatin1Char(' '));
+  };
+  const QString     gltf = patterns(kGltfExtensions), daz = patterns(kDazExtensions);
+  const QStringList paths =
+      QFileDialog::getOpenFileNames(this, tr("Add models or figures"), settings.value(kModelFolderKey).toString(),
+                                    tr("Models and figures (%1 %2);;glTF (%1);;DAZ (%2)").arg(gltf, daz));
+  if(paths.isEmpty())
     return;
-  settings.setValue(kModelFolderKey, QFileInfo(path).absolutePath());
-  m_session.addModel(std::filesystem::path(path.toStdWString()));
+  settings.setValue(kModelFolderKey, QFileInfo(paths.front()).absolutePath());
+  // a DAZ file by its place in the content library, as the Library adds one
+  const daz::Library library(contentLibrary());
+  QStringList        outside;
+  for(const QString& path : paths) {
+    const std::filesystem::path file(path.toStdWString());
+    if(!isDazFile(path)) {
+      m_session.addModel(file);
+      continue;
+    }
+    if(const auto place = library.placeOf(file); place && place->ours)
+      m_session.addDazAsset(place->path);
+    else
+      outside << QDir::toNativeSeparators(path);
+  }
+  if(!outside.isEmpty())
+    QMessageBox::warning(
+        this, tr("Add"),
+        tr("These DAZ files aren't in the content library, so they can't be added yet:\n%1").arg(outside.join(QLatin1Char('\n'))));
 }
 
 void ScenePanel::startRename() {
@@ -645,16 +769,16 @@ void ScenePanel::refreshInspector() {
   m_one->setVisible(!several && prop);
   m_several->setVisible(several);
   // what one may stand in: anything but itself and what stands in it (a loop), and what several may: none
-  // of them, nor what stands in one
+  // of them, nor what stands in one; filled again only when that changed (an edit's every tick is a
+  // document change)
   const auto fillParents = [&](QComboBox* box, const std::vector<uint32_t>& moving, std::optional<uint32_t> now) {
-    const QSignalBlocker quiet(box);
-    box->clear();
-    if(!now)
-      box->addItem(tr("Different ones"));
-    box->addItem(tr("The world"), uint32_t(doc::kNoParent));
+    const QSignalBlocker     quiet(box);
+    const std::set<uint32_t> inThem = withWhatStandsIn(scene, moving);
+    Offered                  offered{{tr("The world"), doc::kNoParent}};
     for(const doc::Prop& p : scene.props)
-      if(!std::ranges::any_of(moving, [&](uint32_t id) { return doc::standsIn(scene, p.id, id); }))
-        box->addItem(QString::fromStdString(p.name), p.id);
+      if(!inThem.contains(p.id))
+        offered.emplace_back(QString::fromStdString(p.name), p.id);
+    offer(box, now ? QString() : tr("Different ones"), offered);
     box->setCurrentIndex(now ? std::max(box->findData(*now), 0) : 0);
   };
   if(!several && prop) {
@@ -667,13 +791,15 @@ void ScenePanel::refreshInspector() {
     m_look->setToolTip(looking ? tr("Back to the free view, where it was left") :
                                  tr("Look through this camera: the view's moves move it, and the Camera tab edits its lens"));
     fillParents(m_parent, {prop->id}, prop->parent);
-    {
-      const QSignalBlocker quiet(m_aim);
-      m_aim->clear();
-      m_aim->addItem(tr("Choose…"), 0u);
+    if(prop->camera || prop->kind == doc::Prop::Kind::Light) {
+      const QSignalBlocker     quiet(m_aim);
+      const std::set<uint32_t> drawn = m_session.propsDrawn();
+      Offered                  offered;
       for(const doc::Prop& p : scene.props)
-        if(p.id != prop->id && m_session.propBounds(p.id))
-          m_aim->addItem(QString::fromStdString(p.name), p.id);
+        if(p.id != prop->id && drawn.contains(p.id))
+          offered.emplace_back(QString::fromStdString(p.name), p.id);
+      offer(m_aim, tr("Choose…"), offered);
+      m_aim->setCurrentIndex(0);
     }
     m_camera->setVisible(prop->camera.has_value());
     m_light->setVisible(prop->kind == doc::Prop::Kind::Light);
@@ -704,6 +830,23 @@ void ScenePanel::refreshInspector() {
                         return scene.find(id) && scene.find(id)->parent == first->parent;
                              });
     fillParents(m_allParent, ids, same ? std::optional(first->parent) : std::nullopt);
+    // each of them by name, in the list's order, a click away from being the one chosen
+    Offered members;
+    for(const uint32_t id : ids)
+      if(const doc::Prop* p = scene.find(id))
+        members.emplace_back(QString::fromStdString(p->name), id);
+    bool listed = m_members->count() == int(members.size());
+    for(int i = 0; listed && i < m_members->count(); ++i)
+      listed = m_members->item(i)->text() == members[size_t(i)].first
+               && m_members->item(i)->data(PropTree::kIdRole).toUInt() == members[size_t(i)].second;
+    if(!listed) {
+      m_members->clear();
+      for(const auto& [name, id] : members) {
+        auto* item = new QListWidgetItem(name, m_members);
+        item->setData(PropTree::kIdRole, id);
+        item->setToolTip(tr("Choose %1 alone").arg(name));
+      }
+    }
   }
   m_controls.refresh();
 }

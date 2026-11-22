@@ -34,12 +34,12 @@ struct MixLevel {
 struct LightMix {
   /// Its groups, in the old renderer's order (shaderio LIGHT_GROUP_*)
   enum class Group : uint8_t { Sky, Sun, Glow, Lamps, Lamps2, Lamps3 };
-  static constexpr size_t kGroups     = 6;
+  static constexpr size_t kGroups     = 6;  ///< how many groups there are, Group's
   static constexpr size_t kLampGroups = 3;  ///< Lamps, Lamps2 and Lamps3: a light prop's `group` 0 to 2
   /// Each group's name in a scene file's `lighting.mix`, in Group's order
   static constexpr std::array<std::string_view, kGroups> kNames = {"sky", "sun", "glow", "lamps", "lamps2", "lamps3"};
 
-  std::array<MixLevel, kGroups> levels;
+  std::array<MixLevel, kGroups> levels;  ///< each group's, in Group's order
 
   const MixLevel& operator[](Group group) const { return levels[size_t(group)]; }
   MixLevel&       operator[](Group group) { return levels[size_t(group)]; }

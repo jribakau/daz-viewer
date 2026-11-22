@@ -8,6 +8,8 @@
 #include <QObject>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <string_view>
 #include <vector>
 
@@ -35,6 +37,17 @@ constexpr float            kPhotoStudioBlur = 0.3f;
 const QString kOutdoor = QObject::tr("Outdoor");
 const QString kStudio  = QObject::tr("Studio");
 const QString kChecks  = QObject::tr("Checks");
+// Two numbers are one setting within this, plus this share of the preset's (the old app's near): what a
+// file's or the settings' saving leaves of a float, and far under any step of the Light tab's sliders
+constexpr float kNearAbsolute = 1e-3f;
+constexpr float kNearShare    = 1e-4f;
+// Two sun azimuths are one within this, degrees, the turn taken round (the old app's)
+constexpr float kSameAzimuthDeg = 0.05f;
+constexpr float kFullTurnDeg    = 360.0f;
+// How many folders below the samples their HDRIs are looked for in (the old app's discoverSamples)
+constexpr int kSampleDepth = 3;
+// an HDR image's extension, lower case
+constexpr std::string_view kHdrExtension = ".hdr";
 // a saved preset's keys in the settings' JSON
 constexpr char kName[]            = "name";
 constexpr char kEnvironment[]     = "environment";
@@ -112,6 +125,28 @@ Environment hdri(const std::filesystem::path& images, std::string_view name, flo
     environment.blur = blur;
   return environment;
 }
+bool near(float now, float want) {
+  return std::abs(now - want) <= kNearAbsolute + kNearShare * std::abs(want);
+}
+
+// One colour, as a colour picker shows it: 8-bit sRGB (the old app's hex strings)
+bool sameColour(const glm::vec3& a, const glm::vec3& b) {
+  return scene::srgbFromLinear(a) == scene::srgbFromLinear(b);
+}
+
+// `path` lower case with forward slashes, to compare as Windows does
+std::string comparable(const std::filesystem::path& path) {
+  std::string text = path.generic_string();
+  std::ranges::transform(text, text.begin(), [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); });
+  return text;
+}
+
+// Whether `have` is the image `want` names: a built-in's by its file's name, a saved one's by its path
+bool sameImage(const std::filesystem::path& want, const std::filesystem::path& have, bool byName) {
+  if(want.empty() || have.empty())
+    return false;
+  return byName ? comparable(want.filename()) == comparable(have.filename()) : comparable(want) == comparable(have);
+}
 }  // namespace
 
 std::vector<LightPreset> lightPresets(const std::filesystem::path& images) {
@@ -153,7 +188,36 @@ std::vector<LightPreset> lightPresets(const std::filesystem::path& images) {
   std::erase_if(presets, [&](const LightPreset& preset) {
     return !preset.environment.image.empty() && !std::filesystem::is_regular_file(preset.environment.image, unreadable);
   });
+  for(LightPreset& preset : presets)
+    preset.builtIn = true;
   return presets;
+}
+
+bool LightPreset::lights(const Surroundings& now) const {
+  using Source            = Environment::Source;
+  using Background        = Environment::Background;
+  const Environment& want = environment;
+  const Environment& have = now.environment;
+  const bool         lit  = want.source == Source::Studio || want.source == Source::Image;  // what turns with it
+  if(want.source != have.source || want.background != have.background || sun.on != now.sun.on)
+    return false;
+  if(want.source != Source::None && !near(have.intensity, want.intensity))
+    return false;
+  if(want.source == Source::Image && !sameImage(want.image, have.image, builtIn))
+    return false;
+  if(want.source == Source::Plain && !sameColour(want.plainColor, have.plainColor))
+    return false;
+  if(lit && !near(have.rotationDeg, want.rotationDeg))
+    return false;
+  if(want.background == Background::Color && !sameColour(want.backgroundColor, have.backgroundColor))
+    return false;
+  if(want.background == Background::Blurred && !near(have.blur, want.blur))
+    return false;
+  if(!sun.on)
+    return true;  // its colour, size and place don't show
+  return std::abs(std::remainder(now.sun.azimuthDeg - sun.azimuthDeg, kFullTurnDeg)) <= kSameAzimuthDeg
+         && near(now.sun.elevationDeg, sun.elevationDeg) && near(now.sun.intensity, sun.intensity)
+         && sameColour(now.sun.color, sun.color) && near(now.sun.softness, sun.softness);
 }
 
 Surroundings LightPreset::on(Surroundings surroundings) const {
@@ -167,6 +231,22 @@ Surroundings LightPreset::on(Surroundings surroundings) const {
 
 std::filesystem::path findSampleImages(const std::filesystem::path& from) {
   return findFolderAbove(from, std::filesystem::path(kSamples) / kSampleImages);
+}
+
+std::vector<std::filesystem::path> sampleImagesIn(const std::filesystem::path& samples) {
+  std::vector<std::filesystem::path> found;
+  std::error_code                    unreadable;  // a folder that can't be read is passed over
+  if(samples.empty() || !std::filesystem::is_directory(samples, unreadable))
+    return found;
+  for(auto entry = std::filesystem::recursive_directory_iterator(samples, std::filesystem::directory_options::skip_permission_denied, unreadable);
+      !unreadable && entry != std::filesystem::recursive_directory_iterator(); entry.increment(unreadable)) {
+    if(entry->is_directory(unreadable) && entry.depth() >= kSampleDepth)
+      entry.disable_recursion_pending();
+    else if(entry->is_regular_file(unreadable) && comparable(entry->path().extension()) == kHdrExtension)
+      found.push_back(entry->path());
+  }
+  std::ranges::sort(found);
+  return found;
 }
 
 std::vector<SavedLightPreset> readSavedPresets(const QByteArray& kept) {

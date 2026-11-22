@@ -49,7 +49,11 @@ struct SceneProp {
   /// or what has no geometry of its own (a camera, a light, a group, and a kind this app doesn't know)
   enum class Kind { Model, Daz, Camera, Light, Group };
 
-  std::string           id;      ///< the file's own ("p:1"), which a child's parent names
+  std::string id;  ///< the file's own ("p:1"), which a child's parent names
+  /// For a save: a prop the file has no record of yet starts its record from a copy of the first of
+  /// this id (the prop it was copied from), so what this app doesn't read of that (a hidden figure's
+  /// wardrobe and dials, its nodes, its bone) is kept; empty, or of none the file has: a new record
+  std::string           copyOf;
   std::string           parent;  ///< its parent's id; empty at the scene's root
   Kind                  kind = Kind::Group;
   std::string           kindName;                   ///< as the file names it ("figure", "set")
@@ -197,10 +201,11 @@ struct SceneSave {
   /// The props, in the order written. Each goes over its record in `original` (the n-th of an id over
   /// the n-th record of that id), its visibility and transform written where they differ from the
   /// record's, a DAZ figure's morphs and pose where it says to write them (SceneProp::writesMorphs,
-  /// writesPose); one the original hasn't is a new record of its id, kind, name, parent, visibility,
-  /// transform and model file (a figure's morphs and pose too, a light's light and a camera's lens). A
-  /// record's name, parent, kind, light and camera are written where they differ from it. A record no
-  /// prop is written over is left out.
+  /// writesPose); one the original hasn't is a copy of the record it was copied from written over so
+  /// (SceneProp::copyOf), else a new record of its id, kind, name, parent, visibility, transform and
+  /// model file (a figure's morphs and pose too, a light's light and a camera's lens). A record's name,
+  /// parent, kind, light and camera are written where they differ from it. A record no prop is written
+  /// over is left out.
   std::vector<SceneProp> props;
 };
 

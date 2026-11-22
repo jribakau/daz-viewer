@@ -12,6 +12,10 @@
 #include <string>
 #include <vector>
 
+namespace fv::daz {
+class EditableFigure;
+}
+
 /// What the session makes of the props it draws and saves beyond their models (session.cpp's, beside
 /// session_props.cpp's edits of what is in the scene)
 namespace fv::session::detail {
@@ -31,5 +35,16 @@ bool isolatedIn(const doc::Scene& scene, const doc::Prop& prop, const std::vecto
 /// What each prop placed in `scene` draws, in the world (scene::Placement::prop's; RenderScene::bounds'
 /// way, a part's vertices counted once for each place it stands), by prop id
 std::map<uint32_t, scene::Bounds> boundsByProp(const scene::RenderScene& scene);
+
+/// What a scene file's DAZ prop of kind `kindName`, the asset at library path `asset` (read as `figure`,
+/// none when it isn't read or has none), is treated as, as a scene file names it: its own kind where it
+/// is one of "character", "creature", "vehicle", "set" and "prop"; else (a version 2 file's "figure") as
+/// the old renderer's classifyDaz took it as it loaded: a character from People or of a Genesis rig, a
+/// creature from Animals, a vehicle from Vehicles, a set from Environments or Scenes, else a prop, or
+/// `hint` for one (what the Library reads it as, which makes a prop more exact: KindInput::hint's)
+std::string dazKindName(const std::string&         kindName,
+                        const std::string&         asset,
+                        const daz::EditableFigure* figure,
+                        const std::string&         hint = {});
 
 }  // namespace fv::session::detail

@@ -426,7 +426,7 @@ SceneProp::Camera readCamera(const Json* record, const std::string& name, std::v
 
 // The view through the camera prop the file's view looks through (`view.active`), in place of its
 // free view: where the camera stands, looking down its -Z at the point its target distance ahead,
-// through its lens. One that leans is kept upright.
+// through its lens, leaning as it leans (the old renderer's viewFromCamera)
 void readActiveCamera(const Json& file, SceneFile& out) {
   const Json* view   = member(file, "view");
   const Json* active = view ? member(*view, "active") : nullptr;
@@ -440,15 +440,8 @@ void readActiveCamera(const Json& file, SceneFile& out) {
                                     out.view ? "the free view stands in" : "the view stays as it was"));
     return;
   }
-  const glm::vec3 eye(found->toWorld[3]);
-  const glm::vec3 forward = glm::normalize(ahead);
-  out.view =
-      scene::CameraView{.eye = eye, .target = eye + forward * found->camera->targetDistance, .lens = found->camera->lens};
+  out.view         = scene::viewThrough(found->toWorld, found->camera->targetDistance, found->camera->lens);
   out.activeCamera = id;
-  // its right, across its view, should be level
-  if(const glm::vec3 right = glm::cross(forward, glm::vec3(found->toWorld[1]));
-     glm::length(right) > 0.0f && std::abs(glm::normalize(right).y) > kUprightTolerance)
-    out.notes.push_back(std::format("the camera {} it looks through leans: it is kept upright", found->name));
 }
 
 void readProps(const Json& file, const std::filesystem::path& folder, SceneFile& out) {
@@ -803,23 +796,31 @@ Json newRecord(const SceneProp& prop) {
   return record;
 }
 
-// The props over the file's records (readProps'), each over the next record of its id
+// The props over the file's records (readProps'), each over the next record of its id; one with none
+// over a copy of the record it was copied from, as the file had it
 void writeProps(const std::vector<SceneProp>& props, Json& file) {
   std::unordered_map<std::string, std::vector<Json>> records;  // each id's, in order
   if(const Json* before = member(file, "props"); before && before->is_array())
     for(const Json& record : *before)
       if(record.is_object())
         records[stringOf(member(record, "id"))].push_back(record);
-  std::unordered_map<std::string, size_t> taken;  // of each id's records
-  Json                                    out = Json::array();
+  const std::unordered_map<std::string, std::vector<Json>> asRead = records;  // the copies' records, untouched
+  std::unordered_map<std::string, size_t>                  taken;             // of each id's records
+  Json                                                     out = Json::array();
   for(const SceneProp& prop : props) {
     std::vector<Json>& ofId = records[prop.id];
     const size_t       n    = taken[prop.id]++;
+    Json               copied;
     if(n >= ofId.size()) {
-      out.push_back(newRecord(prop));
-      continue;
+      const auto from = prop.copyOf.empty() ? asRead.end() : asRead.find(prop.copyOf);
+      if(from == asRead.end() || from->second.empty()) {
+        out.push_back(newRecord(prop));
+        continue;
+      }
+      copied       = from->second.front();
+      copied["id"] = prop.id;
     }
-    Json& record = ofId[n];
+    Json& record = n < ofId.size() ? ofId[n] : copied;
     // what it is called, what it stands in (a bone of the old parent's no longer), and what it is treated as
     if(unescaped(stringOf(member(record, "name"))) != prop.name)
       record["name"] = escaped(prop.name);

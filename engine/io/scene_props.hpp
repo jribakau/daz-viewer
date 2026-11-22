@@ -13,10 +13,6 @@ namespace fv::io::props {
 
 using Json = nlohmann::ordered_json;
 
-/// How far ahead of a camera prop that doesn't say the point it orbits is, metres: a figure across a
-/// room (the app's fixed focus)
-inline constexpr float kDefaultCameraTarget = 3.0f;
-
 /// A lens's depth of field as a file gives it (the app's CameraLens: a view's or a camera's): a number in
 /// range changes it, anything else leaves it
 void readLens(const Json& lens, scene::Lens& to);
@@ -27,7 +23,7 @@ scene::Light lightOf(const Json* light);
 /// A light prop's `light`'s group in the light mix: 0 to 2, 0 for anything else
 uint8_t groupOf(const Json* light);
 /// A camera prop's `camera` as the app wrote it (its PropCamera): its lens, target distance and lock;
-/// what it doesn't give stays as SceneProp::Camera has it, the target kDefaultCameraTarget ahead
+/// what it doesn't give stays as SceneProp::Camera has it, the target scene::kDefaultTargetDistance ahead
 SceneProp::Camera cameraOf(const Json* camera);
 
 /// Writes `prop`'s light or camera over its `record`'s, each field only where it differs from what the

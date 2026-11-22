@@ -38,6 +38,20 @@ int temperatureOf(const glm::vec3& color) {
   return -1;
 }
 
+void addTemperatureChoice(Controls&                      controls,
+                          QFormLayout*                   form,
+                          std::function<glm::vec3()>     get,
+                          std::function<void(glm::vec3)> set,
+                          std::function<bool()>          enabled) {
+  QStringList temperatures;
+  for(const LightTemperature& t : kLightTemperatures)
+    temperatures << QObject::tr("%1 %2 K").arg(QObject::tr(t.name)).arg(double(t.kelvin));
+  controls.choice(
+      form, QObject::tr("Temperature"), QObject::tr("The colour of a light of that temperature, a candle's to a blue sky's"),
+      temperatures, [get] { return temperatureOf(get()); },
+      [set](int i) { set(scene::linearFromSrgb(scene::kelvinSrgb(kLightTemperatures[size_t(i)].kelvin))); }, std::move(enabled));
+}
+
 doc::PropLight withType(doc::PropLight light, scene::Light::Type type) {
   scene::Light& l = light.light;
   if(l.type == type)
@@ -89,15 +103,9 @@ void addLightFields(Controls& controls, QFormLayout* form, session::Session& ses
   controls.color(
       form, QObject::tr("Colour"), QObject::tr("The light's colour"), [now] { return now().light.color; },
       change([](doc::PropLight& l, glm::vec3 c) { l.light.color = c; }), any);
-  QStringList temperatures;
-  for(const LightTemperature& t : kLightTemperatures)
-    temperatures << QObject::tr("%1 %2 K").arg(QObject::tr(t.name)).arg(double(t.kelvin));
-  controls.choice(
-      form, QObject::tr("Temperature"), QObject::tr("The colour of a light of that temperature, a candle's to a blue sky's"),
-      temperatures, [now] { return temperatureOf(now().light.color); }, change([](doc::PropLight& l, int i) {
-        l.light.color = scene::linearFromSrgb(scene::kelvinSrgb(kLightTemperatures[size_t(i)].kelvin));
-      }),
-      any);
+  addTemperatureChoice(
+      controls, form, [now] { return now().light.color; },
+      change([](doc::PropLight& l, glm::vec3 c) { l.light.color = c; }), any);
   controls.slider(
       form, QObject::tr("Strength"), QObject::tr("Candela: what it gives a surface facing it a metre away"), kCandela,
       [now] { return double(now().light.intensity); },
