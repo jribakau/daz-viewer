@@ -311,6 +311,7 @@ TEST(LibraryIndex, ARealLibraryIsIndexedAndASecondIndexComesFromTheCache) {
   EXPECT_GT(cold.products.size(), 0u);
   EXPECT_EQ(warm.stats.manifestsRead, 0u);
   EXPECT_EQ(warm.stats.headsRead, 0u);
+  // nothing read again is what shows the cache was used: the times are printed, not compared, as a
+  // loaded machine (tests run side by side) can make the warm index the slower of the two
   EXPECT_EQ(listing(warm), listing(cold));
-  EXPECT_LT(warm.stats.totalMs, cold.stats.totalMs);
 }
