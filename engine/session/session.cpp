@@ -17,6 +17,7 @@
 #include "engine/session/session_draw.hpp"
 #include "engine/session/session_materials.hpp"
 #include "engine/session/session_props.hpp"
+#include "engine/session/session_walk.hpp"
 #include "engine/session/session_wardrobe.hpp"
 
 #include <nvutils/logger.hpp>
@@ -337,6 +338,7 @@ void Session::postLoad(std::string what, std::function<void(std::stop_token)> jo
 }
 
 void Session::takeOpened(std::shared_ptr<const doc::Scene> scene, File file) {
+  endWalk(false);  // the document it walked in is gone
   m_doc.scene = std::move(scene);
   m_saved     = m_doc.scene;
   m_savedShown.reset();
@@ -591,7 +593,7 @@ void Session::sceneDrawn(const std::shared_ptr<const doc::Scene>& version,
     return;
   }
   const double drawnMs = msSince(since);
-  if(!m_playback.playing)  // a frame played isn't logged: the panel's run says how many were drawn
+  if(!moving())  // a frame played or walked isn't logged: the panel's run says how many were drawn
     LOGI(
         "Session: %s: %llu triangles in %u parts, %u BLASes, %u instances, %u textures (%.0f MB), %u lights, %u emitting "
         "triangles, %u settling strands; imported in %.0f ms, posed in %.1f ms (%u of %u vertex sets made again), built in "
@@ -1402,7 +1404,7 @@ void Session::reshaped(uint32_t                                   id,
     if(m_noted.insert(std::format("{}|{}", id, note)).second)
       LOGW("Session: %s: %s\n", name, note.c_str());
   m_info.shapedMs = ms;
-  if(ms > kSlowReshapeMs && !m_playback.playing) {  // a frame played isn't logged
+  if(ms > kSlowReshapeMs && !moving()) {  // a frame played or walked isn't logged
     const daz::Reshaped::Steps& steps = made->steps;
     LOGI(
         "Session: %s reshaped in %.0f ms: its formulas in %.0f ms, %zu dials' deltas read in %.0f ms, shaped in %.0f ms, "
@@ -1447,6 +1449,7 @@ void Session::reshaped(uint32_t                                   id,
 }
 
 void Session::undo() {
+  stopWalking();      // a walk under way is a step, the one undone
   writeViewCamera();  // a gesture's move of the camera looked through is the step undone
   if(std::shared_ptr<const doc::Scene> before = m_history.undo(m_doc.scene)) {
     ++m_jumps;
@@ -1459,6 +1462,7 @@ void Session::undo() {
 }
 
 void Session::redo() {
+  stopWalking();
   writeViewCamera();
   if(std::shared_ptr<const doc::Scene> after = m_history.redo(m_doc.scene)) {
     ++m_jumps;

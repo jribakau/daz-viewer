@@ -225,6 +225,7 @@ fv_module(daz
     daz/follow.cpp daz/follow.hpp
     daz/figure.cpp daz/figure.hpp
     daz/formula.cpp daz/formula.hpp
+    daz/gait.cpp daz/gait.hpp
     daz/kept.hpp
     daz/layered.cpp daz/layered.hpp
     daz/library.cpp daz/library.hpp
@@ -249,7 +250,7 @@ fv_module(daz
 fv_test(daz
   SOURCES daz/tests/dson_test.cpp daz/tests/disk_cache_test.cpp daz/tests/figure_test.cpp daz/tests/layered_test.cpp daz/tests/library_test.cpp daz/tests/material_test.cpp daz/tests/mesh_test.cpp
     daz/tests/preset_test.cpp daz/tests/rig_test.cpp daz/tests/formula_test.cpp daz/tests/morph_test.cpp
-    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp daz/tests/editable_test.cpp daz/tests/shape_preset_test.cpp daz/tests/pose_test.cpp daz/tests/pose_clip_test.cpp
+    daz/tests/follow_test.cpp daz/tests/subdivide_test.cpp daz/tests/light_test.cpp daz/tests/editable_test.cpp daz/tests/shape_preset_test.cpp daz/tests/pose_test.cpp daz/tests/pose_clip_test.cpp daz/tests/gait_test.cpp
     daz/tests/restyle_test.cpp daz/tests/surfaces_test.cpp daz/tests/script_preset_test.cpp daz/tests/wardrobe_test.cpp
   DEPS fv_daz fv_io zlibstatic)
 
@@ -286,8 +287,9 @@ fv_module(session
     session/session_sky.cpp
     session/session_wardrobe.cpp session/session_wardrobe.hpp
     session/session_world.cpp session/session_world.hpp
+    session/session_walk.cpp session/session_walk.hpp session/walker.cpp session/walker.hpp
     session/plants_info.hpp session/session_plants.cpp session/session_plants.hpp
     session/view_presets.cpp session/view_presets.hpp
   DEPS fv_core fv_doc fv_scene fv_world fv_plants
   PRIVATE_DEPS fv_daz fv_io nvpro2::nvutils)
-fv_test(session SOURCES session/tests/animation_test.cpp session/tests/cameras_test.cpp session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/plants_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/sky_test.cpp session/tests/pose_test.cpp session/tests/props_test.cpp session/tests/view_presets_test.cpp session/tests/wardrobe_test.cpp session/tests/weather_test.cpp session/tests/world_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)
+fv_test(session SOURCES session/tests/animation_test.cpp session/tests/cameras_test.cpp session/tests/draw_test.cpp session/tests/materials_test.cpp session/tests/orbit_camera_test.cpp session/tests/plants_test.cpp session/tests/selection_test.cpp session/tests/session_test.cpp session/tests/sky_test.cpp session/tests/pose_test.cpp session/tests/props_test.cpp session/tests/view_presets_test.cpp session/tests/walk_test.cpp session/tests/wardrobe_test.cpp session/tests/weather_test.cpp session/tests/world_test.cpp DEPS fv_session fv_io fv_daz nlohmann_json)

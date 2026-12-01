@@ -188,6 +188,10 @@ int main(int argc, char* argv[]) {
                                       "Once the scene opened is drawn, time its still refining under its own light (a physical "
                                       "sky's), then under the Studio environment put on in its place, and undo that; the log says "
                                       "how long each took and what a sample of each cost the GPU.");
+  const QCommandLineOption walk("walk",
+                                "Once the scene opened is drawn, walk its first DAZ figure by the keys as View > Walk the "
+                                "figure does (ahead, then a light run curving right, then standing at ease), stop and undo "
+                                "it; the log says how far it went and how many frames were drawn a second.");
   const QCommandLineOption weather("weather",
                                    "Once the scene opened is drawn and its first still refined, put haze, rain, a wet floor and "
                                    "rain on its first DAZ figure's skin on (each an undo step), say in the log what a sample costs "
@@ -195,7 +199,7 @@ int main(int argc, char* argv[]) {
   parser.addOptions({validation, smoke,      sceneFile,      saveImage, timeEdit,  pickAt,    addDaz, library,
                      dial,       pose,       materialPreset, wear,      exportGlb, stats,     grid,   readout,
                      turntable,  dragSteps,  display,        cameras,   play,      animation, frames, renderImage,
-                     renderSize, skyCompare, weather,        liveHair,  worldRun,  plantsRun});
+                     renderSize, skyCompare, weather,        liveHair,  worldRun,  plantsRun, walk});
 
   parser.process(app);
 
@@ -316,6 +320,8 @@ int main(int argc, char* argv[]) {
       window.wearWhenDrawn(parser.value(wear));
     if(parser.isSet(cameras))
       window.camerasWhenDrawn();
+    if(parser.isSet(walk))
+      window.walkWhenDrawn();
     if(parser.isSet(worldRun))
       window.worldPanel().exerciseWhenReady();
     if(parser.isSet(plantsRun))

@@ -240,6 +240,7 @@ std::string Session::RecordIds::of(const doc::Prop& prop) {
 }
 
 void Session::newDocument() {
+  stopWalking();  // its walk a step, which an undo of this brings back with the rest
   writeViewCamera();
   // what was being read stops (an undo reads a hidden prop again once it shows), and nothing is isolated
   leaveDocumentLoads();

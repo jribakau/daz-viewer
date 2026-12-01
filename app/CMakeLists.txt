@@ -54,6 +54,7 @@ qt_add_executable(figure_viewer WIN32
   wardrobe_list.cpp wardrobe_list.hpp
   wardrobe_panel.cpp wardrobe_panel.hpp
   weather_controls.cpp weather_controls.hpp
+  walk_smoke.cpp walk_smoke.hpp
   weather_smoke.cpp weather_smoke.hpp
   physics_panel.cpp physics_panel.hpp
   world_panel.cpp world_panel.hpp world_plants.cpp kit_download.cpp kit_download.hpp)

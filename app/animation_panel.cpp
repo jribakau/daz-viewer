@@ -5,6 +5,7 @@
 #include "app/notices.hpp"
 #include "app/section.hpp"
 #include "app/timeline.hpp"
+#include "engine/daz/gait.hpp"
 #include "engine/daz/library.hpp"
 #include "engine/daz/pose_clip.hpp"
 #include "engine/session/session.hpp"
@@ -185,9 +186,10 @@ void KeyStrip::mouseReleaseEvent(QMouseEvent*) {
   update();
 }
 
-AnimationPanel::AnimationPanel(session::Session& session, std::function<void()> renderFrames)
+AnimationPanel::AnimationPanel(session::Session& session, std::function<void()> renderFrames, std::function<void()> walk)
     : m_session(session)
-    , m_renderFrames(std::move(renderFrames)) {
+    , m_renderFrames(std::move(renderFrames))
+    , m_walkByKeys(std::move(walk)) {
   const QSettings saved;
   m_session.setPlayOnOpen(saved.value(kPlayKey, true).toBool());
   m_session.setAutoKey(saved.value(kAutoKeyKey, true).toBool());
@@ -228,6 +230,34 @@ AnimationPanel::AnimationPanel(session::Session& session, std::function<void()> 
   clips->form()->addRow(clipTools);
   connect(m_import, &QToolButton::clicked, this, [this] { importAnimation(); });
   connect(m_takeOff, &QToolButton::clicked, this, [this] { takeOff(m_clips->currentRow()); });
+
+  // the figure's gaits, made from its skeleton: a loop of each on the timeline, or walked by the keys
+  auto* gaits = new Section(tr("Gaits"), QStringLiteral("animation.gaits"));
+  column->addWidget(gaits);
+  auto* gaitTools = new QHBoxLayout;
+  gaitTools->setContentsMargins(0, 0, 0, 0);
+  for(const daz::Gait gait : {daz::Gait::Idle, daz::Gait::Walk, daz::Gait::Run}) {
+    const std::string_view label  = daz::gaitLabel(gait);
+    QToolButton*           button = toolButton(
+        QString::fromUtf8(label.data(), qsizetype(label.size())),
+        tr("Put a loop of it on the figure, playing: made from the figure's own skeleton, a DAZ animation the timeline "
+           "plays in place and a scene file keeps"));
+    connect(button, &QToolButton::clicked, this, [this, gait] { m_session.putGait(figure(), gait); });
+    gaitTools->addWidget(button);
+    m_gaits.push_back(button);
+  }
+  gaitTools->addStretch();
+  gaits->form()->addRow(gaitTools);
+  m_walk = new QPushButton(tr("Walk with the keys"));
+  m_walk->setCheckable(true);
+  m_walk->setToolTip(
+      tr("Walk the figure around the scene as a game's character: W A S D or the arrows to walk, Shift to run, drag "
+         "to look around, Esc to stop. Where it went is one undo step. (View › Walk the figure, Ctrl+G)"));
+  gaits->form()->addRow(m_walk);
+  connect(m_walk, &QPushButton::clicked, this, [this] {
+    if(m_walkByKeys)
+      m_walkByKeys();
+  });
 
   // the transport, the time, and how it plays
   auto* playback = new Section(tr("Playback"), QStringLiteral("animation.playback"));
@@ -418,7 +448,15 @@ void AnimationPanel::refresh() {
   m_previous->setEnabled(hasKeys);
   m_next->setEnabled(hasKeys);
   m_clear->setEnabled(hasKeys);
-  m_import->setEnabled(figure() != kNoFigure);
+  const bool figured = figure() != kNoFigure;
+  m_import->setEnabled(figured);
+  for(QToolButton* gait : m_gaits)
+    gait->setEnabled(figured);
+  m_walk->setEnabled(figured || m_session.walking() != 0);
+  {
+    const QSignalBlocker quiet(m_walk);
+    m_walk->setChecked(m_session.walking() != 0);
+  }
   const int row = m_clips->currentRow();
   m_takeOff->setEnabled(row >= 0 && size_t(row) < m_rows.size());
   if(row >= 0 && size_t(row) < m_rows.size())

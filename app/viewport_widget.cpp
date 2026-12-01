@@ -16,6 +16,29 @@ constexpr int kGizmoSendMs = 16;
 // How long the wheel rests before its turns are one gesture ended, ms: a notch's turns come tens of ms
 // apart, and a pause this long reads as done (the history's merge window, which its old moves took)
 constexpr int kWheelPauseMs = int(doc::History::kMergeWindow.count());
+// How often a walked figure steps, ms: a display's frame at 60 Hz (the session steps it by the time since)
+constexpr int kWalkTickMs = 16;
+// The ways the keys walk a figure, as bits of what is held
+enum WalkWay : uint8_t { kWalkAhead = 1, kWalkBack = 2, kWalkLeft = 4, kWalkRight = 8 };
+// The way `key` walks: W A S D, as a game's, and the arrows; none for another
+uint8_t walkWayOf(int key) {
+  switch(key) {
+    case Qt::Key_W:
+    case Qt::Key_Up:
+      return kWalkAhead;
+    case Qt::Key_S:
+    case Qt::Key_Down:
+      return kWalkBack;
+    case Qt::Key_A:
+    case Qt::Key_Left:
+      return kWalkLeft;
+    case Qt::Key_D:
+    case Qt::Key_Right:
+      return kWalkRight;
+    default:
+      return 0;
+  }
+}
 }  // namespace
 
 ViewportWidget::ViewportWidget(render::Device& device, QWidget* parent)
@@ -33,6 +56,11 @@ ViewportWidget::ViewportWidget(render::Device& device, QWidget* parent)
   connect(&m_gizmoSend, &QTimer::timeout, this, [this] {
     if(m_session && m_gizmoDrag)
       m_session->dragGizmo(m_gizmoAt);
+  });
+  m_walkTicker.setInterval(kWalkTickMs);
+  connect(&m_walkTicker, &QTimer::timeout, this, [this] {
+    if(m_session)
+      m_session->tickWalking();
   });
   m_wheelEnd.setSingleShot(true);
   m_wheelEnd.setInterval(kWheelPauseMs);
@@ -174,6 +202,10 @@ void ViewportWidget::endGizmoDrag(glm::vec2 at) {
 
 void ViewportWidget::focusOutEvent(QFocusEvent* event) {
   QWidget::focusOutEvent(event);
+  // the keys' releases won't come here: the walked figure stops where it is, and walks on once they're held again
+  m_walkKeys = 0;
+  m_walkRun  = false;
+  sendWalk();
   if(m_session)
     m_session->endViewGesture();  // a drag's release won't come here
   // the focus gone mid-drag (another window, a dialog): the release won't come here, so the drag ends
@@ -197,11 +229,54 @@ void ViewportWidget::leaveEvent(QEvent* event) {
 }
 
 void ViewportWidget::keyPressEvent(QKeyEvent* event) {
-  // F and Shift+F are the View menu's (the selection, or everything), as its shortcuts come first
-  if(event->key() == Qt::Key_Escape && m_session)
+  // F and Shift+F are the View menu's (the selection, or everything), as its shortcuts come first; Esc
+  // stops a walk, else selects nothing
+  if(walkKey(event, true))
+    return;
+  if(event->key() == Qt::Key_Escape && m_session && m_session->walking() != 0)
+    m_session->stopWalking();
+  else if(event->key() == Qt::Key_Escape && m_session)
     m_session->setSelected(0);
   else
     QWidget::keyPressEvent(event);
+}
+
+void ViewportWidget::keyReleaseEvent(QKeyEvent* event) {
+  if(!walkKey(event, false))
+    QWidget::keyReleaseEvent(event);
+}
+
+bool ViewportWidget::walkKey(QKeyEvent* event, bool held) {
+  if(!m_session || m_session->walking() == 0)
+    return false;
+  const uint8_t way = walkWayOf(event->key());
+  if(way == 0 && event->key() != Qt::Key_Shift)
+    return false;
+  if(!event->isAutoRepeat()) {
+    if(way != 0)
+      m_walkKeys = held ? uint8_t(m_walkKeys | way) : uint8_t(m_walkKeys & ~way);
+    m_walkRun = event->key() == Qt::Key_Shift ? held : (event->modifiers() & Qt::ShiftModifier) != 0;
+    sendWalk();
+  }
+  event->accept();
+  return true;
+}
+
+void ViewportWidget::sendWalk() {
+  if(!m_session || m_session->walking() == 0)
+    return;
+  const auto  on   = [this](uint8_t way) { return (m_walkKeys & way) != 0 ? 1.0f : 0.0f; };
+  m_session->setWalkInput({.move = glm::vec2(on(kWalkRight) - on(kWalkLeft), on(kWalkAhead) - on(kWalkBack)), .run = m_walkRun});
+}
+
+void ViewportWidget::walkingChanged() {
+  m_walkKeys = 0;
+  m_walkRun  = false;
+  if(m_session && m_session->walking() != 0) {
+    setFocus();  // the keys walk it
+    m_walkTicker.start();
+  } else
+    m_walkTicker.stop();
 }
 
 }  // namespace fv::app

@@ -69,11 +69,13 @@ private:
 /// strip (set, taken off, moved, gone to, auto-keyed as it is edited); and its frames rendered
 /// (FrameSequence). While the timeline plays, a timer moves it on (session::Session::tickAnimation) at the
 /// rate the frames are drawn. Play and Pause are kept between runs, and a scene opened plays as last chosen
-/// (the old app's).
+/// (the old app's). Its Gaits put an idle, a walk or a light run made from the figure's skeleton on it as
+/// a loop (session::Session::putGait), and walk it by the keys (View › Walk the figure).
 class AnimationPanel final : public QWidget {
 public:
-  /// The panel of `session`'s timeline; `renderFrames` asks for the frames to save (File › Save Animation Frames)
-  AnimationPanel(session::Session& session, std::function<void()> renderFrames);
+  /// The panel of `session`'s timeline; `renderFrames` asks for the frames to save (File › Save Animation
+  /// Frames), `walk` starts or stops walking the figure by the keys (View › Walk the figure)
+  AnimationPanel(session::Session& session, std::function<void()> renderFrames, std::function<void()> walk);
   ~AnimationPanel() override;
 
   /// What moves in the document, read again: after an edit, an open, a selection
@@ -86,11 +88,11 @@ public:
   /// Plays what moves in the scene opened for the run, and says in the log, as the window goes, how many
   /// of its frames were drawn while it played: an unattended run's (--play)
   void playForRun();
+  /// The figure an animation goes on, a gait or a walk: the one selected, else the last selected, else
+  /// the only character or the only figure (morphTarget, the Morphs and Pose tabs'); kNoFigure for none
+  uint32_t figure();
 
 private:
-  /// The figure an animation goes on: the one selected, else the last selected, else the only character
-  /// or the only figure (morphTarget, the Morphs and Pose tabs'); kNoFigure for none
-  uint32_t figure();
   /// The prop whose keys the strip shows: the one selected; 0 for none
   uint32_t keyed() const;
   /// The clips in the scene, listed again when they changed
@@ -106,6 +108,7 @@ private:
 
   session::Session&     m_session;
   std::function<void()> m_renderFrames;
+  std::function<void()> m_walkByKeys;
   Controls              m_controls;     // speed, loop, frame rate, length
   QTimer                m_ticker;       // while it plays
   QTimer                m_scrub;        // the slider's newest time, sent at most a display's frame apart
@@ -123,6 +126,8 @@ private:
   QToolButton *m_key = nullptr, *m_unkey = nullptr, *m_previous = nullptr, *m_next = nullptr, *m_clear = nullptr;
   QCheckBox*   m_autoKey = nullptr;
   QPushButton* m_render  = nullptr;
+  std::vector<QToolButton*> m_gaits;          // an idle, a walk and a light run put on the figure
+  QPushButton*              m_walk = nullptr;  // walking it by the keys
   /// Each listed clip: its prop, and its place among its model's clips (-1 for a figure's DAZ animation)
   struct Row {
     uint32_t prop = 0;

@@ -128,6 +128,9 @@ public:
   /// camera and orbits it (moving it), locks it and orbits again (holding it), goes back to the free view
   /// and undoes what moved, saying in the log what each did: the cameras, for an unattended run (--cameras)
   void camerasWhenDrawn();
+  /// Once the scene opened is drawn, walks its first DAZ figure by the keys, stops and undoes it, saying in
+  /// the log how far it went and how many frames were drawn a second: an unattended run's (--walk)
+  void walkWhenDrawn();
 
 protected:
   void closeEvent(QCloseEvent* event) override;
@@ -148,6 +151,11 @@ private:
   void newDocument();
   /// View › Frame (F): the props chosen in the Scene tab, else the selected one, else the scene
   void frameChosen();
+  /// View › Walk the figure (Ctrl+G): walks the Animation tab's figure by the keys, or stops walking it
+  void toggleWalk();
+  /// The session's walk started or stopped: the viewport takes the keys or lets them go, and the menu and
+  /// the Animation tab say so
+  void walkChanged();
   /// Saves the document to its scene file, or asks where when it has none
   /// @return whether it was saved
   bool save();
@@ -187,6 +195,7 @@ private:
   std::unique_ptr<session::Session>            m_session;           // draws with m_viewport
   QAction*                                     m_undo   = nullptr;  // the Edit menu's
   QAction*                                     m_redo   = nullptr;
+  QAction*                                     m_walk   = nullptr;  // the View menu's Walk the figure
   QLabel*                                      m_status = nullptr;
   QTimer                                       m_statusTimer;
   ImageSaver*                                  m_imageSaver    = nullptr;  // a child: File › Save Image

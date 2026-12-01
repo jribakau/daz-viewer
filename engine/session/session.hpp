@@ -43,6 +43,7 @@ struct Shape;
 struct ShapeValues;
 struct Reshaped;
 struct PoseValue;
+enum class Gait : uint8_t;
 }  // namespace fv::daz
 
 namespace fv::session {
@@ -55,6 +56,7 @@ struct DrawStats;
 class Planet;
 struct PlanetMade;
 class Plants;
+struct Walk;
 }  // namespace detail
 
 /// What a session draws its document with: the window's viewport (render::Viewport, through the
@@ -161,6 +163,7 @@ public:
       View,         ///< what the view did, or wouldn't (a locked camera looked through)
       Animation,    ///< a DAZ animation put on a figure (openAnimation)
       World,        ///< the World tab's planet (setBackdrop)
+      Walk,         ///< a figure walked by the keys (startWalking)
     };
     About       about = About::Open;  ///< what it is about
     std::string text;                 ///< what to say, a sentence
@@ -720,6 +723,42 @@ public:
   void clearKeys(uint32_t id);
   /// What to call, on the UI thread, once the timeline has moved or how it plays has changed
   void setAnimationListener(std::function<void()> listener) { m_animationListener = std::move(listener); }
+  /// Puts DAZ figure `id` through `gait` (daz/gait.hpp: an idle, a walk, a light run, made from its
+  /// skeleton) on the timeline: a loop of it as the figure's DAZ animation, playing from its start, as
+  /// Import puts one on (an undo step, said in a notice). A scene file keeps it as its `figure.animation`
+  /// of "fv:gait/<gait>", which is made again as the file opens. One without a hip, legs and feet can't.
+  void putGait(uint32_t id, daz::Gait gait);
+
+  // ---- walking a figure by the keys (session_walk.cpp)
+  /// What the keys ask of the figure walked: which way on the ground as the view looks (x to its right, y
+  /// away from it, each -1 to 1), and whether it runs
+  struct WalkInput {
+    glm::vec2 move = glm::vec2(0.0f);
+    bool      run  = false;
+  };
+  /// Walks DAZ figure `id` by the keys (View › Walk the figure), as a game's third-person character: it
+  /// stands at ease, walks and runs where setWalkInput asks (daz/gait.hpp's gaits, mixed by its pace, a
+  /// stride a cycle so its feet don't slide), turning to face its way, on the level it stands on; the free
+  /// view follows it from behind, orbited and dollied as ever. Each step is a version but no undo step, as
+  /// the timeline's frames are, its model reshaped as fast as it can be and placed at once; stopWalking
+  /// makes where it went one step. The timeline stops, and a camera looked through gives way to the free
+  /// view. A walk already under way stops first.
+  /// @return whether it walks; one that isn't a figure with a hip, legs and feet doesn't (a notice says why)
+  bool startWalking(uint32_t id);
+  /// Stops walking: the figure stands where it went, an undo step ("Walk <name>"; none when it went
+  /// nowhere), in the pose it had as it set off. An undo, a redo, an open, File › New and Play stop it first.
+  void stopWalking();
+  /// The figure walked (doc::Prop::id); 0 for none
+  uint32_t walking() const;
+  /// What the keys ask from now on
+  void setWalkInput(const WalkInput& input);
+  /// A step of the walk by the time since the last, at most a tenth of a second: the app's timer, a
+  /// display's frame apart. The UI never waits on it.
+  void tickWalking();
+  /// A step of the walk of `seconds`
+  void stepWalking(float seconds);
+  /// What to call, on the UI thread, once walking starts or stops
+  void setWalkListener(std::function<void()> listener) { m_walkListener = std::move(listener); }
 
   const SceneInfo& sceneInfo() const { return m_info; }
   /// Why each open failed since the last call, in order; each is given once
@@ -1019,6 +1058,15 @@ private:
   void changeKeys(uint32_t id, doc::Keys keys, std::string label);
   /// Tells the animation listener
   void animationChanged();
+  // walking a figure (session_walk.cpp)
+  /// Whether the document moves of itself: the timeline plays, or a figure walks (what shows it reads it
+  /// ten times a second, and a frame drawn isn't logged)
+  bool moving() const;
+  /// The walk ends: `record`, the figure stays where it went as an undo step, in its pose as it set off;
+  /// else (the document left, the figure gone) it is dropped as it stands
+  void endWalk(bool record);
+  /// The view looks at the walked figure: at once from behind it (`jump`), else after it by `seconds`
+  void followWalker(float seconds, bool jump);
 
   Display&                 m_display;
   ToUi                     m_toUi;
@@ -1159,6 +1207,9 @@ private:
   // the figures' DAZ animations a scene file named, each read or being read: done, or the loads it was
   // asked for in (read again if those were stopped while the document stayed)
   std::map<std::shared_ptr<const doc::FigureAnimation>, std::stop_token> m_animationReads;
+  // the figure walked by the keys (session_walk.cpp), and who is told it starts or stops
+  std::unique_ptr<detail::Walk> m_walk;
+  std::function<void()>         m_walkListener;
   // the backdrop's planet (session_world.cpp): made and streamed on workers of its own, made the first time
   // one is asked for; where its files are, what came of the last made, and who is told it changed
   std::unique_ptr<detail::Planet> m_planet;

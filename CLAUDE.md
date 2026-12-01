@@ -2,7 +2,7 @@
 
 The renderer fork has its own guide: [native/vk_gltf_renderer/CLAUDE.md](native/vk_gltf_renderer/CLAUDE.md).
 
-## The native app (branch fv-native)
+## The native app (branch develop)
 
 A Qt 6 app (`app/`) with the engine in-process (`engine/`), replacing the Tauri app and the renderer
 process piece by piece; both of those keep building as before until then. The engine draws on a render
@@ -366,6 +366,25 @@ keys the selected prop; File › Save Animation Frames (`app/frame_sequence.*`) 
 divided evenly at the rate chosen (the old app's clipTimes), each refined to its still as the turntable does (both a
 `StillSequence`, `app/still_sequence.*`). `--play` plays a smoke run's scene and logs its frames drawn a second,
 `--animation <library path>` puts a DAZ animation on its first figure, and `--frames folder` saves its first four frames.
+
+A DAZ figure's gaits (`daz/gait.*`, `daz::GaitRig`): an idle, a walk and a light run made from its own skeleton, its
+joints found by their bones' names across Genesis 2 to 9 (retarget.hpp's `readBoneName`, the shallowest of a kind: a
+limb's Bend, not its Twist). A gait is made in the figure's axes (+Y up, +Z ahead, +X its left) and turned into each
+bone's channels by `poseRotationOf`; a knee, an elbow, an ankle in the swing and the toes bend about their own bend
+channel's axis (`Joint::hinge`), so the bend lands on that channel alone. The stance's thigh is solved on a two-link leg
+so the planted ankle passes under the hip at an even pace (`LegCycle`), and `grounded` stands the hip so the lowest sole
+is on the floor, a run's flight above it; `stride` is what a cycle carries the figure while its foot is flat, so a
+figure moved a stride a cycle doesn't slide. Its tests pose the library's Genesis 2, 3, 8 and 9 skeletons through
+`boneLocals` against the design (`FV_DAZ_LIBRARY`). The Animation tab's Gaits put one on a figure as its DAZ animation
+(`Session::putGait`, a loop of `kGaitClipFps` keys, saved as `figure.animation` `fv:gait/<gait>` and made again as the
+file opens). View › Walk the figure (Ctrl+G; `session/session_walk.*`, the controller `session/walker.*`) walks one by
+the keys as a third-person character: `ViewportWidget` holds W A S D, the arrows and Shift and steps it a frame at a
+time (`tickWalking`), the idle, walk and run mixed by its pace, on the level it stood on (no collision yet); each step
+a version as no undo step, as the timeline's frames are (`moving()`: the panels read it ten times a second, frames
+aren't logged, the skin's rain waits), placed at once and reshaped as fast as it can be; the free view follows it
+(`OrbitCamera::follow`). Stopping (Esc, the action again, an undo, a redo, an open, File › New, Play) makes where it
+went one step (`Walk <name>`) in the pose it set off in (`Walk::channels`). `--walk` walks a smoke run's first figure
+and logs the frames drawn a second.
 
 File › Render Image (`app/image_render.*`, the old app's Export › Image) renders the picture at any size: the old presets,
 the view's own in the frame guide's shape, or one typed, at most `render::kMostPictureSide` a side (`render/picture.hpp`).

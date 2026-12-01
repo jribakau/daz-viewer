@@ -23,6 +23,7 @@
 #include "app/view_cameras.hpp"
 #include "app/viewport_overlays.hpp"
 #include "app/viewport_widget.hpp"
+#include "app/walk_smoke.hpp"
 #include "app/wardrobe_panel.hpp"
 #include "app/world_panel.hpp"
 #include "engine/daz/editable.hpp"
@@ -143,7 +144,7 @@ MainWindow::MainWindow(render::Device& device)
         m_sidebar->showTab("material");
         m_materialPanel->pick(material, std::move(group), std::move(groupName));
       });
-  m_animationPanel = new AnimationPanel(*m_session, [this] { m_frameSequence->dialog(); });
+  m_animationPanel = new AnimationPanel(*m_session, [this] { m_frameSequence->dialog(); }, [this] { toggleWalk(); });
   m_physicsPanel   = new PhysicsPanel(*m_session, [this] { return m_morphsPanel->figure(); });
   m_sidebar->addTab("scene", tr("Scene"), tr("What is in the scene, and where each prop stands"), m_scenePanel);
   m_sidebar->addTab("morphs", tr("Morphs"),
@@ -165,6 +166,7 @@ MainWindow::MainWindow(render::Device& device)
                        "them, and save their frames"),
                     m_animationPanel);
   m_session->setAnimationListener([this] { m_animationPanel->showTime(); });
+  m_session->setWalkListener([this] { walkChanged(); });
   // a click in the view picks a bone, and the gizmo is drawn, while the Pose tab shows; the Wardrobe tab
   // lists a row's colours from the Library's index, which is read once it shows
   m_sidebar->setTabListener([this](const QString& tab) {
@@ -355,6 +357,11 @@ void MainWindow::buildMenus() {
   // the selection, else everything (the old app's F); everything (Shift+F)
   view->addAction(tr("&Frame the selection, or everything"), QKeySequence(Qt::Key_F), this, [this] { frameChosen(); });
   view->addAction(tr("Frame &all"), QKeySequence(Qt::SHIFT | Qt::Key_F), this, [this] { m_session->frameScene(); });
+  m_walk = view->addAction(tr("&Walk the figure"), QKeySequence(Qt::CTRL | Qt::Key_G), this, [this] { toggleWalk(); });
+  m_walk->setCheckable(true);
+  m_walk->setToolTip(
+      tr("Walk the selected DAZ figure around the scene as a game's character, the view following it: W A S D or the "
+         "arrows to walk, Shift to run, drag to look around, Esc to stop. Where it went is one undo step."));
   buildFrameMenu(view->addMenu(tr("F&rame guide")));
   m_displayMenu->addToMenu(view);
   m_overlays->addToMenu(view);
@@ -412,6 +419,24 @@ void MainWindow::frameChosen() {
     m_session->frameScene();
   else
     m_session->frameProps(chosen);
+}
+
+void MainWindow::toggleWalk() {
+  if(m_session->walking() != 0)
+    m_session->stopWalking();
+  else
+    m_session->startWalking(m_animationPanel->figure());
+  m_walk->setChecked(m_session->walking() != 0);  // a walk that couldn't start leaves it unchecked
+}
+
+void MainWindow::walkChanged() {
+  m_viewport->walkingChanged();
+  m_walk->setChecked(m_session->walking() != 0);
+  m_animationPanel->refresh();
+}
+
+void MainWindow::walkWhenDrawn() {
+  new WalkSmoke(*m_session, this);
 }
 
 void MainWindow::newDocument() {

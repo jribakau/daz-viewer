@@ -401,8 +401,8 @@ void Session::updateSkinRain() {
       ++m_skinWaterVersion;
     return true;
   });
-  if(m_playback.playing)
-    return;  // its frames ride the water as it is; a pass runs for the one it stops at (pause, a draw)
+  if(moving())
+    return;  // its frames (played or walked) ride the water as it is; a pass runs for the one it stops at
   for(const doc::Prop& prop : version->props) {
     if(prop.kind != doc::Prop::Kind::Daz || !prop.rain || !prop.rain->on || !prop.model || !doc::drawn(*version, prop))
       continue;

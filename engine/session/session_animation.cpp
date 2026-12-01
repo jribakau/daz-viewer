@@ -4,6 +4,7 @@
 
 #include "engine/core/cancel.hpp"
 #include "engine/daz/editable.hpp"
+#include "engine/daz/gait.hpp"
 #include "engine/daz/pose.hpp"
 #include "engine/daz/pose_clip.hpp"
 #include "engine/io/scene_animation.hpp"
@@ -33,6 +34,9 @@ constexpr auto kPlayingRefresh = std::chrono::milliseconds(100);
 constexpr float kLongestStep = 0.25f;
 // How near its end a timeline stands to be at its end, seconds: what Play from there starts over from
 constexpr float kAtEnd = 1e-3f;
+// The keys a second of a gait's loop put on a figure (daz/gait.hpp): a frame of a 30 fps timeline each,
+// so a step's contacts land on keys; the curves are smooth enough that its keys between are straight
+constexpr float kGaitClipFps = 30.0f;
 
 // Whether `prop` is a DAZ figure whose model is behind its dials (session.cpp's `behind`)
 bool stillShaping(const doc::Prop& prop) {
@@ -125,6 +129,23 @@ std::string stemOf(std::string_view file) {
   const std::string_view base = file.substr(file.find_last_of("/\\") + 1);
   return std::string(base.substr(0, base.rfind('.')));
 }
+
+// What a DAZ animation of library path `asset` is called: a gait's name ("Light run"), else its file's
+std::string animationName(std::string_view asset) {
+  if(const std::optional<daz::Gait> gait = daz::gaitOfAsset(asset))
+    return std::string(daz::gaitLabel(*gait));
+  return stemOf(asset);
+}
+
+// `figure`'s loop of `gait`, its joints where `shape` stands them (none: at rest); none for a figure
+// without a hip, legs and feet
+std::shared_ptr<const daz::FigureClip> gaitClipOf(const daz::EditableFigure& figure, const daz::Shape* shape, daz::Gait gait) {
+  std::span<const daz::PosedBone> shaped;
+  if(shape)
+    shaped = shape->bones;
+  const std::optional<daz::GaitRig> rig = daz::GaitRig::of(figure.rig(), figure.poseRig(), shaped);
+  return rig ? std::make_shared<const daz::FigureClip>(rig->clip(gait, kGaitClipFps)) : nullptr;
+}
 }  // namespace
 
 namespace detail {
@@ -175,7 +196,7 @@ std::shared_ptr<const doc::Animation> animationOf(const io::SceneProp& prop) {
     // as the file has it, read from its file once its figure is (Session::readAnimations); a VaM clip never
     const io::SceneAnimation::Figure& saved = *read.figure;
     const std::string                 name =
-        saved.vam && !saved.vamClip.empty() ? saved.vamClip : stemOf(saved.asset.empty() ? saved.path : saved.asset);
+        saved.vam && !saved.vamClip.empty() ? saved.vamClip : animationName(saved.asset.empty() ? saved.path : saved.asset);
     auto figure = std::make_shared<doc::FigureAnimation>(
         doc::FigureAnimation{.name = name, .asset = saved.asset, .time = saved.time, .vam = saved.vam});
     if(saved.asset.empty())
@@ -271,7 +292,7 @@ void Session::animationChanged() {
 
 void Session::documentShown() {
   const auto now = Clock::now();
-  if(m_playback.playing && now - m_toldPlaying < kPlayingRefresh) {
+  if(moving() && now - m_toldPlaying < kPlayingRefresh) {
     // what is drawn of it keeps up with each frame: the view through a camera that moves, the markers
     // of the cameras and lights that do; the panels read it ten times a second
     followViewCamera();
@@ -353,6 +374,7 @@ void Session::tickAnimation() {
 }
 
 void Session::play() {
+  stopWalking();  // the timeline moves the figures, not the keys
   const float end = timelineEnd();
   if(end <= 0.0f || !animated())
     return;
@@ -615,6 +637,24 @@ void Session::openAnimation(uint32_t id, const std::string& file, const std::fil
   });
 }
 
+void Session::putGait(uint32_t id, daz::Gait gait) {
+  const std::string name(daz::gaitLabel(gait));
+  const doc::Prop*  prop = m_doc.scene->find(id);
+  if(!prop || !prop->figure || !prop->shaping) {
+    m_errors.push_back(std::format("{} is a gait for a DAZ figure. Select one first, then put it on.", name));
+    return;
+  }
+  std::shared_ptr<const daz::FigureClip> clip = gaitClipOf(*prop->figure, prop->shape.get(), gait);
+  if(!clip) {
+    std::string said = std::format("{} has no hip, legs and feet to walk on.", prop->name);
+    m_notices.push_back({.about = Notice::About::Animation, .text = said});
+    m_errors.push_back(std::move(said));
+    return;
+  }
+  stopWalking();  // the timeline moves it now
+  putAnimation(id, name, daz::gaitAsset(gait), {}, std::move(clip), true, m_history.mark());
+}
+
 void Session::putAnimation(uint32_t                                      id,
                            std::string                                   name,
                            std::string                                   file,
@@ -810,7 +850,8 @@ void Session::readAnimations() {
       continue;
     m_animationReads[wanted] = m_loads.get_token();
     ++m_importsUnderWay;
-    postLoad(wanted->name, [this, id = prop.id, who = prop.name, figure = prop.figure, wanted, daz = m_daz](std::stop_token stop) {
+    postLoad(wanted->name, [this, id = prop.id, who = prop.name, figure = prop.figure, shape = prop.shape, wanted,
+                            daz = m_daz](std::stop_token stop) {
       // by its library path in the library's folders, else where it is on disk in a content folder of its
       // own (Library::placeOf reads the disk: here, not on the UI thread)
       std::string                      path = wanted->asset;
@@ -830,7 +871,12 @@ void Session::readAnimations() {
       std::shared_ptr<const daz::FigureClip> clip;
       // what fails is said, and the read is over all the same: it isn't asked for again
       try {
-        if(!store || path.empty()) {
+        if(const std::optional<daz::Gait> gait = daz::gaitOfAsset(wanted->asset)) {
+          // a gait: no file's, made again from the figure as it was put on
+          clip = gaitClipOf(*figure, shape.get(), *gait);
+          if(!clip)
+            problem = std::format("{}'s {}: it has no hip, legs and feet to walk on", who, wanted->name);
+        } else if(!store || path.empty()) {
           const std::u8string where = wanted->file.u8string();
           problem = std::format("{}'s animation {} isn't in a DAZ content library", who,
                                 wanted->asset.empty() ? std::string(where.begin(), where.end()) : wanted->asset);

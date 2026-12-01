@@ -33,6 +33,8 @@ public:
   void pan(float dx, float dy, float viewWidth, float viewHeight, const scene::Framing& framing);
   /// Moves toward the target (`steps` > 0) or away, never through it.
   void dolly(float steps);
+  /// Looks at `target` from as far and as turned as it looks now: what follows a walked figure
+  void follow(const glm::vec3& target) { m_target = target; }
 
   glm::vec3 eye() const;
   glm::vec3 target() const { return m_target; }
