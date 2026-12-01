@@ -18,9 +18,7 @@
     "assets": "cargo run -q --manifest-path src-tauri/Cargo.toml --example assets --",
     "tauri": "tauri",
     "renderer:build": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1",
-    "renderer:test": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1 -Test",
-    "app:build": "cmake --preset windows && cmake --build --preset windows-release",
-    "app:test": "ctest --preset windows-release"
+    "renderer:test": "powershell -NoProfile -ExecutionPolicy Bypass -File native/setup.ps1 -Test"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "1.1.1",
