@@ -3,7 +3,10 @@
   // one clip plays at a time. A glTF or GLB model brings its own; a DAZ animation (a pose file with keys
   // over time) is opened onto a figure, from the Library or with Import, and can be removed again; so
   // is a VaM scene's Timeline clip, which plays through Physics mode, the scene's other clips a pick away.
+  // A DAZ figure's gaits (idle, walk, light run) are made from its skeleton and play as its animation; Walk
+  // it starts play mode walking the figure from behind by the keys.
   import { open } from '@tauri-apps/plugin-dialog'
+  import { play } from '../lib/play.svelte'
   import { native } from '../lib/state/native.svelte'
   import { app } from '../lib/state/app.svelte'
   import { inTauri } from '../lib/ipc'
@@ -51,6 +54,16 @@
 
   // a DAZ animation onto the figure the panels are for, playing once it's in
   const canImport = $derived(inTauri && native.anyPosable)
+
+  // the figure's gaits, made from its skeleton (anim.gait): a figure with no legs says so
+  const figure = $derived(native.anyPosable ? native.figure : null)
+  const GAITS = [
+    { id: 'idle', label: 'Idle', title: 'Standing at ease: its weight shifting from foot to foot, breathing, now and then looking aside' },
+    { id: 'walk', label: 'Walk', title: 'A relaxed walk on the spot, at its own pace' },
+    { id: 'run', label: 'Light run', title: 'A jog on the spot, both feet off the ground between steps' },
+  ] as const
+  const gait = (id: string) =>
+    figure && native.cmd('anim.gait', { prop: figure, gait: id }).catch((e) => app.notify(String((e as Error).message ?? e), 'warn'))
   async function importAnimation() {
     const root = app.settings.dazLibraryRoot
     const path = await open({
@@ -89,6 +102,19 @@
     <button class="ghost" onclick={importVam} title="Play a Virt-A-Mate scene's Timeline clip (its .json, or a .var package) on the selected figure, in Physics mode"><Icon name="folder" size={13} />VaM…</button>
   {/if}
 {/snippet}
+
+{#if figure}
+  <Section title="Gaits" id="anim.gaits">
+    <div class="gaits">
+      {#each GAITS as g (g.id)}
+        <button onclick={() => gait(g.id)} title={g.title}>{g.label}</button>
+      {/each}
+    </div>
+    <button class="primary walk" onclick={() => figure && void play.start(figure)} title="Walk the figure about the scene by the keys, the camera behind it: W A S D walk, Shift runs, the mouse looks around, Esc stops. Where it went is one undo step.">
+      <Icon name="play" size={13} />Walk it with the keys
+    </button>
+  </Section>
+{/if}
 
 {#if !clips.length}
   <div class="empty">
@@ -215,5 +241,16 @@
 
   .empty .import {
     margin-top: 10px;
+  }
+
+  .gaits {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .walk {
+    width: 100%;
   }
 </style>

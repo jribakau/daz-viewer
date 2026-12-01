@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PLAY_KEY, PLAY_KEYS, carSpeedText, heightText, playHints, playKeys, speedText } from '../src/lib/playKeys'
+import { PLAY_KEY, PLAY_KEYS, carSpeedText, heightText, paceText, playHints, playKeys, speedText } from '../src/lib/playKeys'
 
 describe('play keys', () => {
   it('sends the keys held as the renderer reads them (fv::play::Key)', () => {
@@ -39,6 +39,17 @@ describe('play keys', () => {
     expect(playHints({ active: true, mode: 'walk', eye: false })).toContain('X eye adapt on')
     expect(playHints({ active: true, mode: 'fly', eye: false })).toContain('X eye adapt on')
     expect(playHints({ active: true, mode: 'walk' })).toContain('X eye adapt off')
+  })
+
+  it('tells what to press walking a figure from behind', () => {
+    const hints = playHints({ active: true, mode: 'figure', figure: 'Genesis 9' })
+    expect(hints).toContain('WASD walk')
+    expect(hints).toContain('Shift run')
+    expect(hints).toContain('Esc stop')
+    // no jump, torch, ship or car of its own
+    expect(hints.some((h) => /^(Space|L|B|N|F) /.test(h))).toBe(false)
+    expect(paceText(0.01)).toBe('Standing')
+    expect(paceText(1.34)).toBe('1.3 m/s')
   })
 
   it('tells what to press at the wheel, and where a car is to get into', () => {

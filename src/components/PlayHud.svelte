@@ -1,9 +1,9 @@
 <script lang="ts">
   // Play mode's heads-up display over the view: a dot to aim with on foot, what F does here, the
-  // ship's speed, height and throttle in flight, a car's speed, gear and handbrake, the game's clock
-  // and how fast it runs, and the keys.
+  // ship's speed, height and throttle in flight, a car's speed, gear and handbrake, the figure walked and
+  // its pace, the game's clock and how fast it runs, and the keys.
   import { play } from '../lib/play.svelte'
-  import { carSpeedText, heightText, playHints, speedText } from '../lib/playKeys'
+  import { carSpeedText, heightText, paceText, playHints, speedText } from '../lib/playKeys'
   import { scaleText } from '../lib/playClock'
   import { clock, clockHour } from '../lib/sunPath'
   import { app } from '../lib/state/app.svelte'
@@ -38,6 +38,11 @@
         <span class="label">Full</span><span class="value">{speedText(t.range ?? 0)}</span>
       </div>
       {#if t.boost}<div class="boost">Boost</div>{/if}
+    </div>
+  {/if}
+  {#if t.mode === 'figure'}
+    <div class="gauges">
+      <div class="gauge"><span class="label">{t.figure ?? 'Figure'}</span><span class="value">{paceText(t.speed ?? 0)}</span></div>
     </div>
   {/if}
   {#if t.mode === 'drive'}

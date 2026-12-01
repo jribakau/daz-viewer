@@ -4,7 +4,8 @@
 // back and stops); the keys held and the mouse's moves go to the renderer as `play` input events, and
 // its `play` topic says what the HUD shows. B puts a ship down ahead (the app's own when the scene has
 // none). X puts the eye off or on (the view's exposure adapting as the walker's eye does), which the
-// settings keep for the next play. The game's clock (playClock.ts) runs here: [ and ] step its scale,
+// settings keep for the next play. Started with a DAZ figure (the Anim tab's Walk it), the keys walk that
+// figure from behind instead, its gaits mixed by its speed (pose/gait.hpp in the renderer). The game's clock (playClock.ts) runs here: [ and ] step its scale,
 // and the sky moves by it, one step of the history however long it runs.
 
 import { invoke } from '@tauri-apps/api/core'
@@ -61,7 +62,8 @@ class Play {
     else void this.start()
   }
 
-  async start() {
+  /** Play mode on, on foot where the view is; with `figure` (a DAZ figure's prop), walking it from behind */
+  async start(figure?: string) {
     const el = this.el
     if (this.on || !el || !native.base) return
     // the lock is asked for in the key press's or the click's own turn, which a browser requires
@@ -93,7 +95,7 @@ class Play {
     }
     try {
       await native.cmd('select', { prop: null }, { touch: false }).catch(() => {})
-      await native.cmd('play.start', { ...(ship ? { ship } : {}), cars, eye: app.settings.playEye })
+      await native.cmd('play.start', { ...(ship ? { ship } : {}), cars, eye: app.settings.playEye, ...(figure ? { figure } : {}) })
     } catch (e) {
       app.notify(`Play: ${(e as Error).message ?? e}`, 'error')
       await this.stop(false)

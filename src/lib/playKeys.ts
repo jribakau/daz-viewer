@@ -55,7 +55,9 @@ export function playKeys(held: Iterable<string>): number {
 /** What the renderer says of play mode: its `play` topic (fv_host_play.cpp) */
 export interface PlayTopic {
   active: boolean
-  mode?: 'walk' | 'enter' | 'fly' | 'drive' | 'exit'
+  mode?: 'walk' | 'enter' | 'fly' | 'drive' | 'exit' | 'figure'
+  /** the DAZ figure walked from behind (mode `figure`): its name */
+  figure?: string | null
   prompt?: string
   /** the ship's or the car's prop, while in it or getting in or out */
   ship?: string | null
@@ -87,11 +89,18 @@ export function playHints(t: PlayTopic): string[] {
     return ['Mouse steer', 'W S throttle', 'A D slide', 'Space Ctrl up, down', 'Q E roll', 'Shift boost', `V ${t.view === 'cockpit' ? 'chase camera' : 'cockpit'}`, eye, '[ ] time', 'Esc stop']
   if (t.mode === 'drive')
     return ['W drive', 'S brake, reverse', 'A D steer', 'Space handbrake', 'Shift power', 'Mouse look', `V ${t.view === 'cockpit' ? 'chase camera' : 'driver’s seat'}`, eye, '[ ] time', 'Esc stop']
+  if (t.mode === 'figure') return ['WASD walk', 'Shift run', 'Mouse look around', 'Wheel nearer, further', eye, '[ ] time', 'Esc stop']
   if (t.mode === 'walk') {
     const near = t.ships && t.cars ? 'a ship or car' : t.cars ? 'a car' : 'a ship'
     return ['WASD walk', 'Shift run', 'Space jump', `L torch ${t.torch ? 'off' : 'on'}`, eye, 'B ship here', 'N car here', ...(t.ships || t.cars ? [`F get in, near ${near}`] : []), '[ ] time', 'Esc stop']
   }
   return []
+}
+
+/** A walked figure's pace for the HUD: metres a second to a tenth, standing still under a tenth */
+export function paceText(metresPerSecond: number): string {
+  const v = Math.abs(metresPerSecond)
+  return v < 0.05 ? 'Standing' : `${v.toFixed(1)} m/s`
 }
 
 /** A car's speed for the HUD: kilometres an hour */
