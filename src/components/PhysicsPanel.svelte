@@ -1,7 +1,8 @@
 <script lang="ts">
   // The Physics tab: what moves by itself on the figure in use, in one place. Physics mode (a
   // ragdoll whose muscles hold the pose the Pose tab sets; a drag pulls a part, a pin holds one),
-  // its cloth (dForce: drapes settled over the pose, with Live and Light cloth marked experimental),
+  // its cloth (dForce: drapes settled over the pose, with Live and Light cloth marked experimental), its
+  // strand hair simulated every frame (Dynamic hair, experimental),
   // its own body (soft flesh, the chest's bounce, contact), and rain on its skin. Each section is the
   // renderer's topic for the figure with its switch on the heading; everything goes as commands, so undo
   // and scene files follow.
@@ -68,10 +69,38 @@
     mode?: 'settle' | 'live' | 'gpu'
     /** a coarse copy of each garment simulated, its detail riding on it */
     light?: boolean
+    /** dynamic hair (renderer protocol 90): the strand hair simulated every frame */
+    hair?: DforceHair
+  }
+  interface DforceHair {
+    /** the figure wears a strand hair it can move */
+    available: boolean
+    on: boolean
+    /** moving: neither off nor at rest */
+    awake: boolean
+    /** the pull toward the hair's shape, 1 as tuned */
+    stiffness: number
+    /** the share of its speed lost every 1/60 s */
+    damping: number
+    /** how much it clings to the body where it falls near it, 0 to 1 (protocol 92) */
+    cling?: number
+    /** the share of its strands drawn while it is on, each wider (protocol 91) */
+    density?: number
+    /** how many of its strands are simulated, the rest following them (protocol 91) */
+    strands?: number
   }
   const dforce = $derived(native.propTopic<Dforce>('dforce/', figure))
   const clothFail = fail('the cloth')
   const liveOffered = $derived(!!dforce?.enabled && (native.features.dforceGpu || dforce.mode === 'gpu'))
+
+  // ---- dynamic hair (renderer protocol 90): the strand hair stepped every frame, its roots on the pose and
+  // each point drawn back toward its shape, so it trails a move, swings and settles back
+  const hair = $derived(dforce?.hair)
+  const hairFail = fail('the dynamic hair')
+  // its own switch, apart from the cloth's: dForce on or off, the hair moves
+  const hairOn = $derived(!!hair?.on)
+  const hairBatch = frameBatch<number>((latest) => (figure ? native.cmd('dforce.hair', { prop: figure, ...Object.fromEntries(latest) }).catch(hairFail) : undefined))
+  $effect(() => () => hairBatch.flush())
 
   // ---- soft flesh (renderer protocol 27): the chest, glutes, belly and thighs trail the body's motion
   // and settle back to the skin, and what is worn over them moves with them
@@ -154,7 +183,7 @@
   const rainBatch = frameBatch<number>((latest) => (figure ? native.cmd('figure.rain', { prop: figure, ...Object.fromEntries(latest) }).catch(rainFail) : undefined))
   $effect(() => () => rainBatch.flush())
 
-  const anything = $derived(!!physics?.available || !!dforce?.active || !!flesh?.available || !!bounce?.available || !!contact || !!rain)
+  const anything = $derived(!!physics?.available || !!dforce?.active || !!hair?.available || !!flesh?.available || !!bounce?.available || !!contact || !!rain)
 </script>
 
 {#if !figure}
@@ -242,6 +271,58 @@
         checked={dforce.light === true}
         onchange={(on) => native.cmd('dforce.light', { prop: figure, on }).catch(clothFail)}
       />
+    </Section>
+  {/if}
+
+  {#if hair?.available}
+    <Section
+      title={hairOn && hair.awake ? 'Dynamic hair · moving' : 'Dynamic hair'}
+      id="physics.hair"
+      tip="Experimental: the strand hair simulated every frame, as a game's is, so it trails behind when the figure is moved, posed or played, swings and settles back to its style, whether the cloth drapes or not. A few thousand of its strands are simulated and the rest follow them; it rests once it has stopped moving"
+      toggle={{ checked: hairOn, onchange: (on) => native.cmd('dforce.hair', { prop: figure, on }).catch(hairFail), title: 'Dynamic hair (experimental)' }}
+    >
+      <Slider label="Stiffness" title="How hard the hair is pulled back to its shape: low, it swings wide and sags; high, it moves with the head" value={hair.stiffness} min={0.1} max={4} step={0.05} reset={1} oninput={(v) => hairBatch.push('stiffness', v)} />
+      <Slider label="Damping" title="How soon it stops swinging: 0 swings on longest, 1 stops at once" value={hair.damping} min={0} max={1} step={0.01} reset={0.03} oninput={(v) => hairBatch.push('damping', v)} />
+      {#if hair.cling !== undefined}
+        <Slider
+          label="Body cling"
+          title="How much the hair lies on the body and clothes where it falls within a few centimetres of them, rather than spanning straight from the head over a shoulder or hanging clear of the back: 0 is the strands alone, 1 lies closest"
+          value={hair.cling}
+          min={0}
+          max={1}
+          step={0.05}
+          reset={0.5}
+          oninput={(v) => hairBatch.push('cling', v)}
+        />
+      {/if}
+      {#if hair.density !== undefined}
+        <!-- each made again on release: the hair's geometry is built anew -->
+        <Slider
+          label="Drawn strands"
+          title="The share of the hair's strands drawn while Dynamic hair is on, each wider so they cover about as much: fewer is cheaper to draw and to trace, and the whole hair comes back when it is off. The hair is made again when you let go"
+          value={hair.density * 100}
+          min={10}
+          max={100}
+          step={5}
+          digits={0}
+          unit="%"
+          reset={50}
+          onchange={(v) => native.cmd('dforce.hair', { prop: figure, density: v / 100 }).catch(hairFail)}
+        />
+      {/if}
+      {#if hair.strands !== undefined}
+        <Slider
+          label="Simulated strands"
+          title="How many of the hair's strands are simulated; the rest follow the nearest of them. More swing apart more finely and cost more. It starts again from its style when you let go"
+          value={hair.strands}
+          min={512}
+          max={8192}
+          step={256}
+          digits={0}
+          reset={4096}
+          onchange={(v) => native.cmd('dforce.hair', { prop: figure, strands: Math.round(v) }).catch(hairFail)}
+        />
+      {/if}
     </Section>
   {/if}
 

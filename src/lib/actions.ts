@@ -475,6 +475,8 @@ export async function exportNativeImage(opts: { width: number; height: number; f
  * restarted, and a frame guide's margin is taken off, so the file is the frame drawn in the viewport.
  */
 const holdTextures = (on: boolean) => {
+  // and the renderer awake while the window is in the background: an export left to finish isn't idled
+  native.background.keepAwake(on)
   const f = app.settings.view.frame
   if (f?.aspect > 0 && f.mode === 'guide') native.cmd('view.set', { frameAspect: on ? 0 : f.aspect }).catch((e) => console.warn('[export]', e))
   return native.cmd('render.hold', { on }).catch((e) => console.warn('[export]', e))

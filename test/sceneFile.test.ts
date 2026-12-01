@@ -128,3 +128,30 @@ describe('a figure’s animation in a scene file', () => {
     expect(read({ rel: 'Walk.duf', before: 'all' })).toEqual({ rel: 'Walk.duf' })
   })
 })
+
+describe('a figure’s dynamic hair in a scene file', () => {
+  const file = (dforceHair: unknown) =>
+    JSON.stringify({ app: 'Figure Viewer', version: SCENE_VERSION, props: [{ id: 'p:1', kind: 'figure', source: { rel: 'People/A.duf' }, figure: { dforceHair } }] })
+  const read = (hair: unknown) => parseScene(file(hair)).props[0].figure?.dforceHair
+  it('is kept as saved', () => {
+    expect(read({ on: true, stiffness: 1.5, damping: 0.1 })).toEqual({ on: true, stiffness: 1.5, damping: 0.1 })
+  })
+  it('without its switch is dropped, so it opens off', () => {
+    for (const h of [undefined, null, 'on', { stiffness: 1 }, { on: 1 }]) expect(read(h)).toBeUndefined()
+  })
+  it('loses a number it can’t read and holds one out of range to it', () => {
+    expect(read({ on: false, stiffness: 'stiff', damping: 7 })).toEqual({ on: false, damping: 1 })
+  })
+  it('keeps its drawn and simulated strands, within their ranges', () => {
+    expect(read({ on: true, density: 0.35, strands: 2048 })).toEqual({ on: true, density: 0.35, strands: 2048 })
+    expect(read({ on: true, density: 0, strands: 100000.4 })).toEqual({ on: true, density: 0.1, strands: 8192 })
+  })
+  it('keeps its cling to the body, within 0 to 1', () => {
+    expect(read({ on: true, cling: 0.7 })).toEqual({ on: true, cling: 0.7 })
+    expect(read({ on: true, cling: 3 })).toEqual({ on: true, cling: 1 })
+    expect(read({ on: true, cling: 'lots' })).toEqual({ on: true })
+  })
+  it('from before its strands (protocol 90) opens without them', () => {
+    expect(read({ on: true, stiffness: 1, damping: 0.03 })).toEqual({ on: true, stiffness: 1, damping: 0.03 })
+  })
+})

@@ -79,6 +79,20 @@ export interface SceneFigure {
   dforceMode?: 'settle' | 'live' | 'gpu'
   /** Light cloth (renderer protocol 30): each garment simulates as a coarse copy of itself, its detail riding on it; absent, as in a file from before it, off. */
   dforceLight?: boolean
+  /** Dynamic hair (renderer protocol 90, experimental): the strand hair simulated every frame, its pull toward its shape (1 as tuned) and its damping; absent, as in a file from before it, off. */
+  dforceHair?: SceneDforceHair
+}
+
+/** Dynamic hair: on, its pull toward its shape (0 to 4, 1 as tuned), the share of its speed lost every 1/60 s (0 to 1), and
+ * (protocol 91) the share of its strands drawn while it is on (0.1 to 1) and how many are simulated (512 to 8192), and
+ * (protocol 92) how much it clings to the body (0 to 1); a number absent, as in a file from before it, is the renderer's default. */
+export interface SceneDforceHair {
+  on: boolean
+  stiffness?: number
+  damping?: number
+  cling?: number
+  density?: number
+  strands?: number
 }
 
 /** Body contact: the body dents where a prop presses into it, and bulges around the dent by `bulge` of the volume pushed in, at least `reach` cm along the skin. `self` (protocol 29): its own parts press on one another too; absent, as in a file from before it, they don't. */
@@ -314,6 +328,22 @@ export function parseScene(text: string): SceneFile {
       // Settle, or Live on the GPU solver; live on the CPU is too slow to offer, so a scene saved in it settles
       if (f.dforceMode !== 'settle' && f.dforceMode !== 'gpu') delete f.dforceMode
       if (typeof f.dforceLight !== 'boolean') delete f.dforceLight
+      // dynamic hair: without its switch it is dropped, so it opens off; a number it can't read is left to the renderer
+      if (isObj(f.dforceHair) && typeof f.dforceHair.on === 'boolean') {
+        const h = f.dforceHair as Record<string, unknown>
+        const within = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(Math.max(v, lo), hi) : undefined)
+        const stiffness = within(h.stiffness, 0, 4), damping = within(h.damping, 0, 1), density = within(h.density, 0.1, 1)
+        const cling = within(h.cling, 0, 1)
+        const strands = within(h.strands, 512, 8192)
+        f.dforceHair = {
+          on: h.on as boolean,
+          ...(stiffness !== undefined ? { stiffness } : {}),
+          ...(damping !== undefined ? { damping } : {}),
+          ...(cling !== undefined ? { cling } : {}),
+          ...(density !== undefined ? { density } : {}),
+          ...(strands !== undefined ? { strands: Math.round(strands) } : {}),
+        }
+      } else delete f.dforceHair
     }
     if (p.model) p.model.materials = isObj(p.model.materials) ? p.model.materials : {}
     // materials are {surface: {values}}; anything else is left out

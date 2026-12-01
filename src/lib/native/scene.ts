@@ -9,7 +9,7 @@ import { backdropFromRaster, readBackdrop } from './backdrop'
 import { foldLook, readGrade, readLook } from '../imageLooks'
 import { neutralMix } from '../lightMix'
 import { native } from '../state/native.svelte'
-import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneRain, type SceneFigure, type ScenePhysics, type SceneSecondary, type SceneSoft, type SceneAnimation, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
+import { SCENE_VERSION, sceneSubdivision, type SceneContact, type SceneRain, type SceneFigure, type ScenePhysics, type SceneSecondary, type SceneSoft, type SceneDforceHair, type SceneAnimation, type SceneFile, type SceneMaterial, type SceneProp } from '../scene/sceneFile'
 import { isDaz, type CameraLens, type PropInfo, type Vec3 } from './props'
 import { remappedLinkLists, withoutLinkLists } from './lightLink'
 
@@ -41,6 +41,7 @@ interface HostState {
   dforce?: boolean
   dforceMode?: 'settle' | 'live' | 'gpu'
   dforceLight?: boolean
+  dforceHair?: SceneDforceHair
 }
 
 const round =(n: number, digits = 5) => +n.toFixed(digits)
@@ -74,6 +75,7 @@ const restoreArgs = (id: string, f: SceneFigure) => ({
   ...(f.dforce !== undefined ? { dforce: f.dforce } : {}),
   ...(f.dforceMode !== undefined ? { dforceMode: f.dforceMode } : {}),
   ...(f.dforceLight !== undefined ? { dforceLight: f.dforceLight } : {}),
+  ...(f.dforceHair !== undefined ? { dforceHair: f.dforceHair } : {}),
 })
 
 /** The lens of the free view, as the app last set it. */
@@ -130,6 +132,7 @@ export async function recordProp(p: PropInfo): Promise<SceneProp> {
         ...(host.dforce !== undefined ? { dforce: host.dforce } : {}),
         ...(host.dforceMode !== undefined ? { dforceMode: host.dforceMode } : {}),
         ...(host.dforceLight !== undefined ? { dforceLight: host.dforceLight } : {}),
+        ...(host.dforceHair !== undefined ? { dforceHair: host.dforceHair } : {}),
       }
     else prop.model = { materials: fileMaterials(host.materials) }
     if (host.nodes && Object.keys(host.nodes).length) prop.nodes = host.nodes

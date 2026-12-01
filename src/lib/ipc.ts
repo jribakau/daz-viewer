@@ -15,6 +15,10 @@ export const inTauri = isTauri()
 export const LIBRARY_SORTS = ['name', 'newest', 'oldest'] as const
 export type LibrarySort = (typeof LIBRARY_SORTS)[number]
 
+/** When the renderer idles while the app is in the background (Preferences › Idle in the background). */
+export const BACKGROUND_IDLES = ['off', 'minimized', 'unfocused'] as const
+export type BackgroundIdle = (typeof BACKGROUND_IDLES)[number]
+
 export interface Settings {
   dazLibraryRoot: string | null
   maxTextureSize: number
@@ -124,6 +128,12 @@ export interface Settings {
   morphRecent: string[]
   /** The viewport in HDR on a display Windows shows in HDR: highlights past SDR white (the renderer's presentHdr). */
   hdrDisplay: boolean
+  /**
+   * When the renderer idles at a frame a second (its streamBackground; native/background.ts): never, while
+   * the window is minimized or hidden, or also while another window has the focus. A still that was
+   * refining goes on once the window is back; an export keeps it awake.
+   */
+  idleInBackground: BackgroundIdle
   /** Gzip plain geometry and presets as packages are installed; DAZ Studio reads them either way. */
   compressInstalls: boolean
   /** A 3Delight-era item worn from the Library takes its installed Iray material preset, when one keeps its look. */
@@ -215,6 +225,7 @@ export const defaultSettings: Settings = {
   morphFavorites: [],
   morphRecent: [],
   hdrDisplay: true,
+  idleInBackground: 'unfocused',
   compressInstalls: true,
   autoIrayPresets: true,
   textureCacheGb: 20,
@@ -309,6 +320,7 @@ export function withDefaults(stored: Partial<Settings>): Settings {
     settingsVersion: SETTINGS_VERSION,
     libraryRecent: Array.isArray(stored.libraryRecent) ? stored.libraryRecent.filter((e) => e && typeof e.rel === 'string') : [],
     librarySort: LIBRARY_SORTS.includes(stored.librarySort as LibrarySort) ? (stored.librarySort as LibrarySort) : d.librarySort,
+    idleInBackground: BACKGROUND_IDLES.includes(stored.idleInBackground as BackgroundIdle) ? (stored.idleInBackground as BackgroundIdle) : d.idleInBackground,
     playEye: typeof stored.playEye === 'boolean' ? stored.playEye : d.playEye,
     recentColors: Array.isArray(stored.recentColors) ? stored.recentColors.filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, RECENT_COLORS) : [],
     textureCacheGb: typeof stored.textureCacheGb === 'number' && Number.isFinite(stored.textureCacheGb) && stored.textureCacheGb > 0 ? stored.textureCacheGb : d.textureCacheGb,

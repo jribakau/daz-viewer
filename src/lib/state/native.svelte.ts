@@ -21,6 +21,7 @@ import { hasSurfaces, isBody, isDaz, propsOf, PROTOCOL, selectionOf, topicStream
 import { readout } from '../native/pixelReadout.svelte'
 import { disturbsOpen, structuralCommand } from '../sequence'
 import { RtxQuality, type RtxPhase } from '../native/rtx'
+import { BackgroundIdler } from '../native/background'
 import { watchShaderWork, type ShaderWork } from '../native/shaderWork'
 import { editsScene, eventEditsScene } from '../native/edits'
 import { withGesture } from '../native/gesture'
@@ -188,6 +189,13 @@ class NativeClient {
           ['physics/', 'secondary/', 'soft/'].some((t) => !!(this.topics.get(t + p.id) as { awake?: boolean } | undefined)?.awake),
       ),
     settings: () => app.settings,
+  })
+
+  /** The renderer idles while the window is in the background (Preferences › Idle in the background; native/background.ts). */
+  readonly background = new BackgroundIdler({
+    set: (on) => this.cmd('params.set', { values: { streamBackground: on } }),
+    mode: () => app.settings.idleInBackground,
+    ready: () => this.drawing,
   })
 
   /** The protocol the running renderer speaks (its `session` topic), or null until it has said. */
@@ -777,6 +785,9 @@ class NativeClient {
     if (this.drawing) return
     this.drawing = true
     void this.rtx.start()
+    // it starts in the foreground: told where the window stands, and listened to from now on
+    this.background.attach()
+    this.background.started()
     // the skin model too: a scene file sends it again, but a start without one would keep the renderer's
     void this.setSkin().catch((e) => console.warn('[native] skin', e))
   }

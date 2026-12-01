@@ -7,7 +7,7 @@
   import { app } from '../lib/state/app.svelte'
   import { native } from '../lib/state/native.svelte'
   import { chooseLibraryRoot } from '../lib/actions'
-  import { textureCacheInfo, clearTextureCache, setTextureCacheCap, shaderCacheInfo, clearShaderCache, inTauri } from '../lib/ipc'
+  import { textureCacheInfo, clearTextureCache, setTextureCacheCap, shaderCacheInfo, clearShaderCache, inTauri, type BackgroundIdle } from '../lib/ipc'
   import { open, ask } from '@tauri-apps/plugin-dialog'
   import { trapFocus } from '../lib/trapFocus'
   import Section from './ui/Section.svelte'
@@ -31,6 +31,11 @@
     refreshCache()
   }
   const CACHE_GB = [5, 10, 20, 50, 100].map((g) => ({ value: g, label: `${g} GB` }))
+  const BACKGROUND_IDLE_OPTIONS: { value: BackgroundIdle; label: string }[] = [
+    { value: 'unfocused', label: 'When another window is active' },
+    { value: 'minimized', label: 'Only when minimized' },
+    { value: 'off', label: 'Never' },
+  ]
   // the folder is read when the app starts: until then the cache is where it was
   const cacheMovePending = $derived(!!cacheInfo && (S.textureCacheDir ? !cacheInfo.dir.startsWith(S.textureCacheDir) : cacheInfo.dir.includes('fv-texture-cache')))
   async function setCacheCap(gb: number) {
@@ -134,6 +139,16 @@
           }}
         />
         <p class="hint">Takes effect only while the display is in HDR mode.</p>
+        <SelectField
+          label="Idle in the background"
+          title="While the window is in the background the renderer slows to a frame a second, so the GPU and CPU are free for other apps. A still that was refining carries on where it stopped once you come back; an export in progress keeps it running at full speed"
+          value={S.idleInBackground}
+          options={BACKGROUND_IDLE_OPTIONS}
+          onchange={(v) => {
+            app.updateSettings({ idleInBackground: v as BackgroundIdle })
+            native.background.update()
+          }}
+        />
       </Section>
 
       {#if cacheInfo}

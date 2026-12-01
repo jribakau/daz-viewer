@@ -202,12 +202,12 @@ the cloth follows a drag a frame behind; it starts with a settle and settles aga
 pause, when a dial changes a shape or something is put on. **Live (GPU, experimental)** is the same
 on a compute solver in the renderer, about three times as fast a frame, offered only by a renderer
 built with `FV_DFORCE_GPU` (the default build); it does not yet put cloth back that a limb has
-swept through, nor collide the cloth with itself. It is this viewer's solver (`figure/dforce` in
+swept through, nor collide the cloth with itself. It is this viewer's solver (`figure/physics/cloth` in
 the renderer), so a preset reads as the same kind of fabric rather than a frame copied from DAZ
 Studio. A pose beyond the garment (a long stride in a tight skirt) still pinches cloth between the
 limbs.
 
-Strand hair falls on its own solver (`figure/dforce/strands`), each guide hanging from its root and
+Strand hair falls on its own solver (`figure/physics/hair` in the renderer), each guide hanging from its root and
 resting on the body at its surface's Collision Offset, in about half a second. A hair whose long
 strands don't hang as authored (Toyen's dForce Long Hair stands straight out) settles by itself and
 falls all the way. Any other strand hair is a style: it stays as it is until its **Gravity** switch
@@ -217,6 +217,16 @@ gravity, from 0 to 1: on a styled hair, how little it droops; on a hair that fal
 far its roots stand off the head and shoulders (about 4 cm at the default, 8 cm at full on Toyen's).
 This viewer's setting, not DAZ's. It settles once rather than following a pose live, strands don't
 collide with each other, and its stiffness is a first guess, not matched to DAZ Studio.
+
+**Dynamic hair** (experimental, the Physics tab) simulates a figure's strand hair every frame instead, as
+a game does, on the GPU in the same frame as the body it hangs from: moved with the gizmo, posed or played, the hair trails behind, swings and settles back to its
+style (or to where its Gravity let it fall), and rests once it has stopped. A styled hair moves too, its
+Gravity off. **Simulated strands** (4096 by default) are simulated and the rest follow the nearest of
+them; **Drawn strands** is the share of the hair drawn while it is on (half by default, each strand
+twice as wide), which is most of what it costs the GPU; **Stiffness** sets how hard it is pulled back
+to its shape and **Damping** how soon it stops swinging. It is apart
+from the cloth: it leaves dForce off or on as it was, runs while the cloth is off, and the cloth's switch
+and Resimulate don't stop or reset it. The scene file keeps it.
 
 Every worn item with polygons has a **Cloth** switch under its **Fit** in the Wardrobe tab, and a
 **Keep shape** slider (its dynamics strength) while it is on. An item whose file carries no dForce settings (a bra, a belt, a jacket that
